@@ -9,10 +9,10 @@ import {describe, expect, it} from 'vitest';
 
 const NAMES = 'setValue|applyEdits|pushEditOperations|executeEdits|setModel|trigger|setSelection|setPosition|focus|send';
 const FORBIDDEN: RegExp[] = [
-  new RegExp(String.raw`\.(${NAMES})\s*\(`),
-  /dispatchEvent|execCommand|appendChild|insertBefore|innerHTML\s*=|\.append\(|\.prepend\(/,
+  new RegExp(String.raw`\.(?:${NAMES})\s*\(`, 'u'),
+  /dispatchEvent|execCommand|appendChild|insertBefore|innerHTML\s*=|\.append\(|\.prepend\(/u,
   // Bracket access, e.g. m["setValue"](...)
-  new RegExp(`\\[\\s*['"\`](${NAMES})['"\`]\\s*\\]`),
+  new RegExp(`\\[\\s*["'\`](?:${NAMES})["'\`]\\s*\\]`, 'u'),
 ];
 
 /**
@@ -30,8 +30,9 @@ function stripComments(src: string): string {
   while (i < src.length) {
     const c = src[i];
     const n = src[i + 1];
-    if (c === '\'' || c === '"' || c === '`') {
+    if (['\'', '"', '`'].includes(c)) {
       let j = i + 1;
+      // eslint-disable-next-line no-unmodified-loop-condition -- `c` is the loop-invariant quote; `j` advances
       while (j < src.length && src[j] !== c && (c === '`' || src[j] !== '\n')) {
         j += src[j] === '\\' ? 2 : 1;
       }
@@ -45,6 +46,7 @@ function stripComments(src: string): string {
     } else if (c === '/' && n === '*') {
       const end = src.indexOf('*/', i + 2);
       const stop = end === -1 ? src.length : end + 2;
+      // eslint-disable-next-line require-unicode-regexp -- with `u`, an astral character would blank to one space instead of two
       out += src.slice(i, stop).replaceAll(/[^\n]/g, ' ');
       i = stop;
     } else {
@@ -66,7 +68,7 @@ function scan(src: string): Array<{line: number; text: string}> {
   const code = stripComments(src);
   const hits: Array<{line: number; text: string}> = [];
   for (const re of FORBIDDEN) {
-    const g = new RegExp(re.source, 'g');
+    const g = new RegExp(re.source, 'gu');
     for (const m of code.matchAll(g)) {
       const line = code.slice(0, m.index).split('\n').length;
       hits.push({line, text: code.split('\n')[line - 1].trim()});

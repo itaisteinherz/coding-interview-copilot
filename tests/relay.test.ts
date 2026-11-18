@@ -30,19 +30,21 @@ describe('isBridgeMessage', () => {
     ['non-number versionId', {...good, snapshot: {...snapshot, versionId: '3'}}],
     ['non-finite capturedAt', {...good, snapshot: {...snapshot, capturedAt: Infinity}}],
   ])('rejects %s', (_n, v) => {
-expect(isBridgeMessage(v)).toBe(false);});
+    expect(isBridgeMessage(v)).toBe(false);
+  });
 });
 
 describe('startRelay', () => {
   let stop: (() => void) | undefined;
   afterEach(() => stop?.());
 
-  const dispatch = (data: unknown, init: Partial<MessageEventInit> = {}) =>
+  const dispatch = (data: unknown, init: Partial<MessageEventInit> = {}) => {
     window.dispatchEvent(
       new MessageEvent('message', {
         data, source: window, origin: window.location.origin, ...init,
       }),
     );
+  };
 
   it('a second relay on the same window is inert (one forward)', () => {
     const send = vi.fn();
@@ -84,8 +86,9 @@ describe('startRelay', () => {
 
   it('swallows async rejections and sync throws without reporting errors', async () => {
     // DispatchEvent never propagates listener exceptions; they go to the window error handler.
-    const onError = vi.fn((e: ErrorEvent) => {
-e.preventDefault();});
+    const onError = vi.fn((event: ErrorEvent) => {
+      event.preventDefault();
+    });
     window.addEventListener('error', onError);
     const rejecting = vi.fn(() => Promise.reject(new Error('worker restarting')));
     const throwing = vi.fn(() => {
@@ -97,7 +100,9 @@ e.preventDefault();});
       stop();
       stop = startRelay(window, throwing);
       dispatch(good);
-      await new Promise(r => setTimeout(r, 0));
+      await new Promise(r => {
+        setTimeout(r, 0);
+      });
       expect(rejecting).toHaveBeenCalled();
       expect(throwing).toHaveBeenCalled();
       expect(onError).not.toHaveBeenCalled();

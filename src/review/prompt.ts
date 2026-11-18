@@ -23,8 +23,8 @@ testing), never ones that hand the candidate the answer. Do not repeat questions
 const esc = (s: string) => s.replaceAll('<', '&lt;');
 
 export function buildUserMessage(s: Snapshot, ctx: ReviewContext): string {
-  const problem = ctx.problem.trim() ? esc(ctx.problem.trim()) : 'Not provided';
-  const suggested = ctx.previousQuestions.map(esc).join('\n');
+  const problem = ctx.problem.trim() === '' ? 'Not provided' : esc(ctx.problem.trim());
+  const suggested = ctx.previousQuestions.map(q => esc(q)).join('\n');
   const code = s.code
     .split('\n')
     .map((line, i) => `${i + 1}| ${esc(line)}`)

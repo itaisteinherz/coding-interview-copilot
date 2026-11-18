@@ -41,6 +41,7 @@
       autocomplete="off"
       spellcheck="false"
     >
+    <!-- eslint-disable-next-line @html-eslint/require-content -- status line filled at runtime by setMessage() -->
     <p id="baseUrlMsg" class="msg"></p>
     <label for="apiKey">API key</label>
     <input
@@ -69,11 +70,13 @@
       <input
         id="originInput"
         type="text"
+        aria-label="Rustpad origin URL"
         placeholder="https://pad.example.com"
         spellcheck="false"
       >
       <button id="addOrigin" type="button">Add</button>
     </div>
+    <!-- eslint-disable-next-line @html-eslint/require-content -- status line filled at runtime by setMessage() -->
     <p id="originMsg" class="msg"></p>
 
     <script src="src/options/main.js"></script>

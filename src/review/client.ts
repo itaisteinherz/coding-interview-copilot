@@ -11,24 +11,25 @@ export type ReviewError = {
 
 const MAX_CODE_CHARS = 100_000;
 
-export function mapError(e: unknown): ReviewError {
-  const message = e instanceof Error ? e.message : String(e);
-  if (e instanceof OpenAI.AuthenticationError) {
+export function mapError(error: unknown): ReviewError {
+  const message = error instanceof Error ? error.message : String(error);
+  if (error instanceof OpenAI.AuthenticationError) {
     return {kind: 'auth', message};
   }
 
-  if (e instanceof OpenAI.RateLimitError) {
+  if (error instanceof OpenAI.RateLimitError) {
     return {kind: 'rate-limit', message};
   }
 
   // APIConnectionTimeoutError subclasses APIConnectionError, so timeouts land here.
-  if (e instanceof OpenAI.APIConnectionError) {
+  if (error instanceof OpenAI.APIConnectionError) {
     return {kind: 'network', message};
   }
 
   // Any other API failure (400, 403, 404, 5xx...) is reported as "network" with the SDK's
   // message: the panel only needs a readable one-liner, and the union has no better fit.
-  if (e instanceof OpenAI.APIError) {
+  // eslint-disable-next-line unicorn/prefer-ternary -- one `if` per error class reads clearer than a nested ternary
+  if (error instanceof OpenAI.APIError) {
     return {kind: 'network', message};
   }
 
@@ -42,7 +43,7 @@ export async function reviewCode(
   options: {apiKey: string; model: string; baseUrl: string},
   client?: OpenAI,
 ): Promise<Review | ReviewError> {
-  if (!options.apiKey.trim()) {
+  if (options.apiKey.trim() === '') {
     return {kind: 'no-key', message: 'No API key set. Add one in the extension options.'};
   }
 
@@ -52,6 +53,7 @@ export async function reviewCode(
 
   // DangerouslyAllowBrowser is required in an extension service worker. It is acceptable
   // because the key is the user's own and never leaves their machine except to the configured OpenAI-compatible provider.
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- OpenAI SDK option name
   const c = client ?? new OpenAI({apiKey: options.apiKey, baseURL: options.baseUrl, dangerouslyAllowBrowser: true});
 
   let response;
@@ -64,6 +66,7 @@ export async function reviewCode(
       input: buildUserMessage(s, ctx),
       text: {format: REVIEW_FORMAT},
       reasoning: {effort: 'medium'},
+      // eslint-disable-next-line @typescript-eslint/naming-convention -- OpenAI Responses API field name
       max_output_tokens: 16_000,
       store: false,
     }).finalResponse();
@@ -113,10 +116,11 @@ export async function checkKey(
   options: {apiKey: string; model: string; baseUrl: string},
   client?: OpenAI,
 ): Promise<ReviewError | null> {
-  if (!options.apiKey.trim()) {
+  if (options.apiKey.trim() === '') {
     return {kind: 'no-key', message: 'No API key set.'};
   }
 
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- OpenAI SDK option name
   const c = client ?? new OpenAI({apiKey: options.apiKey, baseURL: options.baseUrl, dangerouslyAllowBrowser: true});
   try {
     await c.models.retrieve(options.model);
@@ -133,8 +137,8 @@ export async function checkKey(
           return null;
         }
       }
-    } catch (error) {
-      return mapError(error);
+    } catch (listError) {
+      return mapError(listError);
     }
 
     return mapError(error);

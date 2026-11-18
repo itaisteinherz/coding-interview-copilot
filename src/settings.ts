@@ -44,11 +44,10 @@ export async function getSettings(): Promise<Settings> {
   const {apiKey: legacy, ...stored} = (got[KEY] as (Partial<Settings> & {apiKey?: string}) | undefined) ?? {};
   const s: Settings = {...DEFAULT_SETTINGS, ...stored, apiKeys: {...stored.apiKeys}};
   // Legacy single key: it was entered for whichever provider was stored, so bind it to that origin.
-  if (legacy?.trim()) {
+  const trimmedLegacy = legacy?.trim() ?? '';
+  if (legacy !== undefined && trimmedLegacy !== '') {
     const o = originOf(s.baseUrl);
-    if (!s.apiKeys[o]) {
-      s.apiKeys[o] = legacy;
-    }
+    s.apiKeys[o] ||= legacy;
   }
 
   return s;

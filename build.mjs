@@ -13,7 +13,7 @@ rmSync('dist', {recursive: true, force: true});
 mkdirSync('dist', {recursive: true});
 
 await build({
-  entryPoints: entries.map(e => `${e}.ts`),
+  entryPoints: entries.map(entry => `${entry}.ts`),
   outdir: 'dist',
   outbase: '.',
   bundle: true,

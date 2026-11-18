@@ -18,7 +18,7 @@ export function toMatchPattern(input: string): string | null {
     return null;
   }
 
-  return (u.protocol !== 'https:' && u.protocol !== 'http:') || !u.hostname || u.hostname.includes('*') ? null : `${u.protocol}//${u.host}/*`;
+  return (u.protocol !== 'https:' && u.protocol !== 'http:') || u.hostname === '' || u.hostname.includes('*') ? null : `${u.protocol}//${u.host}/*`;
 }
 
 type ScriptingLike = {
@@ -31,6 +31,7 @@ export type ChromeLike = {
   permissions: {contains(p: {origins: string[]}): Promise<boolean>};
 };
 
+// eslint-disable-next-line require-unicode-regexp -- with `v`, astral chars become one `_` (not two) and `/i` folds U+212A into `k`
 const idFor = (prefix: string, pattern: string) => `${prefix}-${pattern.replaceAll(/[^0-9a-z]/gi, '_')}`;
 
 /**
@@ -40,7 +41,8 @@ export async function syncContentScripts(origins: string[], c: ChromeLike): Prom
   const patterns = new Set<string>();
   for (const o of origins) {
     const p = toMatchPattern(o);
-    if (p && !isBuiltinPattern(p) && (await c.permissions.contains({origins: [p]}))) {
+    // eslint-disable-next-line no-await-in-loop -- sequential on purpose: one permission check at a time, in order
+    if (p !== null && p !== '' && !isBuiltinPattern(p) && (await c.permissions.contains({origins: [p]}))) {
       patterns.add(p);
     }
   }
@@ -55,9 +57,10 @@ export async function syncContentScripts(origins: string[], c: ChromeLike): Prom
     });
   }
 
-  const existing = (await c.scripting.getRegisteredContentScripts()).map(s => s.id);
+  const registered = await c.scripting.getRegisteredContentScripts();
+  const existing = registered.map(s => s.id);
   // Only touch our own ids; never unregister anything we did not register.
-  const stale = existing.filter(id => /^(bridge|relay)-/.test(id) && !wanted.has(id));
+  const stale = existing.filter(id => /^(?:bridge|relay)-/u.test(id) && !wanted.has(id));
   if (stale.length > 0) {
     await c.scripting.unregisterContentScripts({ids: stale});
   }

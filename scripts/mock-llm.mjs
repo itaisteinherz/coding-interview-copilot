@@ -27,7 +27,11 @@ const FIRST = {
     },
   ],
   questions: [
-    {question: 'What is the time complexity of this solution, and can you do better?', why: 'Probes whether the candidate sees the quadratic nested loop and knows the hash map approach.', lines: [3, 4]},
+    {
+      question: 'What is the time complexity of this solution, and can you do better?',
+      why: 'Probes whether the candidate sees the quadratic nested loop and knows the hash map approach.',
+      lines: [3, 4],
+    },
     {question: 'What happens if nums is [3] and target is 6?', why: 'Exposes the off-by-one that pairs an element with itself.', lines: [4]},
     {question: 'What surprises might you hit calling two_sum twice in a row?', why: 'Leads to the shared mutable default argument without naming it.', lines: [2]},
     {question: 'How would you test this function?', why: 'Checks for edge cases: empty input, duplicates, negatives, no solution.', lines: []},
@@ -79,41 +83,53 @@ function responseBody(model, review) {
 }
 
 export async function startMockLlm({delayMs = DELAY_MS} = {}) {
-  const server = createServer((request, res) => {
-    res.setHeader('access-control-allow-origin', '*');
-    res.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS');
-    res.setHeader('access-control-allow-headers', request.headers['access-control-request-headers'] ?? '*');
+  const server = createServer((request, response) => {
+    response.setHeader('access-control-allow-origin', '*');
+    response.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS');
+    response.setHeader('access-control-allow-headers', request.headers['access-control-request-headers'] ?? '*');
     const json = (code, object) => {
-      res.writeHead(code, {'content-type': 'application/json'});
-      res.end(JSON.stringify(object));
+      response.writeHead(code, {'content-type': 'application/json'});
+      response.end(JSON.stringify(object));
     };
 
     const url = new URL(request.url ?? '/', 'http://127.0.0.1');
-    if (request.method === 'OPTIONS') {return void (res.writeHead(204), res.end());}
-    const m = /^\/v1\/models\/(.+)$/.exec(url.pathname);
-    if (request.method === 'GET' && m) {
+    if (request.method === 'OPTIONS') {
+      response.writeHead(204);
+      response.end();
+      return;
+    }
+
+    const m = /^\/v1\/models\/(?<id>.+)$/u.exec(url.pathname);
+    if (m && request.method === 'GET') {
       return json(200, {
-        id: decodeURIComponent(m[1]), object: 'model', created: 0, owned_by: 'mock',
+        id: decodeURIComponent(m.groups.id), object: 'model', created: 0, owned_by: 'mock',
       });
     }
 
     if (request.method === 'POST' && url.pathname === '/v1/responses') {
       let body = '';
-      request.on('data', c => (body += c));
+      request.on('data', c => {
+        body += c;
+      });
       request.on('end', () => {
         let parsed = {};
-        try {parsed = JSON.parse(body);} catch {}
+        try {
+          parsed = JSON.parse(body);
+        } catch {
+          // Not JSON: answer as if the request were empty.
+        }
+
         // Once the candidate's fix (`i + 1`) is in the submitted code, return the improved review.
         const fixed = typeof parsed.input === 'string' && parsed.input.includes('range(i + 1');
         const full = responseBody(parsed.model ?? 'mock-model', fixed ? SECOND : FIRST);
         if (parsed.stream === true) {
           // Server-sent events, like the real Responses API: created now, completed after the delay.
-          const ev = e => res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
-          res.writeHead(200, {'content-type': 'text/event-stream'});
+          const ev = event => response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+          response.writeHead(200, {'content-type': 'text/event-stream'});
           ev({type: 'response.created', sequence_number: 0, response: {...full, status: 'in_progress', output: []}});
           setTimeout(() => {
             ev({type: 'response.completed', sequence_number: 1, response: full});
-            res.end();
+            response.end();
           }, delayMs);
           return;
         }
@@ -125,9 +141,16 @@ export async function startMockLlm({delayMs = DELAY_MS} = {}) {
 
     json(404, {error: {message: 'not found'}});
   });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  await new Promise(r => {
+    server.listen(0, '127.0.0.1', r);
+  });
   const {port} = server.address();
-  return {baseUrl: `http://127.0.0.1:${port}/v1`, close: () => new Promise(r => server.close(r))};
+  return {
+    baseUrl: `http://127.0.0.1:${port}/v1`,
+    close: () => new Promise(r => {
+      server.close(r);
+    }),
+  };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

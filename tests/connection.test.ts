@@ -10,39 +10,68 @@ function setup() {
   const queries: Array<{resolve: (id: number | undefined) => void}> = [];
   const states: PanelState[] = [];
   const conn = new PanelConnection({
-    queryActiveTab: () => new Promise(resolve => queries.push({resolve})),
+    queryActiveTab: () => new Promise(resolve => {
+      queries.push({resolve});
+    }),
     connectPort() {
       const messageL: Array<(m: {kind: 'state'; state: PanelState}) => void> = [];
       const disL: Array<() => void> = [];
       const p = {
         sent: [] as unknown[],
         live: true,
-        postMessage(m: unknown) {this.sent.push(m);
-},
-        disconnect() {this.live = false;
-},
-        onMessage: {addListener: (f: (typeof messageL)[number]) => void messageL.push(f)},
-        onDisconnect: {addListener: (f: () => void) => void disL.push(f)},
+        postMessage(m: unknown) {
+          this.sent.push(m);
+        },
+        disconnect() {
+          this.live = false;
+        },
+        onMessage: {
+          addListener(f: (typeof messageL)[number]) {
+            messageL.push(f);
+          },
+        },
+        onDisconnect: {
+          addListener(f: () => void) {
+            disL.push(f);
+          },
+        },
         fireDisconnect() {
-          this.live = false; for (const f of disL) {
+          this.live = false;
+          for (const f of disL) {
             f();
           }
         },
-        push(s: PanelState) {for (const f of messageL) {
-f({kind: 'state', state: s});}
-},
+        push(s: PanelState) {
+          for (const f of messageL) {
+            f({kind: 'state', state: s});
+          }
+        },
       };
       ports.push(p);
       return p;
     },
-    onState: s => states.push(s),
-    onNoTab: () => states.push({status: 'no-pad'} as PanelState),
+    onState(s) {
+      states.push(s);
+    },
+    onNoTab() {
+      states.push({status: 'no-pad'} as PanelState);
+    },
     setTimeout(fn, ms) {
-const id = nextTimer++; timers.set(id, {fn, ms}); return id;},
-    clearTimeout: id => void timers.delete(id as number),
+      const id = nextTimer++;
+      timers.set(id, {fn, ms});
+      return id;
+    },
+    clearTimeout(id) {
+      timers.delete(id as number);
+    },
     setInterval(fn, ms) {
-const id = nextTimer++; intervals.set(id, {fn, ms}); return id;},
-    clearInterval: id => void intervals.delete(id as number),
+      const id = nextTimer++;
+      intervals.set(id, {fn, ms});
+      return id;
+    },
+    clearInterval(id) {
+      intervals.delete(id as number);
+    },
   });
   const fire = (ms?: number) => {
     for (const [id, t] of timers) {
@@ -50,7 +79,8 @@ const id = nextTimer++; intervals.set(id, {fn, ms}); return id;},
         continue;
       }
 
-      timers.delete(id); t.fn();
+      timers.delete(id);
+      t.fn();
     }
   };
 
@@ -59,7 +89,9 @@ const id = nextTimer++; intervals.set(id, {fn, ms}); return id;},
   };
 }
 
-const tick = () => new Promise(r => setTimeout(r, 0));
+const tick = () => new Promise(r => {
+  setTimeout(r, 0);
+});
 
 describe('PanelConnection', () => {
   it('overlapping connects leave exactly one live port', async () => {

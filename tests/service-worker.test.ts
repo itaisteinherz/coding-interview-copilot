@@ -20,21 +20,38 @@ const snap = (versionId: number): Snapshot => ({
 const review = (v: number): Review => ({
   score: 4, scoreRationale: '', issues: [], questions: [], reviewedVersionId: v, reviewedAt: 0, servedBy: 'm',
 });
-const flush = () => new Promise(r => setImmediate(r));
+const flush = () => new Promise(r => {
+  setImmediate(r);
+});
 
 function fakePort() {
   let onMessage: (m: PanelToWorker) => void = () => {};
   let onDis: () => void = () => {};
   const sent: WorkerToPanel[] = [];
   const port: PortLike = {
-    postMessage: m => void sent.push(m),
-    onMessage: {addListener: cb => void (onMessage = cb)},
-    onDisconnect: {addListener: cb => void (onDis = cb)},
+    postMessage(m) {
+      sent.push(m);
+    },
+    onMessage: {
+      addListener(cb) {
+        onMessage = cb;
+      },
+    },
+    onDisconnect: {
+      addListener(cb) {
+        onDis = cb;
+      },
+    },
   };
   return {
-    port, sent, send(m: PanelToWorker) {onMessage(m);
-}, disconnect() {
-onDis();}
+    port,
+    sent,
+    send(m: PanelToWorker) {
+      onMessage(m);
+    },
+    disconnect() {
+      onDis();
+    },
   };
 }
 
@@ -49,10 +66,17 @@ function setup(settings: Partial<Settings> = {}, rc = vi.fn(async (s: Snapshot) 
   const bg = createBackground({
     store,
     getSettings: async () => cfg,
-    saveSettings: vi.fn(async (p: Partial<Settings>) => void Object.assign(cfg, p)),
+    saveSettings: vi.fn(async (p: Partial<Settings>) => {
+      Object.assign(cfg, p);
+    }),
     reviewCode: rc,
-    setTimeout: (cb, ms) => timers.push({cb, ms, cleared: false}) - 1,
-    clearTimeout: h => void (timers[h as number].cleared = true),
+    setTimeout(cb, ms) {
+      timers.push({cb, ms, cleared: false});
+      return timers.length - 1;
+    },
+    clearTimeout(h) {
+      timers[h as number].cleared = true;
+    },
   });
   const live = () => timers.filter(t => !t.cleared);
   return {
@@ -137,8 +161,13 @@ describe('service worker', () => {
         async saveSettings() {},
         reviewCode: rc,
         loadTab: async id => data.get(`tab:${id}`) as never,
-        saveTab: async (id, rec) => void data.set(`tab:${id}`, JSON.parse(JSON.stringify(rec))),
-        removeTab: async id => void data.delete(`tab:${id}`),
+        async saveTab(id, rec) {
+          // eslint-disable-next-line unicorn/prefer-structured-clone -- deliberately a JSON round trip, standing in for persisting to storage
+          data.set(`tab:${id}`, JSON.parse(JSON.stringify(rec)));
+        },
+        async removeTab(id) {
+          data.delete(`tab:${id}`);
+        },
       });
     const subscribe = async (bg: ReturnType<typeof boot>, tabId: number) => {
       const p = fakePort();
@@ -179,7 +208,8 @@ describe('service worker', () => {
       await flush();
       const second = boot(data);
       await second.onRelayMessage({kind: 'snapshot', snapshot: snap(2)}, 5);
-      const st = (await subscribe(second, 5)).sent.at(-1)!.state;
+      const port = await subscribe(second, 5);
+      const st = port.sent.at(-1)!.state;
       expect(st.stale).toBe(true);
       expect(st.review?.reviewedVersionId).toBe(1);
     });
@@ -193,7 +223,8 @@ describe('service worker', () => {
       p1.send({kind: 'analyze'});
       await flush();
       expect(p1.sent.at(-1)!.state.status).toBe('analyzing');
-      const st = (await subscribe(boot(data), 5)).sent.at(-1)!.state;
+      const port = await subscribe(boot(data), 5);
+      const st = port.sent.at(-1)!.state;
       expect(st.status).toBe('ready');
     });
 
@@ -257,11 +288,11 @@ describe('service worker', () => {
     it('re-analyzes a newer version typed during an in-flight analysis', async () => {
       let release: (r: Review) => void = () => {};
       const rc = vi.fn(
-        (s: Snapshot) => new Promise<Review>(res => {
+        (s: Snapshot) => new Promise<Review>(resolve => {
           if (s.versionId === 5) {
-            release = res;
+            release = resolve;
           } else {
-            res(review(s.versionId));
+            resolve(review(s.versionId));
           }
         }),
       );
@@ -286,8 +317,12 @@ describe('service worker', () => {
     it('getSettings rejecting yields an error state, not stuck analyzing', async () => {
       const store = new TabStore();
       const bg = createBackground({
-        store, async getSettings() {throw new Error('storage');
-}, async saveSettings() {}, reviewCode: vi.fn() as never,
+        store,
+        async getSettings() {
+          throw new Error('storage');
+        },
+        async saveSettings() {},
+        reviewCode: vi.fn() as never,
       });
       store.onSnapshot(1, snap(1));
       const p = fakePort();
@@ -301,8 +336,10 @@ describe('service worker', () => {
     it('loadProblem rejecting still posts the initial state', async () => {
       const bg = createBackground({
         store: new TabStore(), getSettings: async () => DEFAULT_SETTINGS, async saveSettings() {},
-        reviewCode: vi.fn() as never, async loadProblem() {throw new Error('x');
-},
+        reviewCode: vi.fn() as never,
+        async loadProblem() {
+          throw new Error('x');
+        },
       });
       const p = fakePort();
       bg.onPanelConnect(p.port);
@@ -326,7 +363,10 @@ describe('service worker', () => {
 
     it('tab removed mid-flight is not resurrected, pushed to, or re-reviewed', async () => {
       let release: (r: Review) => void = () => {};
-      const rc = vi.fn(() => new Promise<Review>(res => void (release = res)));
+      // eslint-disable-next-line unicorn/prefer-promise-with-resolvers -- tsconfig lib is ES2022, which has no Promise.withResolvers
+      const rc = vi.fn(() => new Promise<Review>(resolve => {
+        release = resolve;
+      }));
       const {bg, store, live} = setup({autoAnalyze: true}, rc);
       await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
       const p = fakePort();

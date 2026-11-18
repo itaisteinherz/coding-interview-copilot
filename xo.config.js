@@ -1,6 +1,8 @@
 import globals from 'globals';
 
-/** @type {import('xo').FlatXoConfig} */
+/**
+@type {import('xo').FlatXoConfig}
+*/
 const xoConfig = [
   {
     ignores: ['dist/**', 'demo-output/**', 'scripts/fixtures/**'],
@@ -15,10 +17,22 @@ const xoConfig = [
       '@typescript-eslint/promise-function-async': 'off',
       // The page bridge talks to the real `window` (Monaco lives on it).
       'unicorn/prefer-global-this': 'off',
-      // jsdom (used by the tests) has no Element.getHTML/setHTML.
+      // The jsdom test environment has no Element.getHTML/setHTML.
       'unicorn/prefer-dom-node-html-methods': 'off',
       // `void promise` is how fire-and-forget calls are marked as intentional.
       'no-void': ['error', {allowAsStatement: true}],
+      // The tsconfig targets ES2022, where tsc rejects the `v` regex flag (TS1501); `u` is the strictest flag available.
+      'require-unicode-regexp': ['error', {requireFlag: 'u'}],
+      // The tsconfig lib is ES2022 (no Array#toSorted types) and the extension targets Chrome 116 (no Iterator#toArray).
+      'unicorn/no-array-sort': 'off',
+      'unicorn/prefer-iterator-to-array': 'off',
+    },
+  },
+  {
+    // A private, unpublished extension: the Node version is pinned in CI, not via `engines`.
+    files: ['package.json'],
+    rules: {
+      'package-json/require-engines': 'off',
     },
   },
   {
@@ -40,6 +54,8 @@ const xoConfig = [
       '@typescript-eslint/no-unsafe-return': 'off',
       '@typescript-eslint/no-empty-function': 'off',
       '@typescript-eslint/naming-convention': 'off',
+      // Tests install their chrome.* and fetch fakes on the global object.
+      'unicorn/no-global-object-property-assignment': 'off',
     },
   },
   {

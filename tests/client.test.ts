@@ -25,7 +25,7 @@ const parsed = {
 const mk = (parse: (...a: any[]) => any) =>
   ({responses: {stream: (...a: any[]) => ({finalResponse: async () => parse(...a)})}}) as unknown as OpenAI;
 const sse = (events: object[]) =>
-  new Response(events.map((e: any) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(''), {
+  new Response(events.map((event: any) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''), {
     status: 200,
     headers: {'content-type': 'text/event-stream'},
   });
@@ -93,14 +93,17 @@ describe('reviewCode', () => {
   it('sends requests to the configured baseUrl when no client is injected', async () => {
     const urls: string[] = [];
     const orig = fetch;
-    globalThis.fetch = (async (u: any) => {urls.push(String(u instanceof Request ? u.url : u)); return new Response('{}', {status: 500});
-}) as any;
+    globalThis.fetch = (async (u: any) => {
+      urls.push(String(u instanceof Request ? u.url : u));
+      return new Response('{}', {status: 500});
+    }) as any;
     try {
       await reviewCode(snap, ctx, {...options, baseUrl: 'https://api.together.ai/v1'});
-    } finally {globalThis.fetch = orig;
-}
+    } finally {
+      globalThis.fetch = orig;
+    }
 
-    expect(urls[0]).toMatch(/^https:\/\/api\.together\.ai\/v1\/responses/);
+    expect(urls[0]).toMatch(/^https:\/\/api\.together\.ai\/v1\/responses/u);
   });
   it('really streams: parses structured output from SSE events end to end', async () => {
     const orig = fetch;
@@ -123,8 +126,9 @@ describe('reviewCode', () => {
       expect(body.stream).toBe(true);
       expect(r.servedBy).toBe('m-served');
       expect(r.score).toBe(4.5);
-    } finally {globalThis.fetch = orig;
-}
+    } finally {
+      globalThis.fetch = orig;
+    }
   });
   it('no-key message is provider neutral', async () => {
     const r = (await reviewCode(snap, ctx, {...options, apiKey: ''}, mk(vi.fn()))) as ReviewError;
@@ -140,20 +144,25 @@ describe('checkKey', () => {
   });
   it('maps auth errors without falling back', async () => {
     const list = vi.fn();
-    const r = await checkKey(options, models(async () => {throw new OpenAI.AuthenticationError(401, {}, 'bad', new Headers());
-}, list));
+    const r = await checkKey(options, models(async () => {
+      throw new OpenAI.AuthenticationError(401, {}, 'bad', new Headers());
+    }, list));
     expect(r).toMatchObject({kind: 'auth'});
     expect(list).not.toHaveBeenCalled();
   });
   it('falls back to list and finds the model', async () => {
-    expect(await checkKey(options, models(async () => {throw nf();
-}, async function * () {yield {id: 'gpt-x'};
-}))).toBeNull();
+    expect(await checkKey(options, models(async () => {
+      throw nf();
+    }, async function * () {
+      yield {id: 'gpt-x'};
+    }))).toBeNull();
   });
   it('reports the retrieve error when the model is not listed', async () => {
-    expect(await checkKey(options, models(async () => {throw nf();
-}, async function * () {yield {id: 'other'};
-}))).toMatchObject({kind: 'network'});
+    expect(await checkKey(options, models(async () => {
+      throw nf();
+    }, async function * () {
+      yield {id: 'other'};
+    }))).toMatchObject({kind: 'network'});
   });
   it('no-key', async () => {
     expect(await checkKey({...options, apiKey: ''}, models(async () => ({})))).toMatchObject({kind: 'no-key'});
