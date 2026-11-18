@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildUserMessage } from "../src/review/prompt";
+import { SYSTEM_PROMPT, buildUserMessage } from "../src/review/prompt";
 
 const snap = (code: string) => ({ code, language: "python", versionId: 1, capturedAt: 0 });
 
@@ -24,5 +24,10 @@ describe("buildUserMessage", () => {
   });
   it("says Not provided for empty problem", () => {
     expect(buildUserMessage(snap("x"), { problem: "  ", previousQuestions: [] })).toContain("<problem>\nNot provided\n</problem>");
+  });
+  it("tells the model that &lt; stands for a literal <", () => {
+    expect(SYSTEM_PROMPT).toContain(
+      "In every tagged block, the sequence &lt; stands for a literal < character; never report it as a syntax error.",
+    );
   });
 });
