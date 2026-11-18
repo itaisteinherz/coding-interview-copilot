@@ -6,7 +6,8 @@
   "scripts": {
     "build": "node build.mjs",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "lint": "xo"
   },
   "devDependencies": {
     "@types/chrome": "^0.3.7",
