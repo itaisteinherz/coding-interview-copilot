@@ -1,4 +1,5 @@
 node_modules/
 dist/
+demo-output/
 .superpowers/
 docs/superpowers/

@@ -1,12 +1,14 @@
 import { getSettings } from "../settings";
 import type { PanelState } from "../shared/types";
-import { PanelConnection } from "./connection";
+import { PanelConnection, pinnedTabId } from "./connection";
 import { render, syncControls } from "./render";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const controls = { analyze: $<HTMLButtonElement>("analyze"), problem: $<HTMLTextAreaElement>("problem") };
 const auto = $<HTMLInputElement>("auto");
 const result = $("result");
+
+const pinned = pinnedTabId(location.search);
 
 const NO_PAD: PanelState = { status: "no-pad", snapshot: null, review: null, error: null, stale: false, problem: "" };
 
@@ -16,7 +18,7 @@ function show(state: PanelState): void {
 }
 
 const conn = new PanelConnection({
-  queryActiveTab: async () => (await chrome.tabs.query({ active: true, currentWindow: true }))[0]?.id,
+  queryActiveTab: async () => pinned ?? (await chrome.tabs.query({ active: true, currentWindow: true }))[0]?.id,
   connectPort: () => chrome.runtime.connect({ name: "panel" }),
   onState: show,
   onNoTab: () => show(NO_PAD),
@@ -29,17 +31,19 @@ auto.addEventListener("change", () => conn.send({ kind: "set-auto", enabled: aut
 
 controls.problem.addEventListener("input", () => conn.setProblem(controls.problem.value));
 
-chrome.tabs.onActivated.addListener((info) => {
-  chrome.windows.getCurrent().then((w) => {
-    if (w.id === info.windowId) void conn.connect();
+if (pinned === undefined) {
+  chrome.tabs.onActivated.addListener((info) => {
+    chrome.windows.getCurrent().then((w) => {
+      if (w.id === info.windowId) void conn.connect();
+    });
   });
-});
-chrome.tabs.onUpdated.addListener((tabId, change) => {
-  if (change.status !== "complete") return;
-  chrome.tabs.query({ active: true, currentWindow: true }).then(([t]) => {
-    if (t?.id === tabId) void conn.connect();
+  chrome.tabs.onUpdated.addListener((tabId, change) => {
+    if (change.status !== "complete") return;
+    chrome.tabs.query({ active: true, currentWindow: true }).then(([t]) => {
+      if (t?.id === tabId) void conn.connect();
+    });
   });
-});
+}
 
 void getSettings().then((s) => {
   auto.checked = s.autoAnalyze;

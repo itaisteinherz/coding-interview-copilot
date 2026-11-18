@@ -16,6 +16,12 @@ export type ConnectionDeps = {
   clearTimeout: (id: unknown) => void;
 };
 
+/** Optional `?tab=<id>` pins the panel to one tab (used when the panel is opened as a plain page, e.g. by the demo). */
+export function pinnedTabId(search: string): number | undefined {
+  const raw = new URLSearchParams(search).get("tab");
+  return raw !== null && /^[1-9]\d*$/.test(raw) ? Number(raw) : undefined;
+}
+
 const PROBLEM_DEBOUNCE_MS = 500;
 const RECONNECT_MS = 500;
 
