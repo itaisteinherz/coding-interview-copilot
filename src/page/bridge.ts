@@ -1,5 +1,5 @@
 import type { BridgeMessage } from "../shared/types";
-import { findActiveModel, type Disposable, type ModelLike, type MonacoLike } from "./find-model";
+import { findActiveModel, type Disposable, type EditorLike, type ModelLike, type MonacoLike } from "./find-model";
 
 const POLL_MS = 1000;
 const POLL_LIMIT_MS = 30_000;
@@ -19,6 +19,7 @@ export function startBridge(
   let model: ModelLike | null = null;
   let modelSubs: Disposable[] = [];
   let createSub: Disposable | null = null;
+  const editorSubs = new Map<EditorLike, Disposable>();
   let debounceTimer: ReturnType<typeof setTimeout> | undefined;
   let reattachTimer: ReturnType<typeof setTimeout> | undefined;
   let pollTimer: ReturnType<typeof setInterval> | undefined;
@@ -46,7 +47,8 @@ export function startBridge(
 
   const scheduleReattach = () => {
     clearTimeout(reattachTimer);
-    // onWillDispose fires before the model is flagged disposed; look again next tick.
+    // onDidCreateModel fires before editor.setModel, and onWillDispose before the
+    // disposed flag is set; look again next tick (fallback to onDidChangeModel).
     reattachTimer = setTimeout(attach, 0);
   };
 
@@ -55,22 +57,33 @@ export function startBridge(
     modelSubs = [];
   };
 
+  function watchEditors(m: MonacoLike): void {
+    for (const ed of m.editor.getEditors()) {
+      if (!editorSubs.has(ed)) editorSubs.set(ed, ed.onDidChangeModel(attach));
+    }
+  }
+
   function attach(): void {
     if (stopped || !monaco) return;
+    watchEditors(monaco);
     const next = findActiveModel(monaco);
     if (next === model && (!next || !next.isDisposed())) return;
     clearModelSubs();
     clearTimeout(debounceTimer);
     model = next;
     if (!next) return;
-    modelSubs = [next.onDidChangeContent(schedulePost), next.onWillDispose(scheduleReattach)];
+    modelSubs = [
+      next.onDidChangeContent(schedulePost),
+      next.onDidChangeLanguage(schedulePost),
+      next.onWillDispose(scheduleReattach),
+    ];
     clearInterval(pollTimer);
     postSnapshot();
   }
 
   const connect = (m: MonacoLike) => {
     monaco = m;
-    createSub = m.editor.onDidCreateModel(() => attach());
+    createSub = m.editor.onDidCreateModel(scheduleReattach);
     attach();
   };
 
@@ -78,6 +91,8 @@ export function startBridge(
     stopped = true;
     clearModelSubs();
     createSub?.dispose();
+    editorSubs.forEach((s) => s.dispose());
+    editorSubs.clear();
     createSub = null;
     clearTimeout(debounceTimer);
     clearTimeout(reattachTimer);

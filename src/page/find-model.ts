@@ -10,11 +10,13 @@ export interface ModelLike {
   getVersionId(): number;
   isDisposed(): boolean;
   onDidChangeContent(cb: () => void): Disposable;
+  onDidChangeLanguage(cb: () => void): Disposable;
   onWillDispose(cb: () => void): Disposable;
 }
 
 export interface EditorLike {
   getModel(): ModelLike | null;
+  onDidChangeModel(cb: () => void): Disposable;
 }
 
 export interface MonacoLike {
