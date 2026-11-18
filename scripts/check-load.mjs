@@ -5,10 +5,10 @@ import { resolve, join } from "node:path";
 import { cpSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 
-// Copy dist so missing html pages (added in later tasks) can be stubbed without touching dist/.
+// Copy dist so a missing options.html (added in Task 8) can be stubbed without touching dist/.
 const dist = mkdtempSync(join(tmpdir(), "ext-"));
 cpSync(resolve("dist"), dist, { recursive: true });
-for (const f of ["sidepanel.html", "options.html"]) {
+for (const f of ["options.html"]) {
   if (!existsSync(join(dist, f))) writeFileSync(join(dist, f), "<!doctype html><title>stub</title>");
 }
 const browser = await puppeteer.launch({

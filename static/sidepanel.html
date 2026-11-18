@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rustpad Interview Copilot</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1f2328; --muted: #656d76; --border: #d0d7de; --chip: #eaeef2;
+    --error: #cf222e; --warning: #9a6700; --info: #0969da; --integrity: #8250df; --accent: #0969da;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d1117; --fg: #e6edf3; --muted: #8b949e; --border: #30363d; --chip: #21262d;
+      --error: #ff7b72; --warning: #d29922; --info: #58a6ff; --integrity: #bc8cff; --accent: #58a6ff;
+    }
+  }
+  body { margin: 0; padding: 12px; background: var(--bg); color: var(--fg); font: 13px/1.45 system-ui, sans-serif; }
+  button, textarea { font: inherit; color: inherit; }
+  button { padding: 6px 14px; border: 1px solid var(--border); border-radius: 6px; background: var(--chip); cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  textarea { width: 100%; box-sizing: border-box; min-height: 64px; margin: 4px 0 8px; padding: 6px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; resize: vertical; }
+  label { display: block; color: var(--muted); }
+  .toggle { margin: 8px 0; }
+  h2 { font-size: 14px; margin: 16px 0 6px; }
+  h3 { font-size: 12px; margin: 10px 0 4px; text-transform: capitalize; }
+  .status, .meta { color: var(--muted); }
+  .meta { font-size: 11px; }
+  .error { color: var(--error); font-weight: 600; }
+  .stale { padding: 4px 8px; border-radius: 6px; border: 1px solid var(--warning); color: var(--warning); }
+  .score { font-size: 28px; font-weight: 700; margin-top: 8px; }
+  .rationale { margin: 4px 0; }
+  .issue { display: flex; gap: 6px; align-items: baseline; margin: 3px 0; }
+  .issue-group.error h3 { color: var(--error); }
+  .issue-group.warning h3 { color: var(--warning); }
+  .issue-group.info h3 { color: var(--info); }
+  .issue-group.integrity h3 { color: var(--integrity); }
+  .line { font-family: ui-monospace, monospace; color: var(--muted); }
+  .chip { padding: 0 6px; border-radius: 10px; background: var(--chip); font-size: 11px; }
+  ul.questions { padding-left: 18px; }
+  ul.questions li { margin: 8px 0; }
+  .q { font-weight: 600; }
+  details p { margin: 4px 0; color: var(--muted); }
+</style>
+</head>
+<body>
+  <button id="analyze" type="button">Analyze</button>
+  <label class="toggle"><input id="auto" type="checkbox"> Auto-analyze</label>
+  <label for="problem">Problem statement</label>
+  <textarea id="problem" placeholder="Paste the interview problem (optional)"></textarea>
+  <div id="result"></div>
+  <script src="src/sidepanel/main.js"></script>
+</body>
+</html>
