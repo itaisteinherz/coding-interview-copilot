@@ -15,3 +15,4 @@ export type Review = {
 export type BridgeMessage =
   | { source: "rustpad-copilot-bridge"; type: "snapshot"; snapshot: Snapshot }
   | { source: "rustpad-copilot-bridge"; type: "no-editor" };
+export type RelayMessage = { kind: "snapshot"; snapshot: Snapshot } | { kind: "no-editor" };
