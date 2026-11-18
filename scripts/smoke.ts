@@ -11,7 +11,7 @@ const code = readFileSync(new URL("./fixtures/two-sum-buggy.py", import.meta.url
 const r = await reviewCode(
   { code, language: "python", versionId: 1, capturedAt: Date.now() },
   { problem: "Two Sum: return indices of two numbers adding to target.", previousQuestions: [] },
-  { apiKey, model: process.env.OPENAI_MODEL ?? "gpt-5" },
+  { apiKey, model: process.env.OPENAI_MODEL ?? "gpt-6.2-astra", baseUrl: process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1" },
 );
 console.log(JSON.stringify(r, null, 2));
 if ("kind" in r) { console.error("FAIL: error result"); process.exit(1); }

@@ -44,6 +44,15 @@ describe("startRelay", () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
+  it("forwards a rebuilt snapshot, dropping page-supplied extra fields", () => {
+    const send = vi.fn();
+    stop = startRelay(window, send);
+    dispatch({ ...good, snapshot: { ...snapshot, extra: "<script>", nested: { x: 1 } } });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]![0]).toEqual({ kind: "snapshot", snapshot });
+    expect(Object.keys(send.mock.calls[0]![0].snapshot).sort()).toEqual(["capturedAt", "code", "language", "versionId"]);
+  });
+
   it("forwards valid snapshot and no-editor messages", () => {
     const send = vi.fn();
     stop = startRelay(window, send);

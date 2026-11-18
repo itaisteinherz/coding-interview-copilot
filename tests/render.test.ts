@@ -30,6 +30,12 @@ describe("render", () => {
     expect(r.textContent).toContain("4 / 6");
   });
 
+  it("labels the review with the version it reviewed", () => {
+    const r = root();
+    render(r, mk({ review }));
+    expect(r.querySelector(".meta")!.textContent).toMatch(/^gpt-test · v3 · /);
+  });
+
   it("groups issues: integrity first, then error, warning, info", () => {
     const r = root();
     render(r, mk({ review }));

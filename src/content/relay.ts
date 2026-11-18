@@ -22,7 +22,10 @@ export function startRelay(win: Window, send: (msg: RelayMessage) => Promise<unk
     if (event.source !== win || event.origin !== win.location.origin) return;
     const data: unknown = event.data;
     if (!isBridgeMessage(data)) return;
-    forward(data.type === "snapshot" ? { kind: "snapshot", snapshot: data.snapshot } : { kind: "no-editor" });
+    if (data.type === "no-editor") return forward({ kind: "no-editor" });
+    // Rebuilt from validated fields only: never forward the page-supplied object itself.
+    const { code, language, versionId, capturedAt } = data.snapshot;
+    forward({ kind: "snapshot", snapshot: { code, language, versionId, capturedAt } });
   };
 
   win.addEventListener("message", onMessage);

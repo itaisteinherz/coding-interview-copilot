@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -89,10 +89,22 @@ describe("read-only guard", () => {
 
   for (const dir of ["src/page", "src/content"]) {
     it(`${dir} contains no editor/DOM mutation calls`, () => {
+      expect(walk(dir).length).toBeGreaterThan(0);
       const offenders = walk(dir).flatMap((f) =>
         scan(readFileSync(f, "utf8")).map((h) => `${f}:${h.line}: ${h.text}`),
       );
       expect(offenders).toEqual([]);
+    });
+  }
+
+  // The built bundles also contain everything the sources import (e.g. src/shared/once.ts).
+  for (const bundle of ["dist/src/page/bridge.js", "dist/src/content/relay.js"]) {
+    it(`${bundle} (built bundle) contains no editor/DOM mutation calls`, (ctx) => {
+      if (!existsSync(bundle)) {
+        console.warn(`read-only guard: ${bundle} not built; run \`npm run build\` to scan the bundle too`);
+        return ctx.skip();
+      }
+      expect(scan(readFileSync(bundle, "utf8")).map((h) => `${bundle}:${h.line}: ${h.text}`)).toEqual([]);
     });
   }
 });

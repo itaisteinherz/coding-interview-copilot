@@ -5,7 +5,7 @@
 // Prereqs: `npm run build`. Output: demo-output/{rustpad-copilot-demo.mp4,result.json,still-*.png}.
 import puppeteer from "puppeteer-core";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { startMockLlm } from "./mock-llm.mjs";
@@ -21,6 +21,8 @@ const REVIEW_TIMEOUT = live ? 120_000 : 30_000;
 if (!existsSync(join(dist, "manifest.json"))) throw new Error("dist/ is missing: run `npm run build` first");
 if (!existsSync(FFMPEG)) throw new Error(`ffmpeg not found at ${FFMPEG}`);
 mkdirSync(out, { recursive: true });
+// Start clean: stale recordings or results from an earlier run must not be mistaken for this run's output.
+for (const f of readdirSync(out)) if (/^(raw-.*\.mp4|still-.*\.png|captions\.ass|rustpad-copilot-demo\.mp4|result\.json)$/.test(f)) rmSync(join(out, f), { force: true });
 
 const redact = (s) => (KEY ? String(s).split(KEY).join("[redacted]") : String(s)).slice(0, 300);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -89,6 +91,19 @@ let A = null;
 let B = null;
 let fatal = null;
 const recorders = [];
+
+// The temp profiles hold the API key in extension storage: remove them even when interrupted.
+const cleanup = async () => {
+  await Promise.all(recorders.map((r) => r.stop().catch(() => {})));
+  await A?.close().catch(() => {});
+  await B?.close().catch(() => {});
+  await mock?.close().catch(() => {});
+  rmSync(tmpA, { recursive: true, force: true });
+  rmSync(tmpB, { recursive: true, force: true });
+};
+for (const sig of ["SIGINT", "SIGTERM"]) {
+  process.on(sig, () => void cleanup().finally(() => process.exit(130)));
+}
 
 try {
   let baseUrl;
@@ -187,6 +202,7 @@ try {
   const usersAfterReview = await usersIn(padB);
   const panelData = await panel.evaluate(() => ({
     score: document.querySelector(".score")?.textContent ?? "",
+    meta: document.querySelector(".meta")?.textContent ?? "",
     issues: document.querySelectorAll(".issue").length,
     questions: document.querySelectorAll("ul.questions li").length,
   }));
@@ -241,6 +257,7 @@ try {
   const v4 = (await model(padA))?.version;
   state.review2 = await panel.evaluate(() => ({
     score: document.querySelector(".score")?.textContent ?? "",
+    meta: document.querySelector(".meta")?.textContent ?? "",
     issues: document.querySelectorAll(".issue").length,
     questions: document.querySelectorAll("ul.questions li").length,
   }));
@@ -250,23 +267,20 @@ try {
   const finalB = (await model(padB))?.text;
   const usersEnd = await usersIn(padB);
   check("candidate's final text equals typed text plus the fix", finalB === EXPECTED_FIXED);
+  check("versionId samples are numbers (the unchanged-version checks are not vacuous)", [v1, v2, v3, v4].every((v) => typeof v === "number" && Number.isFinite(v)), [v1, v2, v3, v4].join(", "));
   check("monaco versionId unchanged across Analyze #1 (candidate idle)", v1 === v2, `${v1} -> ${v2}`);
   check("monaco versionId unchanged across Analyze #2 (candidate idle)", v3 === v4, `${v3} -> ${v4}`);
   check("Rustpad user list shows exactly 2 users (candidate + interviewer tab)", usersAfterReview === 2 && usersEnd === 2, `after review: ${usersAfterReview}, end: ${usersEnd}`);
   check("panel rendered a score like '3.5 / 6'", /^\d(\.5)? \/ 6$/.test(panelData.score), panelData.score);
   check("panel rendered at least 1 issue", panelData.issues >= 1, String(panelData.issues));
   check("panel rendered at least 1 question", panelData.questions >= 1, String(panelData.questions));
+  check("second review is a new one (meta line with version/timestamp or score differs from the first)", state.review2.meta !== "" && (state.review2.meta !== panelData.meta || state.review2.score !== panelData.score), `${panelData.meta} / ${panelData.score} -> ${state.review2.meta} / ${state.review2.score}`);
   check("second review rendered after the fix", /^\d(\.5)? \/ 6$/.test(state.review2.score), state.review2.score);
 } catch (e) {
   fatal = redact(e?.stack ?? e);
   check("script ran to completion", false, fatal.split("\n")[0]);
 } finally {
-  await Promise.all(recorders.map((r) => r.stop().catch(() => {})));
-  await A?.close().catch(() => {});
-  await B?.close().catch(() => {});
-  await mock?.close().catch(() => {});
-  rmSync(tmpA, { recursive: true, force: true });
-  rmSync(tmpB, { recursive: true, force: true });
+  await cleanup();
 }
 
 // Compose side by side (both scaled to 900 px high), with short captions in a strip above when a font exists.
