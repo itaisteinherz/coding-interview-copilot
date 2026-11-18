@@ -107,6 +107,86 @@ describe("service worker", () => {
     expect(p.sent.at(-1)!.state.problem).toBe("saved");
   });
 
+  describe("worker restart (state persisted in session storage)", () => {
+    // Two createBackground instances over one storage stub = the worker was killed and restarted.
+    const boot = (data: Map<string, unknown>, rc = vi.fn(async (s: Snapshot) => review(s.versionId))) =>
+      createBackground({
+        store: new TabStore(),
+        getSettings: async () => ({ ...DEFAULT_SETTINGS, apiKeys: { "https://api.openai.com": "k" } }),
+        saveSettings: async () => {},
+        reviewCode: rc as never,
+        loadTab: async (id) => data.get(`tab:${id}`) as never,
+        saveTab: async (id, rec) => void data.set(`tab:${id}`, JSON.parse(JSON.stringify(rec))),
+        removeTab: async (id) => void data.delete(`tab:${id}`),
+      });
+    const subscribe = async (bg: ReturnType<typeof boot>, tabId: number) => {
+      const p = fakePort();
+      bg.onPanelConnect(p.port);
+      p.send({ kind: "subscribe", tabId });
+      await flush();
+      return p;
+    };
+
+    it("a fresh worker shows the previous review and snapshot, and Analyze needs no new snapshot", async () => {
+      const data = new Map<string, unknown>();
+      const first = boot(data);
+      await first.onRelayMessage({ kind: "snapshot", snapshot: snap(1) }, 5);
+      const p1 = await subscribe(first, 5);
+      p1.send({ kind: "analyze" });
+      await flush();
+      expect(p1.sent.at(-1)!.state.review?.reviewedVersionId).toBe(1);
+
+      const rc2 = vi.fn(async (s: Snapshot) => review(s.versionId));
+      const second = boot(data, rc2);
+      const p2 = await subscribe(second, 5);
+      const st = p2.sent.at(-1)!.state;
+      expect(st.status).toBe("ready");
+      expect(st.review?.reviewedVersionId).toBe(1);
+      expect(st.snapshot?.versionId).toBe(1);
+      p2.send({ kind: "analyze" });
+      await flush();
+      expect(rc2).toHaveBeenCalledTimes(1);
+      expect(p2.sent.at(-1)!.state.status).toBe("ready");
+    });
+
+    it("a new snapshot after restart keeps the old review and marks it stale", async () => {
+      const data = new Map<string, unknown>();
+      const first = boot(data);
+      await first.onRelayMessage({ kind: "snapshot", snapshot: snap(1) }, 5);
+      const p1 = await subscribe(first, 5);
+      p1.send({ kind: "analyze" });
+      await flush();
+      const second = boot(data);
+      await second.onRelayMessage({ kind: "snapshot", snapshot: snap(2) }, 5);
+      const st = (await subscribe(second, 5)).sent.at(-1)!.state;
+      expect(st.stale).toBe(true);
+      expect(st.review?.reviewedVersionId).toBe(1);
+    });
+
+    it("a request that died with the worker does not leave the tab analyzing", async () => {
+      const data = new Map<string, unknown>();
+      const hang = vi.fn(() => new Promise(() => {}));
+      const first = boot(data, hang as never);
+      await first.onRelayMessage({ kind: "snapshot", snapshot: snap(1) }, 5);
+      const p1 = await subscribe(first, 5);
+      p1.send({ kind: "analyze" });
+      await flush();
+      expect(p1.sent.at(-1)!.state.status).toBe("analyzing");
+      const st = (await subscribe(boot(data), 5)).sent.at(-1)!.state;
+      expect(st.status).toBe("ready");
+    });
+
+    it("tab removal deletes the persisted record", async () => {
+      const data = new Map<string, unknown>();
+      const bg = boot(data);
+      await bg.onRelayMessage({ kind: "snapshot", snapshot: snap(1) }, 5);
+      expect(data.has("tab:5")).toBe(true);
+      bg.onTabRemoved(5);
+      await flush();
+      expect(data.has("tab:5")).toBe(false);
+    });
+  });
+
   describe("auto-analyze", () => {
     it("fires after autoIdleMs only when on and version differs", async () => {
       const { bg, rc, live } = setup({ autoAnalyze: true, autoIdleMs: 5000 });

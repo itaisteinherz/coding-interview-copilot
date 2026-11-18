@@ -76,3 +76,9 @@ It does not exercise a real model; run live mode for that.
 - Switching the pad language in Rustpad's dropdown after the first snapshot (Review Focus 3): the demo switches the
   language once, before typing, so a mid-session switch still needs a manual look.
 - A real provider's behaviour (rate limits, refusals, slow reasoning models) beyond the live-mode run.
+- Service-worker lifetime: reviews and snapshots are mirrored to `chrome.storage.session` and restored when Chrome
+  restarts the worker (unit-tested with a simulated restart); the panel pings every 20 s to keep the worker alive, and
+  `reviewCode` uses `responses.stream()` so a slow reasoning model keeps bytes flowing. The streaming path is verified
+  against the mock and unit tests only. Confirm in live mode that the provider (OpenAI, Together AI) supports
+  `stream: true` on `/responses` with structured output; if a provider does not, a non-streamed reply that takes more
+  than 30 s to start would let Chrome terminate the worker mid-request.

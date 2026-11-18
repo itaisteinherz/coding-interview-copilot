@@ -1,7 +1,7 @@
 import { activeApiKey, getSettings, saveSettings, type Settings } from "../settings";
 import { reviewCode } from "../review/client";
 import type { PanelToWorker, RelayMessage, WorkerToPanel } from "../shared/types";
-import { TabStore } from "./store";
+import { TabStore, type PersistedTab } from "./store";
 import { syncContentScripts } from "./origins";
 
 export type PortLike = {
@@ -21,6 +21,10 @@ export type Deps = {
   loadProblem?: (tabId: number) => Promise<string | undefined>;
   saveProblem?: (tabId: number, text: string) => Promise<void>;
   removeProblem?: (tabId: number) => Promise<void>;
+  // MV3 kills the worker after ~30 s idle: per-tab state is mirrored to storage and restored lazily.
+  loadTab?: (tabId: number) => Promise<PersistedTab | undefined>;
+  saveTab?: (tabId: number, rec: PersistedTab) => Promise<void>;
+  removeTab?: (tabId: number) => Promise<void>;
 };
 
 export function createBackground(deps: Deps) {
@@ -29,6 +33,31 @@ export function createBackground(deps: Deps) {
   const clearT = deps.clearTimeout ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
   const ports = new Map<number, Set<PortLike>>();
   const timers = new Map<number, unknown>();
+
+  const removals = new Map<number, number>(); // bumped on tab removal so in-flight loads don't resurrect the tab
+  const loading = new Map<number, Promise<void>>();
+  /** Restores this tab's persisted record once per worker lifetime, before any message mutates the tab. */
+  function ensureLoaded(tabId: number): Promise<void> {
+    if (store.has(tabId) || !deps.loadTab) return Promise.resolve();
+    let p = loading.get(tabId);
+    if (!p) {
+      const gen = removals.get(tabId) ?? 0;
+      p = deps
+        .loadTab(tabId)
+        .then((rec) => {
+          if (rec && !store.has(tabId) && (removals.get(tabId) ?? 0) === gen) store.hydrate(tabId, rec);
+        })
+        .catch(() => {}) // best effort: behave like a fresh worker
+        .finally(() => loading.delete(tabId));
+      loading.set(tabId, p);
+    }
+    return p;
+  }
+
+  const persist = (tabId: number) => {
+    const rec = store.serialize(tabId);
+    if (rec) void deps.saveTab?.(tabId, rec)?.catch(() => {});
+  };
 
   const push = (tabId: number) => {
     const state = store.state(tabId);
@@ -57,6 +86,7 @@ export function createBackground(deps: Deps) {
 
   async function analyze(tabId: number): Promise<void> {
     cancelTimer(tabId);
+    await ensureLoaded(tabId);
     const begun = store.beginAnalysis(tabId);
     push(tabId);
     if ("skip" in begun) return;
@@ -70,6 +100,7 @@ export function createBackground(deps: Deps) {
       result = { kind: "network" as const, message: e instanceof Error ? e.message : String(e) };
     }
     if (!store.finishAnalysis(tabId, begun.requestId, result)) return;
+    persist(tabId);
     push(tabId);
     // A newer version arrived mid-flight and its idle timer already fired: pick it up now.
     const cur = store.state(tabId);
@@ -79,13 +110,18 @@ export function createBackground(deps: Deps) {
   }
 
   async function onRelayMessage(msg: RelayMessage, tabId: number): Promise<void> {
+    const gen = removals.get(tabId) ?? 0;
+    await ensureLoaded(tabId);
+    if ((removals.get(tabId) ?? 0) !== gen) return; // tab was closed while its record loaded
     if (msg.kind === "no-editor") {
       store.onNoEditor(tabId);
+      persist(tabId);
       cancelTimer(tabId);
       push(tabId);
       return;
     }
     store.onSnapshot(tabId, msg.snapshot);
+    persist(tabId);
     cancelTimer(tabId);
     push(tabId);
     let s: Settings;
@@ -105,6 +141,7 @@ export function createBackground(deps: Deps) {
       if (m.kind === "subscribe") {
         if (tabId !== null) ports.get(tabId)?.delete(port);
         const id = (tabId = m.tabId);
+        await ensureLoaded(id);
         if (!ports.has(id)) ports.set(id, new Set());
         ports.get(id)!.add(port);
         if (store.state(id).problem === "" && deps.loadProblem) {
@@ -118,7 +155,7 @@ export function createBackground(deps: Deps) {
         port.postMessage({ kind: "state", state: store.state(id) });
         return;
       }
-      if (tabId === null) return;
+      if (tabId === null || m.kind === "ping") return; // ping only keeps the worker alive
       if (m.kind === "analyze") await analyze(tabId);
       else if (m.kind === "set-problem") {
         store.setProblem(tabId, m.text);
@@ -138,10 +175,13 @@ export function createBackground(deps: Deps) {
   }
 
   function onTabRemoved(tabId: number): void {
+    removals.set(tabId, (removals.get(tabId) ?? 0) + 1);
+    loading.delete(tabId);
     cancelTimer(tabId);
     ports.delete(tabId);
     store.drop(tabId);
     void deps.removeProblem?.(tabId)?.catch(() => {});
+    void deps.removeTab?.(tabId)?.catch(() => {});
   }
 
   return { onRelayMessage, onPanelConnect, onTabRemoved };
@@ -149,6 +189,7 @@ export function createBackground(deps: Deps) {
 
 if (typeof chrome !== "undefined" && chrome.runtime?.id) {
   const key = (tabId: number) => `problem:${tabId}`;
+  const tabKey = (tabId: number) => `tab:${tabId}`;
   const bg = createBackground({
     store: new TabStore(),
     getSettings,
@@ -157,6 +198,9 @@ if (typeof chrome !== "undefined" && chrome.runtime?.id) {
     loadProblem: async (tabId) => ((await chrome.storage.session.get(key(tabId)))[key(tabId)] as string | undefined),
     saveProblem: (tabId, text) => chrome.storage.session.set({ [key(tabId)]: text }),
     removeProblem: (tabId) => chrome.storage.session.remove(key(tabId)),
+    loadTab: async (tabId) => ((await chrome.storage.session.get(tabKey(tabId)))[tabKey(tabId)] as PersistedTab | undefined),
+    saveTab: (tabId, rec) => chrome.storage.session.set({ [tabKey(tabId)]: rec }),
+    removeTab: (tabId) => chrome.storage.session.remove(tabKey(tabId)),
   });
   chrome.runtime.onMessage.addListener((msg: RelayMessage, sender) => {
     if (sender.tab?.id !== undefined) void bg.onRelayMessage(msg, sender.tab.id);

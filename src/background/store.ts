@@ -11,6 +11,14 @@ type Tab = {
   finishedId: number;
 };
 
+/** What survives a service-worker restart. Never includes an in-flight request or the problem text (stored separately). */
+export type PersistedTab = {
+  snapshot: Snapshot | null;
+  noEditor: boolean;
+  review: Review | null;
+  error: ReviewError | null;
+};
+
 export class TabStore {
   private tabs = new Map<number, Tab>();
 
@@ -25,6 +33,17 @@ export class TabStore {
       this.tabs.set(tabId, t);
     }
     return t;
+  }
+
+  serialize(tabId: number): PersistedTab | undefined {
+    const t = this.tabs.get(tabId);
+    return t && { snapshot: t.snapshot, noEditor: t.noEditor, review: t.review, error: t.error };
+  }
+
+  /** Restores a persisted record into a tab the store does not know yet; request counters start fresh. */
+  hydrate(tabId: number, rec: PersistedTab): void {
+    if (this.tabs.has(tabId)) return;
+    this.tabs.set(tabId, { ...this.fresh(), snapshot: rec.snapshot, noEditor: rec.noEditor, review: rec.review, error: rec.error });
   }
 
   has(tabId: number): boolean {
