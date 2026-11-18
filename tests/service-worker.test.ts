@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createBackground, type PortLike } from "../src/background/service-worker";
 import { TabStore } from "../src/background/store";
-import { DEFAULT_SETTINGS, type Settings } from "../src/settings";
+import { DEFAULT_SETTINGS, originOf, type Settings } from "../src/settings";
 import type { PanelToWorker, Review, Snapshot, WorkerToPanel } from "../src/shared/types";
 
 const snap = (versionId: number): Snapshot => ({ code: "x = 1", language: "python", versionId, capturedAt: 0 });
@@ -25,7 +25,8 @@ function fakePort() {
 function setup(settings: Partial<Settings> = {}, rc = vi.fn(async (s: Snapshot) => review(s.versionId))) {
   const store = new TabStore();
   const timers: { cb: () => void; ms: number; cleared: boolean }[] = [];
-  const cfg: Settings = { ...DEFAULT_SETTINGS, apiKey: "k", ...settings };
+  const cfg: Settings = { ...DEFAULT_SETTINGS, ...settings };
+  if (!settings.apiKeys) cfg.apiKeys = { [originOf(cfg.baseUrl)]: "k" };
   const bg = createBackground({
     store,
     getSettings: async () => cfg,
@@ -56,9 +57,21 @@ describe("service worker", () => {
     expect(p.sent.at(-1)!.state.review?.reviewedVersionId).toBe(3);
   });
 
+  it("passes only the key for the active provider's origin", async () => {
+    const apiKeys = { "https://api.openai.com": "sk-openai", "https://api.together.ai": "tg-key" };
+    const { bg, rc } = setup({ apiKeys, baseUrl: "https://api.together.ai/v1" });
+    await bg.onRelayMessage({ kind: "snapshot", snapshot: snap(1) }, 1);
+    const p = fakePort();
+    bg.onPanelConnect(p.port);
+    p.send({ kind: "subscribe", tabId: 1 });
+    p.send({ kind: "analyze" });
+    await flush();
+    expect((rc.mock.calls[0] as any)[2].apiKey).toBe("tg-key");
+  });
+
   it("passes through a no-key error without extra handling", async () => {
     const rc = vi.fn(async () => ({ kind: "no-key" as const, message: "no key" }));
-    const { bg } = setup({ apiKey: "" }, rc as never);
+    const { bg } = setup({ apiKeys: {} }, rc as never);
     await bg.onRelayMessage({ kind: "snapshot", snapshot: snap(1) }, 1);
     const p = fakePort();
     bg.onPanelConnect(p.port);
