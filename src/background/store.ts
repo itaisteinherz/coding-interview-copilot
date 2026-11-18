@@ -1,0 +1,90 @@
+import type { ReviewContext, ReviewError } from "../review/client";
+import type { PanelState, Review, Snapshot } from "../shared/types";
+
+type Tab = {
+  snapshot: Snapshot | null;
+  noEditor: boolean;
+  review: Review | null;
+  error: ReviewError | null;
+  problem: string;
+  startedId: number;
+  finishedId: number;
+};
+
+export class TabStore {
+  private tabs = new Map<number, Tab>();
+
+  private tab(tabId: number): Tab {
+    let t = this.tabs.get(tabId);
+    if (!t) {
+      t = { snapshot: null, noEditor: false, review: null, error: null, problem: "", startedId: 0, finishedId: 0 };
+      this.tabs.set(tabId, t);
+    }
+    return t;
+  }
+
+  onSnapshot(tabId: number, s: Snapshot): void {
+    const t = this.tab(tabId);
+    t.snapshot = s;
+    t.noEditor = false;
+  }
+
+  onNoEditor(tabId: number): void {
+    this.tab(tabId).noEditor = true;
+  }
+
+  beginAnalysis(
+    tabId: number,
+  ): { requestId: number; snapshot: Snapshot; ctx: ReviewContext } | { skip: "empty" | "no-snapshot" } {
+    const t = this.tab(tabId);
+    if (!t.snapshot) return { skip: "no-snapshot" };
+    if (t.snapshot.code.trim() === "") return { skip: "empty" };
+    const requestId = ++t.startedId;
+    return {
+      requestId,
+      snapshot: t.snapshot,
+      ctx: { problem: t.problem, previousQuestions: t.review?.questions.map((q) => q.question) ?? [] },
+    };
+  }
+
+  /** Returns false when the result is dropped because a newer request already finished. */
+  finishAnalysis(tabId: number, requestId: number, r: Review | ReviewError): boolean {
+    const t = this.tab(tabId);
+    if (requestId <= t.finishedId) return false;
+    t.finishedId = requestId;
+    if ("kind" in r) {
+      t.error = r;
+    } else {
+      t.review = r;
+      t.error = null;
+    }
+    return true;
+  }
+
+  setProblem(tabId: number, text: string): void {
+    this.tab(tabId).problem = text;
+  }
+
+  drop(tabId: number): void {
+    this.tabs.delete(tabId);
+  }
+
+  state(tabId: number): PanelState {
+    const t = this.tab(tabId);
+    let status: PanelState["status"];
+    if (t.noEditor) status = "no-editor";
+    else if (!t.snapshot) status = "no-pad";
+    else if (t.startedId > t.finishedId) status = "analyzing";
+    else if (t.snapshot.code.trim() === "") status = "empty";
+    else if (t.error) status = "error";
+    else status = "ready";
+    return {
+      status,
+      snapshot: t.snapshot,
+      review: t.review,
+      error: t.error,
+      stale: !!t.review && !!t.snapshot && t.snapshot.versionId !== t.review.reviewedVersionId,
+      problem: t.problem,
+    };
+  }
+}
