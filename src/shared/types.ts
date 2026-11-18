@@ -1,3 +1,4 @@
+import type { ReviewError } from "../review/client";
 export type Snapshot = { code: string; language: string; versionId: number; capturedAt: number };
 export type Severity = "error" | "warning" | "info";
 export type IssueCategory = "syntax" | "bug" | "smell" | "complexity" | "style" | "integrity";
@@ -16,3 +17,18 @@ export type BridgeMessage =
   | { source: "rustpad-copilot-bridge"; type: "snapshot"; snapshot: Snapshot }
   | { source: "rustpad-copilot-bridge"; type: "no-editor" };
 export type RelayMessage = { kind: "snapshot"; snapshot: Snapshot } | { kind: "no-editor" };
+
+export type PanelState = {
+  status: "no-pad" | "no-editor" | "empty" | "ready" | "analyzing" | "error";
+  snapshot: Snapshot | null;
+  review: Review | null;
+  error: ReviewError | null;
+  stale: boolean;
+  problem: string;
+};
+export type PanelToWorker =
+  | { kind: "subscribe"; tabId: number }
+  | { kind: "analyze" }
+  | { kind: "set-problem"; text: string }
+  | { kind: "set-auto"; enabled: boolean };
+export type WorkerToPanel = { kind: "state"; state: PanelState };
