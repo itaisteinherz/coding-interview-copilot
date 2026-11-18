@@ -11,71 +11,71 @@ const result = $('result');
 const pinned = pinnedTabId(location.search);
 
 const NO_PAD: PanelState = {
-  status: 'no-pad', snapshot: null, review: null, error: null, stale: false, problem: '',
+    status: 'no-pad', snapshot: null, review: null, error: null, stale: false, problem: '',
 };
 
 function show(state: PanelState): void {
-  render(result, state);
-  syncControls(controls, state);
+    render(result, state);
+    syncControls(controls, state);
 }
 
 const conn = new PanelConnection({
-  async queryActiveTab() {
-    if (pinned !== undefined) {
-      return pinned;
-    }
+    async queryActiveTab() {
+        if (pinned !== undefined) {
+            return pinned;
+        }
 
-    const tabs = await chrome.tabs.query({active: true, currentWindow: true});
-    return tabs[0]?.id;
-  },
-  connectPort: () => chrome.runtime.connect({name: 'panel'}),
-  onState: show,
-  onNoTab() {
-    show(NO_PAD);
-  },
-  setTimeout: (fn, ms) => setTimeout(fn, ms),
-  clearTimeout(id) {
-    clearTimeout(id as ReturnType<typeof setTimeout>);
-  },
-  setInterval: (fn, ms) => setInterval(fn, ms),
-  clearInterval(id) {
-    clearInterval(id as ReturnType<typeof setInterval>);
-  },
+        const tabs = await chrome.tabs.query({active: true, currentWindow: true});
+        return tabs[0]?.id;
+    },
+    connectPort: () => chrome.runtime.connect({name: 'panel'}),
+    onState: show,
+    onNoTab() {
+        show(NO_PAD);
+    },
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout(id) {
+        clearTimeout(id as ReturnType<typeof setTimeout>);
+    },
+    setInterval: (fn, ms) => setInterval(fn, ms),
+    clearInterval(id) {
+        clearInterval(id as ReturnType<typeof setInterval>);
+    },
 });
 
 controls.analyze.addEventListener('click', () => {
-  conn.send({kind: 'analyze'});
+    conn.send({kind: 'analyze'});
 });
 auto.addEventListener('change', () => {
-  conn.send({kind: 'set-auto', enabled: auto.checked});
+    conn.send({kind: 'set-auto', enabled: auto.checked});
 });
 
 controls.problem.addEventListener('input', () => {
-  conn.setProblem(controls.problem.value);
+    conn.setProblem(controls.problem.value);
 });
 
 if (pinned === undefined) {
-  chrome.tabs.onActivated.addListener(info => {
-    void chrome.windows.getCurrent().then(w => {
-      if (w.id === info.windowId) {
-        void conn.connect();
-      }
+    chrome.tabs.onActivated.addListener(info => {
+        void chrome.windows.getCurrent().then(w => {
+            if (w.id === info.windowId) {
+                void conn.connect();
+            }
+        });
     });
-  });
-  chrome.tabs.onUpdated.addListener((tabId, change) => {
-    if (change.status !== 'complete') {
-      return;
-    }
+    chrome.tabs.onUpdated.addListener((tabId, change) => {
+        if (change.status !== 'complete') {
+            return;
+        }
 
-    void chrome.tabs.query({active: true, currentWindow: true}).then(([t]) => {
-      if (t?.id === tabId) {
-        void conn.connect();
-      }
+        void chrome.tabs.query({active: true, currentWindow: true}).then(([t]) => {
+            if (t?.id === tabId) {
+                void conn.connect();
+            }
+        });
     });
-  });
 }
 
 void getSettings().then(s => {
-  auto.checked = s.autoAnalyze;
+    auto.checked = s.autoAnalyze;
 });
 void conn.connect();

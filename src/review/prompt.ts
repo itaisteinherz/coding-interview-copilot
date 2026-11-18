@@ -23,16 +23,16 @@ testing), never ones that hand the candidate the answer. Do not repeat questions
 const esc = (s: string) => s.replaceAll('<', '&lt;');
 
 export function buildUserMessage(s: Snapshot, ctx: ReviewContext): string {
-  const problem = ctx.problem.trim() === '' ? 'Not provided' : esc(ctx.problem.trim());
-  const suggested = ctx.previousQuestions.map(q => esc(q)).join('\n');
-  const code = s.code
-    .split('\n')
-    .map((line, i) => `${i + 1}| ${esc(line)}`)
-    .join('\n');
-  return [
-    `<problem>\n${problem}\n</problem>`,
-    `<language>${esc(s.language)}</language>`,
-    `<already_suggested>\n${suggested}\n</already_suggested>`,
-    `<candidate_code>\n${code}\n</candidate_code>`,
-  ].join('\n');
+    const problem = ctx.problem.trim() === '' ? 'Not provided' : esc(ctx.problem.trim());
+    const suggested = ctx.previousQuestions.map(q => esc(q)).join('\n');
+    const code = s.code
+        .split('\n')
+        .map((line, i) => `${i + 1}| ${esc(line)}`)
+        .join('\n');
+    return [
+        `<problem>\n${problem}\n</problem>`,
+        `<language>${esc(s.language)}</language>`,
+        `<already_suggested>\n${suggested}\n</already_suggested>`,
+        `<candidate_code>\n${code}\n</candidate_code>`,
+    ].join('\n');
 }

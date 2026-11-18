@@ -3,141 +3,141 @@ import {render, syncControls} from '../src/sidepanel/render.js';
 import type {PanelState, Review} from '../src/shared/types.js';
 
 const review: Review = {
-  score: 4.5,
-  scoreRationale: 'Solid but untested.',
-  issues: [
-    {
-      line: 3, severity: 'info', category: 'style', message: 'naming',
-    },
-    {
-      line: null, severity: 'error', category: 'bug', message: 'off by one',
-    },
-    {
-      line: 7, severity: 'warning', category: 'smell', message: 'long fn',
-    },
-    {
-      line: 9, severity: 'info', category: 'integrity', message: 'looks pasted',
-    },
-  ],
-  questions: [{question: 'Why a map?', why: 'Probes data structure choice', lines: [2]}],
-  reviewedVersionId: 3,
-  reviewedAt: 1_700_000_000_000,
-  servedBy: 'gpt-test',
+    score: 4.5,
+    scoreRationale: 'Solid but untested.',
+    issues: [
+        {
+            line: 3, severity: 'info', category: 'style', message: 'naming',
+        },
+        {
+            line: null, severity: 'error', category: 'bug', message: 'off by one',
+        },
+        {
+            line: 7, severity: 'warning', category: 'smell', message: 'long fn',
+        },
+        {
+            line: 9, severity: 'info', category: 'integrity', message: 'looks pasted',
+        },
+    ],
+    questions: [{question: 'Why a map?', why: 'Probes data structure choice', lines: [2]}],
+    reviewedVersionId: 3,
+    reviewedAt: 1_700_000_000_000,
+    servedBy: 'gpt-test',
 };
 const base: PanelState = {
-  status: 'ready', snapshot: null, review: null, error: null, stale: false, problem: '',
+    status: 'ready', snapshot: null, review: null, error: null, stale: false, problem: '',
 };
 const mk = (p: Partial<PanelState> = {}): PanelState => ({...base, ...p});
 const root = () => document.createElement('div');
 
 describe('render', () => {
-  it('shows score and rationale', () => {
-    const r = root();
-    render(r, mk({review}));
-    expect(r.textContent).toContain('4.5 / 6');
-    expect(r.textContent).toContain('Solid but untested.');
-    render(r, mk({review: {...review, score: 4}}));
-    expect(r.textContent).toContain('4 / 6');
-  });
+    it('shows score and rationale', () => {
+        const r = root();
+        render(r, mk({review}));
+        expect(r.textContent).toContain('4.5 / 6');
+        expect(r.textContent).toContain('Solid but untested.');
+        render(r, mk({review: {...review, score: 4}}));
+        expect(r.textContent).toContain('4 / 6');
+    });
 
-  it('labels the review with the version it reviewed', () => {
-    const r = root();
-    render(r, mk({review}));
-    expect(r.querySelector('.meta')!.textContent).toMatch(/^gpt-test · v3 · /u);
-  });
+    it('labels the review with the version it reviewed', () => {
+        const r = root();
+        render(r, mk({review}));
+        expect(r.querySelector('.meta')!.textContent).toMatch(/^gpt-test · v3 · /u);
+    });
 
-  it('groups issues: integrity first, then error, warning, info', () => {
-    const r = root();
-    render(r, mk({review}));
-    const groups = [...r.querySelectorAll('.issue-group')];
-    expect(groups.map(g => g.querySelector('h3')!.textContent)).toEqual(['Integrity', 'error', 'warning', 'info']);
-    const error = groups[1].querySelector('.issue')!;
-    expect(error.textContent).not.toMatch(/L\d/u);
-    expect(error.querySelector('.chip')!.textContent).toBe('bug');
-    expect(groups[2].querySelector('.issue')!.textContent).toContain('L7');
-    expect(groups[0].querySelector('.issue')!.textContent).toContain('looks pasted');
-  });
+    it('groups issues: integrity first, then error, warning, info', () => {
+        const r = root();
+        render(r, mk({review}));
+        const groups = [...r.querySelectorAll('.issue-group')];
+        expect(groups.map(g => g.querySelector('h3')!.textContent)).toEqual(['Integrity', 'error', 'warning', 'info']);
+        const error = groups[1].querySelector('.issue')!;
+        expect(error.textContent).not.toMatch(/L\d/u);
+        expect(error.querySelector('.chip')!.textContent).toBe('bug');
+        expect(groups[2].querySelector('.issue')!.textContent).toContain('L7');
+        expect(groups[0].querySelector('.issue')!.textContent).toContain('looks pasted');
+    });
 
-  it('renders questions with collapsed details', () => {
-    const r = root();
-    render(r, mk({review}));
-    const li = r.querySelector(':scope ul.questions > li')!;
-    expect(li.textContent).toContain('Why a map?');
-    const d = li.querySelector('details')!;
-    expect(d.open).toBe(false);
-    expect(d.textContent).toContain('Probes data structure choice');
-  });
+    it('renders questions with collapsed details', () => {
+        const r = root();
+        render(r, mk({review}));
+        const li = r.querySelector(':scope ul.questions > li')!;
+        expect(li.textContent).toContain('Why a map?');
+        const d = li.querySelector('details')!;
+        expect(d.open).toBe(false);
+        expect(d.textContent).toContain('Probes data structure choice');
+    });
 
-  it('shows stale badge only with review and snapshot', () => {
-    const snapshot = {
-      code: '', language: 'js', versionId: 5, capturedAt: 0,
-    };
-    const r = root();
-    render(r, mk({review, snapshot, stale: true}));
-    expect(r.textContent).toContain('Code changed since this review (v3 → v5)');
-    render(r, mk({review, snapshot, stale: false}));
-    expect(r.textContent).not.toContain('Code changed');
-    render(r, mk({snapshot, stale: true}));
-    expect(r.textContent).not.toContain('Code changed');
-  });
+    it('shows stale badge only with review and snapshot', () => {
+        const snapshot = {
+            code: '', language: 'js', versionId: 5, capturedAt: 0,
+        };
+        const r = root();
+        render(r, mk({review, snapshot, stale: true}));
+        expect(r.textContent).toContain('Code changed since this review (v3 → v5)');
+        render(r, mk({review, snapshot, stale: false}));
+        expect(r.textContent).not.toContain('Code changed');
+        render(r, mk({snapshot, stale: true}));
+        expect(r.textContent).not.toContain('Code changed');
+    });
 
-  it('shows status messages', () => {
-    const r = root();
-    render(r, mk({status: 'empty'}));
-    expect(r.textContent).toContain('Nothing to review yet');
-    render(r, mk({status: 'no-pad'}));
-    expect(r.textContent).toContain('Open a Rustpad tab');
-    render(r, mk({status: 'no-editor'}));
-    expect(r.textContent).toContain('Couldn\'t find the Rustpad editor on this page');
-  });
+    it('shows status messages', () => {
+        const r = root();
+        render(r, mk({status: 'empty'}));
+        expect(r.textContent).toContain('Nothing to review yet');
+        render(r, mk({status: 'no-pad'}));
+        expect(r.textContent).toContain('Open a Rustpad tab');
+        render(r, mk({status: 'no-editor'}));
+        expect(r.textContent).toContain('Couldn\'t find the Rustpad editor on this page');
+    });
 
-  it('shows error above the previous review', () => {
-    const r = root();
-    render(r, mk({status: 'error', review, error: {kind: 'network', message: 'Network down'}}));
-    const t = r.textContent;
-    expect(t).toContain('Network down');
-    expect(t.indexOf('Network down')).toBeLessThan(t.indexOf('4.5 / 6'));
-  });
+    it('shows error above the previous review', () => {
+        const r = root();
+        render(r, mk({status: 'error', review, error: {kind: 'network', message: 'Network down'}}));
+        const t = r.textContent;
+        expect(t).toContain('Network down');
+        expect(t.indexOf('Network down')).toBeLessThan(t.indexOf('4.5 / 6'));
+    });
 
-  it('renders model output as text, not HTML', () => {
-    const r = root();
-    const bad = '<img src=x onerror=alert(1)>';
-    render(r, mk({review: {...review, scoreRationale: bad, issues: [{...review.issues[0], message: bad}]}}));
-    expect(r.querySelector('img')).toBeNull();
-    expect(r.textContent).toContain(bad);
-  });
+    it('renders model output as text, not HTML', () => {
+        const r = root();
+        const bad = '<img src=x onerror=alert(1)>';
+        render(r, mk({review: {...review, scoreRationale: bad, issues: [{...review.issues[0], message: bad}]}}));
+        expect(r.querySelector('img')).toBeNull();
+        expect(r.textContent).toContain(bad);
+    });
 
-  it('is idempotent', () => {
-    const r = root();
-    render(r, mk({review}));
-    const first = r.innerHTML;
-    render(r, mk({review}));
-    expect(r.innerHTML).toBe(first);
-  });
+    it('is idempotent', () => {
+        const r = root();
+        render(r, mk({review}));
+        const first = r.innerHTML;
+        render(r, mk({review}));
+        expect(r.innerHTML).toBe(first);
+    });
 });
 
 describe('syncControls', () => {
-  const controls = () => {
-    document.body.replaceChildren();
-    const analyze = document.createElement('button');
-    const problem = document.createElement('textarea');
-    document.body.append(analyze, problem);
-    return {analyze, problem};
-  };
+    const controls = () => {
+        document.body.replaceChildren();
+        const analyze = document.createElement('button');
+        const problem = document.createElement('textarea');
+        document.body.append(analyze, problem);
+        return {analyze, problem};
+    };
 
-  it('disables analyze while analyzing', () => {
-    const c = controls();
-    syncControls(c, mk({status: 'analyzing'}));
-    expect(c.analyze.disabled).toBe(true);
-    syncControls(c, mk());
-    expect(c.analyze.disabled).toBe(false);
-  });
-  it('sets problem unless focused', () => {
-    const c = controls();
-    syncControls(c, mk({problem: 'two sum'}));
-    expect(c.problem.value).toBe('two sum');
-    c.problem.focus();
-    syncControls(c, mk({problem: 'other'}));
-    expect(c.problem.value).toBe('two sum');
-  });
+    it('disables analyze while analyzing', () => {
+        const c = controls();
+        syncControls(c, mk({status: 'analyzing'}));
+        expect(c.analyze.disabled).toBe(true);
+        syncControls(c, mk());
+        expect(c.analyze.disabled).toBe(false);
+    });
+    it('sets problem unless focused', () => {
+        const c = controls();
+        syncControls(c, mk({problem: 'two sum'}));
+        expect(c.problem.value).toBe('two sum');
+        c.problem.focus();
+        syncControls(c, mk({problem: 'other'}));
+        expect(c.problem.value).toBe('two sum');
+    });
 });

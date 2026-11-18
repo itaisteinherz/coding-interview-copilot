@@ -6,31 +6,31 @@ export type IssueCategory = 'syntax' | 'bug' | 'smell' | 'complexity' | 'style' 
 export type Issue = {line: number | null; severity: Severity; category: IssueCategory; message: string};
 export type Question = {question: string; why: string; lines: number[]};
 export type Review = {
-  score: number;
-  scoreRationale: string;
-  issues: Issue[];
-  questions: Question[];
-  reviewedVersionId: number;
-  reviewedAt: number;
-  servedBy: string;
+    score: number;
+    scoreRationale: string;
+    issues: Issue[];
+    questions: Question[];
+    reviewedVersionId: number;
+    reviewedAt: number;
+    servedBy: string;
 };
 export type BridgeMessage =
-  | {source: 'rustpad-copilot-bridge'; type: 'snapshot'; snapshot: Snapshot}
-  | {source: 'rustpad-copilot-bridge'; type: 'no-editor'};
+    | {source: 'rustpad-copilot-bridge'; type: 'snapshot'; snapshot: Snapshot}
+    | {source: 'rustpad-copilot-bridge'; type: 'no-editor'};
 export type RelayMessage = {kind: 'snapshot'; snapshot: Snapshot} | {kind: 'no-editor'};
 
 export type PanelState = {
-  status: 'no-pad' | 'no-editor' | 'empty' | 'ready' | 'analyzing' | 'error';
-  snapshot: Snapshot | null;
-  review: Review | null;
-  error: ReviewError | null;
-  stale: boolean;
-  problem: string;
+    status: 'no-pad' | 'no-editor' | 'empty' | 'ready' | 'analyzing' | 'error';
+    snapshot: Snapshot | null;
+    review: Review | null;
+    error: ReviewError | null;
+    stale: boolean;
+    problem: string;
 };
 export type PanelToWorker =
-  | {kind: 'subscribe'; tabId: number}
-  | {kind: 'analyze'}
-  | {kind: 'set-problem'; text: string}
-  | {kind: 'set-auto'; enabled: boolean}
-  | {kind: 'ping'};
+    | {kind: 'subscribe'; tabId: number}
+    | {kind: 'analyze'}
+    | {kind: 'set-problem'; text: string}
+    | {kind: 'set-auto'; enabled: boolean}
+    | {kind: 'ping'};
 export type WorkerToPanel = {kind: 'state'; state: PanelState};
