@@ -41,7 +41,9 @@ export async function reviewCode(
 
   let response;
   try {
-    response = await c.responses.parse({
+    // Streaming keeps bytes flowing: Chrome kills an MV3 worker whose fetch gets no response for 30 s,
+    // and a reasoning model can think that long before the first byte of a non-streamed reply.
+    response = await c.responses.stream({
       model: opts.model,
       instructions: SYSTEM_PROMPT,
       input: buildUserMessage(s, ctx),
@@ -49,7 +51,7 @@ export async function reviewCode(
       reasoning: { effort: "medium" },
       max_output_tokens: 16000,
       store: false,
-    });
+    }).finalResponse();
   } catch (e) {
     return mapError(e);
   }

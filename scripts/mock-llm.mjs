@@ -83,7 +83,19 @@ export async function startMockLlm({ delayMs = DELAY_MS } = {}) {
         try { parsed = JSON.parse(body); } catch {}
         // Once the candidate's fix (`i + 1`) is in the submitted code, return the improved review.
         const fixed = typeof parsed.input === "string" && parsed.input.includes("range(i + 1");
-        setTimeout(() => json(200, responseBody(parsed.model ?? "mock-model", fixed ? SECOND : FIRST)), delayMs);
+        const full = responseBody(parsed.model ?? "mock-model", fixed ? SECOND : FIRST);
+        if (parsed.stream === true) {
+          // Server-sent events, like the real Responses API: created now, completed after the delay.
+          const ev = (e) => res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
+          res.writeHead(200, { "content-type": "text/event-stream" });
+          ev({ type: "response.created", sequence_number: 0, response: { ...full, status: "in_progress", output: [] } });
+          setTimeout(() => {
+            ev({ type: "response.completed", sequence_number: 1, response: full });
+            res.end();
+          }, delayMs);
+          return;
+        }
+        setTimeout(() => json(200, full), delayMs);
       });
       return;
     }

@@ -9,7 +9,15 @@ const snap = { code: "def f():\n  pass", language: "python", versionId: 7, captu
 const ctx = { problem: "P", previousQuestions: ["old"] };
 const opts = { apiKey: "sk-test", model: "gpt-x", baseUrl: "https://api.example.com/v1" };
 const parsed = { score: 4.3, scoreRationale: "ok", issues: [{ line: null, severity: "info", category: "style", message: "m" }], questions: [{ question: "q", why: "w", lines: [1] }] };
-const mk = (parse: (...a: any[]) => any) => ({ responses: { parse } }) as unknown as OpenAI;
+// reviewCode streams (bytes keep arriving, so MV3 does not kill the worker on a slow reasoning model);
+// the fake's "parse" stands in for the stream's final parsed response.
+const mk = (parse: (...a: any[]) => any) =>
+  ({ responses: { stream: (...a: any[]) => ({ finalResponse: async () => parse(...a) }) } }) as unknown as OpenAI;
+const sse = (events: object[]) =>
+  new Response(events.map((e: any) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(""), {
+    status: 200,
+    headers: { "content-type": "text/event-stream" },
+  });
 const ok = (extra: object = {}) => ({ status: "completed", model: "gpt-x-2026", output: [], output_parsed: parsed, ...extra });
 const isErr = (r: Review | ReviewError): r is ReviewError => "kind" in r;
 
@@ -77,6 +85,27 @@ describe("reviewCode", () => {
       await reviewCode(snap, ctx, { ...opts, baseUrl: "https://api.together.ai/v1" });
     } finally { globalThis.fetch = orig; }
     expect(urls[0]).toMatch(/^https:\/\/api\.together\.ai\/v1\/responses/);
+  });
+  it("really streams: parses structured output from SSE events end to end", async () => {
+    const orig = globalThis.fetch;
+    let body: any;
+    globalThis.fetch = (async (_u: any, init: any) => {
+      body = JSON.parse(init.body);
+      const response = {
+        id: "r1", object: "response", created_at: 0, status: "completed", model: "m-served", parallel_tool_calls: false, tools: [],
+        output: [{ type: "message", id: "m1", status: "completed", role: "assistant", content: [{ type: "output_text", text: JSON.stringify(parsed), annotations: [] }] }],
+      };
+      return sse([
+        { type: "response.created", sequence_number: 0, response: { ...response, status: "in_progress", output: [] } },
+        { type: "response.completed", sequence_number: 1, response },
+      ]);
+    }) as any;
+    try {
+      const r = (await reviewCode(snap, ctx, opts)) as Review;
+      expect(body.stream).toBe(true);
+      expect(r.servedBy).toBe("m-served");
+      expect(r.score).toBe(4.5);
+    } finally { globalThis.fetch = orig; }
   });
   it("no-key message is provider neutral", async () => {
     const r = (await reviewCode(snap, ctx, { ...opts, apiKey: "" }, mk(vi.fn()))) as ReviewError;

@@ -24,6 +24,8 @@ const conn = new PanelConnection({
   onNoTab: () => show(NO_PAD),
   setTimeout: (fn, ms) => setTimeout(fn, ms),
   clearTimeout: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+  setInterval: (fn, ms) => setInterval(fn, ms),
+  clearInterval: (id) => clearInterval(id as ReturnType<typeof setInterval>),
 });
 
 controls.analyze.addEventListener("click", () => conn.send({ kind: "analyze" }));

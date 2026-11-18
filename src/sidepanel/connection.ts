@@ -14,6 +14,8 @@ export type ConnectionDeps = {
   onNoTab: () => void;
   setTimeout: (fn: () => void, ms: number) => unknown;
   clearTimeout: (id: unknown) => void;
+  setInterval: (fn: () => void, ms: number) => unknown;
+  clearInterval: (id: unknown) => void;
 };
 
 /** Optional `?tab=<id>` pins the panel to one tab (used when the panel is opened as a plain page, e.g. by the demo). */
@@ -24,6 +26,8 @@ export function pinnedTabId(search: string): number | undefined {
 
 const PROBLEM_DEBOUNCE_MS = 500;
 const RECONNECT_MS = 500;
+/** Traffic on an open port resets the MV3 service worker idle timer (30 s); ping well inside it. */
+const PING_MS = 20_000;
 
 /** Owns the single live port to the worker for the active tab. */
 export class PanelConnection {
@@ -31,6 +35,7 @@ export class PanelConnection {
   private gen = 0;
   private reconnectTimer: unknown;
   private problemTimer: unknown;
+  private pingTimer: unknown;
   private pendingProblem: string | null = null;
 
   constructor(private deps: ConnectionDeps) {}
@@ -61,6 +66,7 @@ export class PanelConnection {
   async connect(): Promise<void> {
     this.deps.clearTimeout(this.reconnectTimer);
     this.flushProblem(); // deliver to the old tab's port before leaving it
+    this.stopPing();
     const old = this.port;
     this.port = null;
     old?.disconnect();
@@ -79,8 +85,15 @@ export class PanelConnection {
     p.onDisconnect.addListener(() => {
       if (this.port !== p) return;
       this.port = null;
+      this.stopPing();
       this.reconnectTimer = this.deps.setTimeout(() => void this.connect(), RECONNECT_MS); // worker restarted
     });
     p.postMessage({ kind: "subscribe", tabId });
+    this.pingTimer = this.deps.setInterval(() => this.send({ kind: "ping" }), PING_MS);
+  }
+
+  private stopPing(): void {
+    this.deps.clearInterval(this.pingTimer);
+    this.pingTimer = undefined;
   }
 }

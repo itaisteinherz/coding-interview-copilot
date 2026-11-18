@@ -5,6 +5,7 @@ import type { PanelState } from "../src/shared/types";
 function setup() {
   const ports: (PortLike & { sent: unknown[]; live: boolean; fireDisconnect(): void; push(s: PanelState): void })[] = [];
   const timers = new Map<number, { fn: () => void; ms: number }>();
+  const intervals = new Map<number, { fn: () => void; ms: number }>();
   let nextTimer = 1;
   const queries: { resolve: (id: number | undefined) => void }[] = [];
   const states: PanelState[] = [];
@@ -30,9 +31,11 @@ function setup() {
     onNoTab: () => states.push({ status: "no-pad" } as PanelState),
     setTimeout: (fn, ms) => { const id = nextTimer++; timers.set(id, { fn, ms }); return id; },
     clearTimeout: (id) => void timers.delete(id as number),
+    setInterval: (fn, ms) => { const id = nextTimer++; intervals.set(id, { fn, ms }); return id; },
+    clearInterval: (id) => void intervals.delete(id as number),
   });
   const fire = (ms?: number) => { for (const [id, t] of [...timers]) if (ms === undefined || t.ms === ms) { timers.delete(id); t.fn(); } };
-  return { conn, ports, queries, timers, fire, states };
+  return { conn, ports, queries, timers, intervals, fire, states };
 }
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -102,6 +105,27 @@ describe("PanelConnection", () => {
     expect(s.ports).toHaveLength(2);
     expect(s.ports[1]!.sent).toEqual([{ kind: "subscribe", tabId: 1 }]);
     expect(s.ports.filter((p) => p.live)).toHaveLength(1);
+  });
+
+  it("pings every 20 s while a port is open (keeps the MV3 worker alive) and stops on disconnect/switch", async () => {
+    const s = setup();
+    const a = s.conn.connect();
+    s.queries[0]!.resolve(1);
+    await a;
+    expect([...s.intervals.values()].map((i) => i.ms)).toEqual([20_000]);
+    [...s.intervals.values()][0]!.fn();
+    expect(s.ports[0]!.sent.at(-1)).toEqual({ kind: "ping" });
+    s.ports[0]!.fireDisconnect();
+    expect(s.intervals.size).toBe(0);
+    s.fire(500);
+    s.queries[1]!.resolve(1);
+    await tick();
+    expect(s.intervals.size).toBe(1);
+    const b = s.conn.connect(); // switch: old interval cleared, none while the query is pending
+    expect(s.intervals.size).toBe(0);
+    s.queries[2]!.resolve(2);
+    await b;
+    expect(s.intervals.size).toBe(1);
   });
 
   it("shows no-pad when the active tab has no id", async () => {

@@ -80,4 +80,26 @@ describe("TabStore", () => {
     expect(s.state(1).status).toBe("no-pad");
     expect(s.has(1)).toBe(false);
   });
+
+  it("serialize/hydrate round-trips snapshot, review and error, never an in-flight request", () => {
+    const a = new TabStore();
+    a.onSnapshot(1, snap(1));
+    const b1 = a.beginAnalysis(1) as { requestId: number };
+    a.finishAnalysis(1, b1.requestId, review(1));
+    a.onSnapshot(1, snap(2));
+    a.beginAnalysis(1); // in flight when the worker "dies"
+    expect(a.state(1).status).toBe("analyzing");
+    const rec = JSON.parse(JSON.stringify(a.serialize(1)));
+    const b = new TabStore();
+    b.hydrate(1, rec);
+    const st = b.state(1);
+    expect(st.status).toBe("ready");
+    expect(st.stale).toBe(true);
+    expect(st.review?.reviewedVersionId).toBe(1);
+    expect(st.snapshot?.versionId).toBe(2);
+    const next = b.beginAnalysis(1);
+    expect("requestId" in next && next.ctx.previousQuestions).toEqual(["why?"]);
+    expect(a.serialize(99)).toBeUndefined();
+  });
 });
+
