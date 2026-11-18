@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "Rustpad Interview Copilot",
+  "version": "0.1.0",
+  "minimum_chrome_version": "116",
+  "permissions": ["sidePanel", "storage", "scripting"],
+  "host_permissions": ["https://rustpad.io/*", "https://api.openai.com/*"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "background": { "service_worker": "src/background/service-worker.js", "type": "module" },
+  "side_panel": { "default_path": "sidepanel.html" },
+  "options_page": "options.html",
+  "action": {},
+  "content_scripts": [
+    {
+      "matches": ["https://rustpad.io/*"],
+      "js": ["src/page/bridge.js"],
+      "world": "MAIN",
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://rustpad.io/*"],
+      "js": ["src/content/relay.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
