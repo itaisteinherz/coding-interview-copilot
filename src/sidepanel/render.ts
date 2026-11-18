@@ -40,7 +40,7 @@ function renderReview(review: Review): HTMLElement {
   const wrap = el("div", "review");
   wrap.append(el("div", "score", `${review.score} / 6`), el("p", "rationale", review.scoreRationale));
   wrap.append(
-    el("div", "meta", `${review.servedBy} · ${new Date(review.reviewedAt).toLocaleTimeString()}`),
+    el("div", "meta", `${review.servedBy} · v${review.reviewedVersionId} · ${new Date(review.reviewedAt).toLocaleTimeString()}`),
   );
   const issues = renderIssues(review.issues);
   if (issues) wrap.append(issues);
