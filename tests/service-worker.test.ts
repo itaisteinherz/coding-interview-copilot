@@ -1,392 +1,392 @@
 import {
-  describe,
-  expect,
-  it,
-  vi,
+    describe,
+    expect,
+    it,
+    vi,
 } from 'vitest';
 import {createBackground, type PortLike} from '../src/background/service-worker.js';
 import {TabStore} from '../src/background/store.js';
 import {DEFAULT_SETTINGS, originOf, type Settings} from '../src/settings.js';
 import type {
-  PanelToWorker,
-  Review,
-  Snapshot,
-  WorkerToPanel,
+    PanelToWorker,
+    Review,
+    Snapshot,
+    WorkerToPanel,
 } from '../src/shared/types.js';
 
 const snap = (versionId: number): Snapshot => ({
-  code: 'x = 1', language: 'python', versionId, capturedAt: 0,
+    code: 'x = 1', language: 'python', versionId, capturedAt: 0,
 });
 const review = (v: number): Review => ({
-  score: 4, scoreRationale: '', issues: [], questions: [], reviewedVersionId: v, reviewedAt: 0, servedBy: 'm',
+    score: 4, scoreRationale: '', issues: [], questions: [], reviewedVersionId: v, reviewedAt: 0, servedBy: 'm',
 });
 const flush = () => new Promise(r => {
-  setImmediate(r);
+    setImmediate(r);
 });
 
 function fakePort() {
-  let onMessage: (m: PanelToWorker) => void = () => {};
-  let onDis: () => void = () => {};
-  const sent: WorkerToPanel[] = [];
-  const port: PortLike = {
-    postMessage(m) {
-      sent.push(m);
-    },
-    onMessage: {
-      addListener(cb) {
-        onMessage = cb;
-      },
-    },
-    onDisconnect: {
-      addListener(cb) {
-        onDis = cb;
-      },
-    },
-  };
-  return {
-    port,
-    sent,
-    send(m: PanelToWorker) {
-      onMessage(m);
-    },
-    disconnect() {
-      onDis();
-    },
-  };
+    let onMessage: (m: PanelToWorker) => void = () => {};
+    let onDis: () => void = () => {};
+    const sent: WorkerToPanel[] = [];
+    const port: PortLike = {
+        postMessage(m) {
+            sent.push(m);
+        },
+        onMessage: {
+            addListener(cb) {
+                onMessage = cb;
+            },
+        },
+        onDisconnect: {
+            addListener(cb) {
+                onDis = cb;
+            },
+        },
+    };
+    return {
+        port,
+        sent,
+        send(m: PanelToWorker) {
+            onMessage(m);
+        },
+        disconnect() {
+            onDis();
+        },
+    };
 }
 
 function setup(settings: Partial<Settings> = {}, rc = vi.fn(async (s: Snapshot) => review(s.versionId))) {
-  const store = new TabStore();
-  const timers: Array<{cb: () => void; ms: number; cleared: boolean}> = [];
-  const cfg: Settings = {...DEFAULT_SETTINGS, ...settings};
-  if (!settings.apiKeys) {
-    cfg.apiKeys = {[originOf(cfg.baseUrl)]: 'k'};
-  }
+    const store = new TabStore();
+    const timers: Array<{cb: () => void; ms: number; cleared: boolean}> = [];
+    const cfg: Settings = {...DEFAULT_SETTINGS, ...settings};
+    if (!settings.apiKeys) {
+        cfg.apiKeys = {[originOf(cfg.baseUrl)]: 'k'};
+    }
 
-  const bg = createBackground({
-    store,
-    getSettings: async () => cfg,
-    saveSettings: vi.fn(async (p: Partial<Settings>) => {
-      Object.assign(cfg, p);
-    }),
-    reviewCode: rc,
-    setTimeout(cb, ms) {
-      timers.push({cb, ms, cleared: false});
-      return timers.length - 1;
-    },
-    clearTimeout(h) {
-      timers[h as number].cleared = true;
-    },
-  });
-  const live = () => timers.filter(t => !t.cleared);
-  return {
-    bg, store, rc, timers, live, cfg,
-  };
+    const bg = createBackground({
+        store,
+        getSettings: async () => cfg,
+        saveSettings: vi.fn(async (p: Partial<Settings>) => {
+            Object.assign(cfg, p);
+        }),
+        reviewCode: rc,
+        setTimeout(cb, ms) {
+            timers.push({cb, ms, cleared: false});
+            return timers.length - 1;
+        },
+        clearTimeout(h) {
+            timers[h as number].cleared = true;
+        },
+    });
+    const live = () => timers.filter(t => !t.cleared);
+    return {
+        bg, store, rc, timers, live, cfg,
+    };
 }
 
 describe('service worker', () => {
-  it('analyze calls reviewCode with snapshot, ctx and settings, and pushes state', async () => {
-    const {bg, rc} = setup({model: 'm1', baseUrl: 'https://api.together.ai/v1'});
-    await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(3)}, 7);
-    const p = fakePort();
-    bg.onPanelConnect(p.port);
-    p.send({kind: 'subscribe', tabId: 7});
-    await flush();
-    expect(p.sent.at(-1)!.state.status).toBe('ready');
-    p.send({kind: 'set-problem', text: 'prob'});
-    p.send({kind: 'analyze'});
-    await flush();
-    expect(rc).toHaveBeenCalledWith(snap(3), {problem: 'prob', previousQuestions: []}, {apiKey: 'k', model: 'm1', baseUrl: 'https://api.together.ai/v1'});
-    const states = p.sent.map(m => m.state.status);
-    expect(states).toContain('analyzing');
-    expect(p.sent.at(-1)!.state.review?.reviewedVersionId).toBe(3);
-  });
-
-  it('passes only the key for the active provider\'s origin', async () => {
-    const apiKeys = {'https://api.openai.com': 'sk-openai', 'https://api.together.ai': 'tg-key'};
-    const {bg, rc} = setup({apiKeys, baseUrl: 'https://api.together.ai/v1'});
-    await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
-    const p = fakePort();
-    bg.onPanelConnect(p.port);
-    p.send({kind: 'subscribe', tabId: 1});
-    p.send({kind: 'analyze'});
-    await flush();
-    expect((rc.mock.calls[0] as any)[2].apiKey).toBe('tg-key');
-  });
-
-  it('passes through a no-key error without extra handling', async () => {
-    const rc = vi.fn(async () => ({kind: 'no-key' as const, message: 'no key'}));
-    const {bg} = setup({apiKeys: {}}, rc as never);
-    await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
-    const p = fakePort();
-    bg.onPanelConnect(p.port);
-    p.send({kind: 'subscribe', tabId: 1});
-    p.send({kind: 'analyze'});
-    await flush();
-    expect(p.sent.at(-1)!.state.status).toBe('error');
-    expect(p.sent.at(-1)!.state.error?.kind).toBe('no-key');
-  });
-
-  it('stops pushing to a disconnected port', async () => {
-    const {bg} = setup();
-    const p = fakePort();
-    bg.onPanelConnect(p.port);
-    p.send({kind: 'subscribe', tabId: 1});
-    await flush();
-    p.disconnect();
-    const n = p.sent.length;
-    await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
-    expect(p.sent.length).toBe(n);
-  });
-
-  it('restores problem from session storage on subscribe', async () => {
-    const store = new TabStore();
-    const bg = createBackground({
-      store, getSettings: async () => DEFAULT_SETTINGS, async saveSettings() {}, reviewCode: vi.fn() as never,
-      loadProblem: async () => 'saved',
+    it('analyze calls reviewCode with snapshot, ctx and settings, and pushes state', async () => {
+        const {bg, rc} = setup({model: 'm1', baseUrl: 'https://api.together.ai/v1'});
+        await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(3)}, 7);
+        const p = fakePort();
+        bg.onPanelConnect(p.port);
+        p.send({kind: 'subscribe', tabId: 7});
+        await flush();
+        expect(p.sent.at(-1)!.state.status).toBe('ready');
+        p.send({kind: 'set-problem', text: 'prob'});
+        p.send({kind: 'analyze'});
+        await flush();
+        expect(rc).toHaveBeenCalledWith(snap(3), {problem: 'prob', previousQuestions: []}, {apiKey: 'k', model: 'm1', baseUrl: 'https://api.together.ai/v1'});
+        const states = p.sent.map(m => m.state.status);
+        expect(states).toContain('analyzing');
+        expect(p.sent.at(-1)!.state.review?.reviewedVersionId).toBe(3);
     });
-    const p = fakePort();
-    bg.onPanelConnect(p.port);
-    p.send({kind: 'subscribe', tabId: 2});
-    await flush();
-    expect(p.sent.at(-1)!.state.problem).toBe('saved');
-  });
 
-  describe('worker restart (state persisted in session storage)', () => {
+    it('passes only the key for the active provider\'s origin', async () => {
+        const apiKeys = {'https://api.openai.com': 'sk-openai', 'https://api.together.ai': 'tg-key'};
+        const {bg, rc} = setup({apiKeys, baseUrl: 'https://api.together.ai/v1'});
+        await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
+        const p = fakePort();
+        bg.onPanelConnect(p.port);
+        p.send({kind: 'subscribe', tabId: 1});
+        p.send({kind: 'analyze'});
+        await flush();
+        expect((rc.mock.calls[0] as any)[2].apiKey).toBe('tg-key');
+    });
+
+    it('passes through a no-key error without extra handling', async () => {
+        const rc = vi.fn(async () => ({kind: 'no-key' as const, message: 'no key'}));
+        const {bg} = setup({apiKeys: {}}, rc as never);
+        await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
+        const p = fakePort();
+        bg.onPanelConnect(p.port);
+        p.send({kind: 'subscribe', tabId: 1});
+        p.send({kind: 'analyze'});
+        await flush();
+        expect(p.sent.at(-1)!.state.status).toBe('error');
+        expect(p.sent.at(-1)!.state.error?.kind).toBe('no-key');
+    });
+
+    it('stops pushing to a disconnected port', async () => {
+        const {bg} = setup();
+        const p = fakePort();
+        bg.onPanelConnect(p.port);
+        p.send({kind: 'subscribe', tabId: 1});
+        await flush();
+        p.disconnect();
+        const n = p.sent.length;
+        await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
+        expect(p.sent.length).toBe(n);
+    });
+
+    it('restores problem from session storage on subscribe', async () => {
+        const store = new TabStore();
+        const bg = createBackground({
+            store, getSettings: async () => DEFAULT_SETTINGS, async saveSettings() {}, reviewCode: vi.fn() as never,
+            loadProblem: async () => 'saved',
+        });
+        const p = fakePort();
+        bg.onPanelConnect(p.port);
+        p.send({kind: 'subscribe', tabId: 2});
+        await flush();
+        expect(p.sent.at(-1)!.state.problem).toBe('saved');
+    });
+
+    describe('worker restart (state persisted in session storage)', () => {
     // Two createBackground instances over one storage stub = the worker was killed and restarted.
-    const boot = (data: Map<string, unknown>, rc = vi.fn(async (s: Snapshot) => review(s.versionId))) =>
-      createBackground({
-        store: new TabStore(),
-        getSettings: async () => ({...DEFAULT_SETTINGS, apiKeys: {'https://api.openai.com': 'k'}}),
-        async saveSettings() {},
-        reviewCode: rc,
-        loadTab: async id => data.get(`tab:${id}`) as never,
-        async saveTab(id, rec) {
-          // eslint-disable-next-line unicorn/prefer-structured-clone -- deliberately a JSON round trip, standing in for persisting to storage
-          data.set(`tab:${id}`, JSON.parse(JSON.stringify(rec)));
-        },
-        async removeTab(id) {
-          data.delete(`tab:${id}`);
-        },
-      });
-    const subscribe = async (bg: ReturnType<typeof boot>, tabId: number) => {
-      const p = fakePort();
-      bg.onPanelConnect(p.port);
-      p.send({kind: 'subscribe', tabId});
-      await flush();
-      return p;
-    };
+        const boot = (data: Map<string, unknown>, rc = vi.fn(async (s: Snapshot) => review(s.versionId))) =>
+            createBackground({
+                store: new TabStore(),
+                getSettings: async () => ({...DEFAULT_SETTINGS, apiKeys: {'https://api.openai.com': 'k'}}),
+                async saveSettings() {},
+                reviewCode: rc,
+                loadTab: async id => data.get(`tab:${id}`) as never,
+                async saveTab(id, rec) {
+                    // eslint-disable-next-line unicorn/prefer-structured-clone -- deliberately a JSON round trip, standing in for persisting to storage
+                    data.set(`tab:${id}`, JSON.parse(JSON.stringify(rec)));
+                },
+                async removeTab(id) {
+                    data.delete(`tab:${id}`);
+                },
+            });
+        const subscribe = async (bg: ReturnType<typeof boot>, tabId: number) => {
+            const p = fakePort();
+            bg.onPanelConnect(p.port);
+            p.send({kind: 'subscribe', tabId});
+            await flush();
+            return p;
+        };
 
-    it('a fresh worker shows the previous review and snapshot, and Analyze needs no new snapshot', async () => {
-      const data = new Map<string, unknown>();
-      const first = boot(data);
-      await first.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 5);
-      const p1 = await subscribe(first, 5);
-      p1.send({kind: 'analyze'});
-      await flush();
-      expect(p1.sent.at(-1)!.state.review?.reviewedVersionId).toBe(1);
+        it('a fresh worker shows the previous review and snapshot, and Analyze needs no new snapshot', async () => {
+            const data = new Map<string, unknown>();
+            const first = boot(data);
+            await first.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 5);
+            const p1 = await subscribe(first, 5);
+            p1.send({kind: 'analyze'});
+            await flush();
+            expect(p1.sent.at(-1)!.state.review?.reviewedVersionId).toBe(1);
 
-      const rc2 = vi.fn(async (s: Snapshot) => review(s.versionId));
-      const second = boot(data, rc2);
-      const p2 = await subscribe(second, 5);
-      const st = p2.sent.at(-1)!.state;
-      expect(st.status).toBe('ready');
-      expect(st.review?.reviewedVersionId).toBe(1);
-      expect(st.snapshot?.versionId).toBe(1);
-      p2.send({kind: 'analyze'});
-      await flush();
-      expect(rc2).toHaveBeenCalledTimes(1);
-      expect(p2.sent.at(-1)!.state.status).toBe('ready');
+            const rc2 = vi.fn(async (s: Snapshot) => review(s.versionId));
+            const second = boot(data, rc2);
+            const p2 = await subscribe(second, 5);
+            const st = p2.sent.at(-1)!.state;
+            expect(st.status).toBe('ready');
+            expect(st.review?.reviewedVersionId).toBe(1);
+            expect(st.snapshot?.versionId).toBe(1);
+            p2.send({kind: 'analyze'});
+            await flush();
+            expect(rc2).toHaveBeenCalledTimes(1);
+            expect(p2.sent.at(-1)!.state.status).toBe('ready');
+        });
+
+        it('a new snapshot after restart keeps the old review and marks it stale', async () => {
+            const data = new Map<string, unknown>();
+            const first = boot(data);
+            await first.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 5);
+            const p1 = await subscribe(first, 5);
+            p1.send({kind: 'analyze'});
+            await flush();
+            const second = boot(data);
+            await second.onRelayMessage({kind: 'snapshot', snapshot: snap(2)}, 5);
+            const port = await subscribe(second, 5);
+            const st = port.sent.at(-1)!.state;
+            expect(st.stale).toBe(true);
+            expect(st.review?.reviewedVersionId).toBe(1);
+        });
+
+        it('a request that died with the worker does not leave the tab analyzing', async () => {
+            const data = new Map<string, unknown>();
+            const hang = vi.fn(() => new Promise(() => {}));
+            const first = boot(data, hang as never);
+            await first.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 5);
+            const p1 = await subscribe(first, 5);
+            p1.send({kind: 'analyze'});
+            await flush();
+            expect(p1.sent.at(-1)!.state.status).toBe('analyzing');
+            const port = await subscribe(boot(data), 5);
+            const st = port.sent.at(-1)!.state;
+            expect(st.status).toBe('ready');
+        });
+
+        it('tab removal deletes the persisted record', async () => {
+            const data = new Map<string, unknown>();
+            const bg = boot(data);
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 5);
+            expect(data.has('tab:5')).toBe(true);
+            bg.onTabRemoved(5);
+            await flush();
+            expect(data.has('tab:5')).toBe(false);
+        });
     });
 
-    it('a new snapshot after restart keeps the old review and marks it stale', async () => {
-      const data = new Map<string, unknown>();
-      const first = boot(data);
-      await first.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 5);
-      const p1 = await subscribe(first, 5);
-      p1.send({kind: 'analyze'});
-      await flush();
-      const second = boot(data);
-      await second.onRelayMessage({kind: 'snapshot', snapshot: snap(2)}, 5);
-      const port = await subscribe(second, 5);
-      const st = port.sent.at(-1)!.state;
-      expect(st.stale).toBe(true);
-      expect(st.review?.reviewedVersionId).toBe(1);
+    describe('auto-analyze', () => {
+        it('fires after autoIdleMs only when on and version differs', async () => {
+            const {bg, rc, live} = setup({autoAnalyze: true, autoIdleMs: 5000});
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
+            expect(live()).toHaveLength(1);
+            expect(live()[0].ms).toBe(5000);
+            live()[0].cb();
+            await flush();
+            expect(rc).toHaveBeenCalledTimes(1);
+            // Same version again: timer fires but nothing to do
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
+            live()[0].cb();
+            await flush();
+            expect(rc).toHaveBeenCalledTimes(1);
+        });
+
+        it('does not schedule when autoAnalyze is off', async () => {
+            const {bg, live} = setup({autoAnalyze: false});
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
+            expect(live()).toHaveLength(0);
+        });
+
+        it('a new snapshot resets the timer', async () => {
+            const {bg, timers, live} = setup({autoAnalyze: true});
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(2)}, 1);
+            expect(timers).toHaveLength(2);
+            expect(timers[0].cleared).toBe(true);
+            expect(live()).toHaveLength(1);
+        });
+
+        it('set-auto saves the setting; tab removal clears timer', async () => {
+            const {bg, live, cfg} = setup({autoAnalyze: true});
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
+            bg.onTabRemoved(1);
+            expect(live()).toHaveLength(0);
+            const p = fakePort();
+            bg.onPanelConnect(p.port);
+            p.send({kind: 'subscribe', tabId: 1});
+            p.send({kind: 'set-auto', enabled: false});
+            await flush();
+            expect(cfg.autoAnalyze).toBe(false);
+        });
     });
 
-    it('a request that died with the worker does not leave the tab analyzing', async () => {
-      const data = new Map<string, unknown>();
-      const hang = vi.fn(() => new Promise(() => {}));
-      const first = boot(data, hang as never);
-      await first.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 5);
-      const p1 = await subscribe(first, 5);
-      p1.send({kind: 'analyze'});
-      await flush();
-      expect(p1.sent.at(-1)!.state.status).toBe('analyzing');
-      const port = await subscribe(boot(data), 5);
-      const st = port.sent.at(-1)!.state;
-      expect(st.status).toBe('ready');
-    });
+    describe('fix round 1', () => {
+        it('re-analyzes a newer version typed during an in-flight analysis', async () => {
+            let release: (r: Review) => void = () => {};
+            const rc = vi.fn(
+                (s: Snapshot) => new Promise<Review>(resolve => {
+                    if (s.versionId === 5) {
+                        release = resolve;
+                    } else {
+                        resolve(review(s.versionId));
+                    }
+                }),
+            );
+            const {bg, timers} = setup({autoAnalyze: true}, rc);
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(5)}, 1);
+            timers.at(-1)!.cb();
+            await flush();
+            expect(rc).toHaveBeenCalledTimes(1);
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(6)}, 1);
+            timers.at(-1)!.cb(); // Fires mid-flight
+            await flush();
+            release(review(5));
+            await flush();
+            expect(timers).toHaveLength(3);
+            expect(timers[2].cleared).toBe(false);
+            timers[2].cb();
+            await flush();
+            expect(rc).toHaveBeenCalledTimes(2);
+            expect(rc.mock.calls[1][0].versionId).toBe(6);
+        });
 
-    it('tab removal deletes the persisted record', async () => {
-      const data = new Map<string, unknown>();
-      const bg = boot(data);
-      await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 5);
-      expect(data.has('tab:5')).toBe(true);
-      bg.onTabRemoved(5);
-      await flush();
-      expect(data.has('tab:5')).toBe(false);
-    });
-  });
+        it('getSettings rejecting yields an error state, not stuck analyzing', async () => {
+            const store = new TabStore();
+            const bg = createBackground({
+                store,
+                async getSettings() {
+                    throw new Error('storage');
+                },
+                async saveSettings() {},
+                reviewCode: vi.fn() as never,
+            });
+            store.onSnapshot(1, snap(1));
+            const p = fakePort();
+            bg.onPanelConnect(p.port);
+            p.send({kind: 'subscribe', tabId: 1});
+            p.send({kind: 'analyze'});
+            await flush();
+            expect(p.sent.at(-1)!.state.status).toBe('error');
+        });
 
-  describe('auto-analyze', () => {
-    it('fires after autoIdleMs only when on and version differs', async () => {
-      const {bg, rc, live} = setup({autoAnalyze: true, autoIdleMs: 5000});
-      await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
-      expect(live()).toHaveLength(1);
-      expect(live()[0].ms).toBe(5000);
-      live()[0].cb();
-      await flush();
-      expect(rc).toHaveBeenCalledTimes(1);
-      // Same version again: timer fires but nothing to do
-      await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
-      live()[0].cb();
-      await flush();
-      expect(rc).toHaveBeenCalledTimes(1);
-    });
+        it('loadProblem rejecting still posts the initial state', async () => {
+            const bg = createBackground({
+                store: new TabStore(), getSettings: async () => DEFAULT_SETTINGS, async saveSettings() {},
+                reviewCode: vi.fn() as never,
+                async loadProblem() {
+                    throw new Error('x');
+                },
+            });
+            const p = fakePort();
+            bg.onPanelConnect(p.port);
+            p.send({kind: 'subscribe', tabId: 2});
+            await flush();
+            expect(p.sent).toHaveLength(1);
+        });
 
-    it('does not schedule when autoAnalyze is off', async () => {
-      const {bg, live} = setup({autoAnalyze: false});
-      await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
-      expect(live()).toHaveLength(0);
-    });
+        it('auto off cancels every tab\'s timer', async () => {
+            const {bg, live} = setup({autoAnalyze: true});
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 2);
+            expect(live()).toHaveLength(2);
+            const p = fakePort();
+            bg.onPanelConnect(p.port);
+            p.send({kind: 'subscribe', tabId: 1});
+            p.send({kind: 'set-auto', enabled: false});
+            await flush();
+            expect(live()).toHaveLength(0);
+        });
 
-    it('a new snapshot resets the timer', async () => {
-      const {bg, timers, live} = setup({autoAnalyze: true});
-      await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
-      await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(2)}, 1);
-      expect(timers).toHaveLength(2);
-      expect(timers[0].cleared).toBe(true);
-      expect(live()).toHaveLength(1);
+        it('tab removed mid-flight is not resurrected, pushed to, or re-reviewed', async () => {
+            let release: (r: Review) => void = () => {};
+            // eslint-disable-next-line unicorn/prefer-promise-with-resolvers -- tsconfig lib is ES2022, which has no Promise.withResolvers
+            const rc = vi.fn(() => new Promise<Review>(resolve => {
+                release = resolve;
+            }));
+            const {bg, store, live} = setup({autoAnalyze: true}, rc);
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
+            const p = fakePort();
+            bg.onPanelConnect(p.port);
+            p.send({kind: 'subscribe', tabId: 1});
+            p.send({kind: 'analyze'});
+            await flush();
+            bg.onTabRemoved(1);
+            const n = p.sent.length;
+            release(review(1));
+            await flush();
+            expect(p.sent.length).toBe(n);
+            expect(store.has(1)).toBe(false);
+            // Timer scheduled while settings were loading must not survive removal
+            const pending = bg.onRelayMessage({kind: 'snapshot', snapshot: snap(2)}, 3);
+            bg.onTabRemoved(3);
+            await pending;
+            expect(live()).toHaveLength(0);
+            expect(store.has(3)).toBe(false);
+            expect(rc).toHaveBeenCalledTimes(1);
+        });
     });
-
-    it('set-auto saves the setting; tab removal clears timer', async () => {
-      const {bg, live, cfg} = setup({autoAnalyze: true});
-      await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
-      bg.onTabRemoved(1);
-      expect(live()).toHaveLength(0);
-      const p = fakePort();
-      bg.onPanelConnect(p.port);
-      p.send({kind: 'subscribe', tabId: 1});
-      p.send({kind: 'set-auto', enabled: false});
-      await flush();
-      expect(cfg.autoAnalyze).toBe(false);
-    });
-  });
-
-  describe('fix round 1', () => {
-    it('re-analyzes a newer version typed during an in-flight analysis', async () => {
-      let release: (r: Review) => void = () => {};
-      const rc = vi.fn(
-        (s: Snapshot) => new Promise<Review>(resolve => {
-          if (s.versionId === 5) {
-            release = resolve;
-          } else {
-            resolve(review(s.versionId));
-          }
-        }),
-      );
-      const {bg, timers} = setup({autoAnalyze: true}, rc);
-      await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(5)}, 1);
-      timers.at(-1)!.cb();
-      await flush();
-      expect(rc).toHaveBeenCalledTimes(1);
-      await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(6)}, 1);
-      timers.at(-1)!.cb(); // Fires mid-flight
-      await flush();
-      release(review(5));
-      await flush();
-      expect(timers).toHaveLength(3);
-      expect(timers[2].cleared).toBe(false);
-      timers[2].cb();
-      await flush();
-      expect(rc).toHaveBeenCalledTimes(2);
-      expect(rc.mock.calls[1][0].versionId).toBe(6);
-    });
-
-    it('getSettings rejecting yields an error state, not stuck analyzing', async () => {
-      const store = new TabStore();
-      const bg = createBackground({
-        store,
-        async getSettings() {
-          throw new Error('storage');
-        },
-        async saveSettings() {},
-        reviewCode: vi.fn() as never,
-      });
-      store.onSnapshot(1, snap(1));
-      const p = fakePort();
-      bg.onPanelConnect(p.port);
-      p.send({kind: 'subscribe', tabId: 1});
-      p.send({kind: 'analyze'});
-      await flush();
-      expect(p.sent.at(-1)!.state.status).toBe('error');
-    });
-
-    it('loadProblem rejecting still posts the initial state', async () => {
-      const bg = createBackground({
-        store: new TabStore(), getSettings: async () => DEFAULT_SETTINGS, async saveSettings() {},
-        reviewCode: vi.fn() as never,
-        async loadProblem() {
-          throw new Error('x');
-        },
-      });
-      const p = fakePort();
-      bg.onPanelConnect(p.port);
-      p.send({kind: 'subscribe', tabId: 2});
-      await flush();
-      expect(p.sent).toHaveLength(1);
-    });
-
-    it('auto off cancels every tab\'s timer', async () => {
-      const {bg, live} = setup({autoAnalyze: true});
-      await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
-      await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 2);
-      expect(live()).toHaveLength(2);
-      const p = fakePort();
-      bg.onPanelConnect(p.port);
-      p.send({kind: 'subscribe', tabId: 1});
-      p.send({kind: 'set-auto', enabled: false});
-      await flush();
-      expect(live()).toHaveLength(0);
-    });
-
-    it('tab removed mid-flight is not resurrected, pushed to, or re-reviewed', async () => {
-      let release: (r: Review) => void = () => {};
-      // eslint-disable-next-line unicorn/prefer-promise-with-resolvers -- tsconfig lib is ES2022, which has no Promise.withResolvers
-      const rc = vi.fn(() => new Promise<Review>(resolve => {
-        release = resolve;
-      }));
-      const {bg, store, live} = setup({autoAnalyze: true}, rc);
-      await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
-      const p = fakePort();
-      bg.onPanelConnect(p.port);
-      p.send({kind: 'subscribe', tabId: 1});
-      p.send({kind: 'analyze'});
-      await flush();
-      bg.onTabRemoved(1);
-      const n = p.sent.length;
-      release(review(1));
-      await flush();
-      expect(p.sent.length).toBe(n);
-      expect(store.has(1)).toBe(false);
-      // Timer scheduled while settings were loading must not survive removal
-      const pending = bg.onRelayMessage({kind: 'snapshot', snapshot: snap(2)}, 3);
-      bg.onTabRemoved(3);
-      await pending;
-      expect(live()).toHaveLength(0);
-      expect(store.has(3)).toBe(false);
-      expect(rc).toHaveBeenCalledTimes(1);
-    });
-  });
 });

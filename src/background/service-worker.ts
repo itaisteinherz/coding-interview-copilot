@@ -1,8 +1,8 @@
 import {
-  activeApiKey,
-  getSettings,
-  saveSettings,
-  type Settings,
+    activeApiKey,
+    getSettings,
+    saveSettings,
+    type Settings,
 } from '../settings.js';
 import {reviewCode} from '../review/client.js';
 import type {PanelToWorker, RelayMessage, WorkerToPanel} from '../shared/types.js';
@@ -11,314 +11,314 @@ import {TabStore, type PersistedTab} from './store.js';
 import {syncContentScripts} from './origins.js';
 
 export type PortLike = {
-  postMessage(m: WorkerToPanel): void;
-  onMessage: {addListener(cb: (m: PanelToWorker) => void): void};
-  onDisconnect: {addListener(cb: () => void): void};
+    postMessage(m: WorkerToPanel): void;
+    onMessage: {addListener(cb: (m: PanelToWorker) => void): void};
+    onDisconnect: {addListener(cb: () => void): void};
 };
 
 export type Deps = {
-  store: TabStore;
-  getSettings: () => Promise<Settings>;
-  saveSettings: (p: Partial<Settings>) => Promise<void>;
-  reviewCode: typeof reviewCode;
-  now?: () => number;
-  setTimeout?: (cb: () => void, ms: number) => unknown;
-  clearTimeout?: (h: unknown) => void;
-  loadProblem?: (tabId: number) => Promise<string | undefined>;
-  saveProblem?: (tabId: number, text: string) => Promise<void>;
-  removeProblem?: (tabId: number) => Promise<void>;
-  // MV3 kills the worker after ~30 s idle: per-tab state is mirrored to storage and restored lazily.
-  loadTab?: (tabId: number) => Promise<PersistedTab | undefined>;
-  saveTab?: (tabId: number, rec: PersistedTab) => Promise<void>;
-  removeTab?: (tabId: number) => Promise<void>;
+    store: TabStore;
+    getSettings: () => Promise<Settings>;
+    saveSettings: (p: Partial<Settings>) => Promise<void>;
+    reviewCode: typeof reviewCode;
+    now?: () => number;
+    setTimeout?: (cb: () => void, ms: number) => unknown;
+    clearTimeout?: (h: unknown) => void;
+    loadProblem?: (tabId: number) => Promise<string | undefined>;
+    saveProblem?: (tabId: number, text: string) => Promise<void>;
+    removeProblem?: (tabId: number) => Promise<void>;
+    // MV3 kills the worker after ~30 s idle: per-tab state is mirrored to storage and restored lazily.
+    loadTab?: (tabId: number) => Promise<PersistedTab | undefined>;
+    saveTab?: (tabId: number, rec: PersistedTab) => Promise<void>;
+    removeTab?: (tabId: number) => Promise<void>;
 };
 
 export function createBackground(deps: Deps) {
-  const {store} = deps;
-  const setT = deps.setTimeout ?? ((cb, ms) => setTimeout(cb, ms));
-  const clearT = deps.clearTimeout ?? (h => {
-    clearTimeout(h as ReturnType<typeof setTimeout>);
-  });
-  const ports = new Map<number, Set<PortLike>>();
-  const timers = new Map<number, unknown>();
+    const {store} = deps;
+    const setT = deps.setTimeout ?? ((cb, ms) => setTimeout(cb, ms));
+    const clearT = deps.clearTimeout ?? (h => {
+        clearTimeout(h as ReturnType<typeof setTimeout>);
+    });
+    const ports = new Map<number, Set<PortLike>>();
+    const timers = new Map<number, unknown>();
 
-  const removals = new Map<number, number>(); // Bumped on tab removal so in-flight loads don't resurrect the tab
-  const loading = new Map<number, Promise<void>>();
-  /**
+    const removals = new Map<number, number>(); // Bumped on tab removal so in-flight loads don't resurrect the tab
+    const loading = new Map<number, Promise<void>>();
+    /**
   Restores this tab's persisted record once per worker lifetime, before any message mutates the tab.
   */
-  function ensureLoaded(tabId: number): Promise<void> {
-    if (store.has(tabId) || !deps.loadTab) {
-      return Promise.resolve();
-    }
-
-    let p = loading.get(tabId);
-    if (!p) {
-      const gen = removals.get(tabId) ?? 0;
-      p = deps
-        .loadTab(tabId)
-        .then(rec => {
-          if (rec && !store.has(tabId) && (removals.get(tabId) ?? 0) === gen) {
-            store.hydrate(tabId, rec);
-          }
-        })
-        .catch(noop) // Best effort: behave like a fresh worker
-        .finally(() => {
-          loading.delete(tabId);
-        });
-      loading.set(tabId, p);
-    }
-
-    return p;
-  }
-
-  const persist = (tabId: number) => {
-    const rec = store.serialize(tabId);
-    if (rec) {
-      void deps.saveTab?.(tabId, rec)?.catch(noop);
-    }
-  };
-
-  const push = (tabId: number) => {
-    const state = store.state(tabId);
-    for (const p of ports.get(tabId) ?? []) {
-      p.postMessage({kind: 'state', state});
-    }
-  };
-
-  const cancelTimer = (tabId: number) => {
-    if (timers.has(tabId)) {
-      clearT(timers.get(tabId));
-    }
-
-    timers.delete(tabId);
-  };
-
-  function schedule(tabId: number, idleMs: number) {
-    timers.set(
-      tabId,
-      setT(() => {
-        timers.delete(tabId);
-        if (!store.has(tabId)) {
-          return;
+    function ensureLoaded(tabId: number): Promise<void> {
+        if (store.has(tabId) || !deps.loadTab) {
+            return Promise.resolve();
         }
 
-        const st = store.state(tabId);
-        // An in-flight analysis reschedules itself on completion if a newer version exists.
-        if (!st.snapshot || st.status === 'analyzing' || st.review?.reviewedVersionId === st.snapshot.versionId) {
-          return;
+        let p = loading.get(tabId);
+        if (!p) {
+            const gen = removals.get(tabId) ?? 0;
+            p = deps
+                .loadTab(tabId)
+                .then(rec => {
+                    if (rec && !store.has(tabId) && (removals.get(tabId) ?? 0) === gen) {
+                        store.hydrate(tabId, rec);
+                    }
+                })
+                .catch(noop) // Best effort: behave like a fresh worker
+                .finally(() => {
+                    loading.delete(tabId);
+                });
+            loading.set(tabId, p);
         }
 
-        void analyze(tabId);
-      }, idleMs),
-    );
-  }
-
-  async function analyze(tabId: number): Promise<void> {
-    cancelTimer(tabId);
-    await ensureLoaded(tabId);
-    const begun = store.beginAnalysis(tabId);
-    push(tabId);
-    if ('skip' in begun) {
-      return;
+        return p;
     }
 
-    let result;
-    let auto: Settings | null = null;
-    try {
-      const s = await deps.getSettings();
-      auto = s;
-      result = await deps.reviewCode(begun.snapshot, begun.ctx, {apiKey: activeApiKey(s), model: s.model, baseUrl: s.baseUrl});
-    } catch (error) {
-      result = {kind: 'network' as const, message: error instanceof Error ? error.message : String(error)};
-    }
-
-    if (!store.finishAnalysis(tabId, begun.requestId, result)) {
-      return;
-    }
-
-    persist(tabId);
-    push(tabId);
-    // A newer version arrived mid-flight and its idle timer already fired: pick it up now.
-    const cur = store.state(tabId);
-    if (auto?.autoAnalyze && !timers.has(tabId) && cur.snapshot && cur.snapshot.versionId !== begun.snapshot.versionId) {
-      schedule(tabId, auto.autoIdleMs);
-    }
-  }
-
-  async function onRelayMessage(message: RelayMessage, tabId: number): Promise<void> {
-    const gen = removals.get(tabId) ?? 0;
-    await ensureLoaded(tabId);
-    if ((removals.get(tabId) ?? 0) !== gen) {
-      return;
-    } // Tab was closed while its record loaded
-
-    if (message.kind === 'no-editor') {
-      store.onNoEditor(tabId);
-      persist(tabId);
-      cancelTimer(tabId);
-      push(tabId);
-      return;
-    }
-
-    store.onSnapshot(tabId, message.snapshot);
-    persist(tabId);
-    cancelTimer(tabId);
-    push(tabId);
-    let s: Settings;
-    try {
-      s = await deps.getSettings();
-    } catch {
-      return;
-    }
-
-    if (!s.autoAnalyze || !store.has(tabId)) {
-      return;
-    } // Tab may have been removed while loading
-
-    cancelTimer(tabId); // A newer snapshot may have arrived while settings loaded
-    schedule(tabId, s.autoIdleMs);
-  }
-
-  function onPanelConnect(port: PortLike): void {
-    let tabId: number | null = null;
-    const handle = async (m: PanelToWorker) => {
-      if (m.kind === 'subscribe') {
-        if (tabId !== null) {
-          ports.get(tabId)?.delete(port);
+    const persist = (tabId: number) => {
+        const rec = store.serialize(tabId);
+        if (rec) {
+            void deps.saveTab?.(tabId, rec)?.catch(noop);
         }
-
-        const id = m.tabId;
-        tabId = id;
-        await ensureLoaded(id);
-        if (!ports.has(id)) {
-          ports.set(id, new Set());
-        }
-
-        ports.get(id)!.add(port);
-        if (store.state(id).problem === '' && deps.loadProblem) {
-          try {
-            const saved = await deps.loadProblem(id);
-            if (saved !== undefined && saved !== '' && store.state(id).problem === '') {
-              store.setProblem(id, saved);
-            }
-          } catch {
-            // Best effort: fall through and post the state without the saved problem
-          }
-        }
-
-        port.postMessage({kind: 'state', state: store.state(id)});
-        return;
-      }
-
-      if (tabId === null || m.kind === 'ping') {
-        return;
-      } // Ping only keeps the worker alive
-
-      switch (m.kind) {
-        case 'analyze': {
-          await analyze(tabId);
-          break;
-        }
-
-        case 'set-problem': {
-          store.setProblem(tabId, m.text);
-          void deps.saveProblem?.(tabId, m.text)?.catch(noop);
-          push(tabId);
-
-          break;
-        }
-
-        case 'set-auto': {
-          await deps.saveSettings({autoAnalyze: m.enabled});
-          if (!m.enabled) {
-            for (const id of timers.keys()) {
-              cancelTimer(id);
-            }
-          }
-
-          break;
-        }
-      }
     };
 
-    port.onMessage.addListener(m => {
-      handle(m).catch(noop);
-    });
-    port.onDisconnect.addListener(() => {
-      if (tabId !== null) {
-        ports.get(tabId)?.delete(port);
-      }
-    });
-  }
+    const push = (tabId: number) => {
+        const state = store.state(tabId);
+        for (const p of ports.get(tabId) ?? []) {
+            p.postMessage({kind: 'state', state});
+        }
+    };
 
-  function onTabRemoved(tabId: number): void {
-    removals.set(tabId, (removals.get(tabId) ?? 0) + 1);
-    loading.delete(tabId);
-    cancelTimer(tabId);
-    ports.delete(tabId);
-    store.drop(tabId);
-    void deps.removeProblem?.(tabId)?.catch(noop);
-    void deps.removeTab?.(tabId)?.catch(noop);
-  }
+    const cancelTimer = (tabId: number) => {
+        if (timers.has(tabId)) {
+            clearT(timers.get(tabId));
+        }
 
-  return {onRelayMessage, onPanelConnect, onTabRemoved};
+        timers.delete(tabId);
+    };
+
+    function schedule(tabId: number, idleMs: number) {
+        timers.set(
+            tabId,
+            setT(() => {
+                timers.delete(tabId);
+                if (!store.has(tabId)) {
+                    return;
+                }
+
+                const st = store.state(tabId);
+                // An in-flight analysis reschedules itself on completion if a newer version exists.
+                if (!st.snapshot || st.status === 'analyzing' || st.review?.reviewedVersionId === st.snapshot.versionId) {
+                    return;
+                }
+
+                void analyze(tabId);
+            }, idleMs),
+        );
+    }
+
+    async function analyze(tabId: number): Promise<void> {
+        cancelTimer(tabId);
+        await ensureLoaded(tabId);
+        const begun = store.beginAnalysis(tabId);
+        push(tabId);
+        if ('skip' in begun) {
+            return;
+        }
+
+        let result;
+        let auto: Settings | null = null;
+        try {
+            const s = await deps.getSettings();
+            auto = s;
+            result = await deps.reviewCode(begun.snapshot, begun.ctx, {apiKey: activeApiKey(s), model: s.model, baseUrl: s.baseUrl});
+        } catch (error) {
+            result = {kind: 'network' as const, message: error instanceof Error ? error.message : String(error)};
+        }
+
+        if (!store.finishAnalysis(tabId, begun.requestId, result)) {
+            return;
+        }
+
+        persist(tabId);
+        push(tabId);
+        // A newer version arrived mid-flight and its idle timer already fired: pick it up now.
+        const cur = store.state(tabId);
+        if (auto?.autoAnalyze && !timers.has(tabId) && cur.snapshot && cur.snapshot.versionId !== begun.snapshot.versionId) {
+            schedule(tabId, auto.autoIdleMs);
+        }
+    }
+
+    async function onRelayMessage(message: RelayMessage, tabId: number): Promise<void> {
+        const gen = removals.get(tabId) ?? 0;
+        await ensureLoaded(tabId);
+        if ((removals.get(tabId) ?? 0) !== gen) {
+            return;
+        } // Tab was closed while its record loaded
+
+        if (message.kind === 'no-editor') {
+            store.onNoEditor(tabId);
+            persist(tabId);
+            cancelTimer(tabId);
+            push(tabId);
+            return;
+        }
+
+        store.onSnapshot(tabId, message.snapshot);
+        persist(tabId);
+        cancelTimer(tabId);
+        push(tabId);
+        let s: Settings;
+        try {
+            s = await deps.getSettings();
+        } catch {
+            return;
+        }
+
+        if (!s.autoAnalyze || !store.has(tabId)) {
+            return;
+        } // Tab may have been removed while loading
+
+        cancelTimer(tabId); // A newer snapshot may have arrived while settings loaded
+        schedule(tabId, s.autoIdleMs);
+    }
+
+    function onPanelConnect(port: PortLike): void {
+        let tabId: number | null = null;
+        const handle = async (m: PanelToWorker) => {
+            if (m.kind === 'subscribe') {
+                if (tabId !== null) {
+                    ports.get(tabId)?.delete(port);
+                }
+
+                const id = m.tabId;
+                tabId = id;
+                await ensureLoaded(id);
+                if (!ports.has(id)) {
+                    ports.set(id, new Set());
+                }
+
+                ports.get(id)!.add(port);
+                if (store.state(id).problem === '' && deps.loadProblem) {
+                    try {
+                        const saved = await deps.loadProblem(id);
+                        if (saved !== undefined && saved !== '' && store.state(id).problem === '') {
+                            store.setProblem(id, saved);
+                        }
+                    } catch {
+                        // Best effort: fall through and post the state without the saved problem
+                    }
+                }
+
+                port.postMessage({kind: 'state', state: store.state(id)});
+                return;
+            }
+
+            if (tabId === null || m.kind === 'ping') {
+                return;
+            } // Ping only keeps the worker alive
+
+            switch (m.kind) {
+                case 'analyze': {
+                    await analyze(tabId);
+                    break;
+                }
+
+                case 'set-problem': {
+                    store.setProblem(tabId, m.text);
+                    void deps.saveProblem?.(tabId, m.text)?.catch(noop);
+                    push(tabId);
+
+                    break;
+                }
+
+                case 'set-auto': {
+                    await deps.saveSettings({autoAnalyze: m.enabled});
+                    if (!m.enabled) {
+                        for (const id of timers.keys()) {
+                            cancelTimer(id);
+                        }
+                    }
+
+                    break;
+                }
+            }
+        };
+
+        port.onMessage.addListener(m => {
+            handle(m).catch(noop);
+        });
+        port.onDisconnect.addListener(() => {
+            if (tabId !== null) {
+                ports.get(tabId)?.delete(port);
+            }
+        });
+    }
+
+    function onTabRemoved(tabId: number): void {
+        removals.set(tabId, (removals.get(tabId) ?? 0) + 1);
+        loading.delete(tabId);
+        cancelTimer(tabId);
+        ports.delete(tabId);
+        store.drop(tabId);
+        void deps.removeProblem?.(tabId)?.catch(noop);
+        void deps.removeTab?.(tabId)?.catch(noop);
+    }
+
+    return {onRelayMessage, onPanelConnect, onTabRemoved};
 }
 
 // eslint-disable-next-line unicorn/no-optional-chaining-on-undeclared-variable -- the typeof check guards the bare `chrome` reference
 if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
-  const key = (tabId: number) => `problem:${tabId}`;
-  const tabKey = (tabId: number) => `tab:${tabId}`;
-  const bg = createBackground({
-    store: new TabStore(),
-    getSettings,
-    saveSettings,
-    reviewCode,
-    async loadProblem(tabId) {
-      const items = await chrome.storage.session.get(key(tabId));
-      return items[key(tabId)] as string | undefined;
-    },
-    saveProblem: (tabId, text) => chrome.storage.session.set({[key(tabId)]: text}),
-    removeProblem: tabId => chrome.storage.session.remove(key(tabId)),
-    async loadTab(tabId) {
-      const items = await chrome.storage.session.get(tabKey(tabId));
-      return items[tabKey(tabId)] as PersistedTab | undefined;
-    },
-    saveTab: (tabId, rec) => chrome.storage.session.set({[tabKey(tabId)]: rec}),
-    removeTab: tabId => chrome.storage.session.remove(tabKey(tabId)),
-  });
-  chrome.runtime.onMessage.addListener((message: RelayMessage, sender) => {
-    if (sender.tab?.id !== undefined) {
-      void bg.onRelayMessage(message, sender.tab.id);
-    }
-  });
-  chrome.runtime.onConnect.addListener(port => {
-    if (port.name === 'panel') {
-      bg.onPanelConnect(port);
-    }
-  });
-  chrome.tabs.onRemoved.addListener(tabId => {
-    bg.onTabRemoved(tabId);
-  });
-  // Register the bridge/relay content scripts for user-added self-hosted Rustpad origins.
-  const sync = async () => {
-    const settings = await getSettings();
-    return syncContentScripts(settings.customOrigins, chrome).catch(noop);
-  };
+    const key = (tabId: number) => `problem:${tabId}`;
+    const tabKey = (tabId: number) => `tab:${tabId}`;
+    const bg = createBackground({
+        store: new TabStore(),
+        getSettings,
+        saveSettings,
+        reviewCode,
+        async loadProblem(tabId) {
+            const items = await chrome.storage.session.get(key(tabId));
+            return items[key(tabId)] as string | undefined;
+        },
+        saveProblem: (tabId, text) => chrome.storage.session.set({[key(tabId)]: text}),
+        removeProblem: tabId => chrome.storage.session.remove(key(tabId)),
+        async loadTab(tabId) {
+            const items = await chrome.storage.session.get(tabKey(tabId));
+            return items[tabKey(tabId)] as PersistedTab | undefined;
+        },
+        saveTab: (tabId, rec) => chrome.storage.session.set({[tabKey(tabId)]: rec}),
+        removeTab: tabId => chrome.storage.session.remove(tabKey(tabId)),
+    });
+    chrome.runtime.onMessage.addListener((message: RelayMessage, sender) => {
+        if (sender.tab?.id !== undefined) {
+            void bg.onRelayMessage(message, sender.tab.id);
+        }
+    });
+    chrome.runtime.onConnect.addListener(port => {
+        if (port.name === 'panel') {
+            bg.onPanelConnect(port);
+        }
+    });
+    chrome.tabs.onRemoved.addListener(tabId => {
+        bg.onTabRemoved(tabId);
+    });
+    // Register the bridge/relay content scripts for user-added self-hosted Rustpad origins.
+    const sync = async () => {
+        const settings = await getSettings();
+        return syncContentScripts(settings.customOrigins, chrome).catch(noop);
+    };
 
-  chrome.runtime.onInstalled.addListener(() => {
-    void sync();
-  });
-  chrome.runtime.onStartup.addListener(() => {
-    void sync();
-  });
-  chrome.storage.onChanged.addListener((_c, area) => {
-    if (area === 'local') {
-      void sync();
-    }
-  });
-  chrome.permissions.onRemoved.addListener(() => {
-    void sync();
-  });
-  void chrome.sidePanel.setPanelBehavior({openPanelOnActionClick: true});
+    chrome.runtime.onInstalled.addListener(() => {
+        void sync();
+    });
+    chrome.runtime.onStartup.addListener(() => {
+        void sync();
+    });
+    chrome.storage.onChanged.addListener((_c, area) => {
+        if (area === 'local') {
+            void sync();
+        }
+    });
+    chrome.permissions.onRemoved.addListener(() => {
+        void sync();
+    });
+    void chrome.sidePanel.setPanelBehavior({openPanelOnActionClick: true});
 }

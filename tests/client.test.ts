@@ -1,8 +1,8 @@
 import {
-  describe,
-  expect,
-  it,
-  vi,
+    describe,
+    expect,
+    it,
+    vi,
 } from 'vitest';
 import OpenAI from 'openai';
 import {checkKey, reviewCode, type ReviewError} from '../src/review/client.js';
@@ -11,160 +11,160 @@ import {SYSTEM_PROMPT, buildUserMessage} from '../src/review/prompt.js';
 import type {Review} from '../src/shared/types.js';
 
 const snap = {
-  code: 'def f():\n  pass', language: 'python', versionId: 7, capturedAt: 0,
+    code: 'def f():\n  pass', language: 'python', versionId: 7, capturedAt: 0,
 };
 const ctx = {problem: 'P', previousQuestions: ['old']};
 const options = {apiKey: 'sk-test', model: 'gpt-x', baseUrl: 'https://api.example.com/v1'};
 const parsed = {
-  score: 4.3, scoreRationale: 'ok', issues: [{
-    line: null, severity: 'info', category: 'style', message: 'm',
-  }], questions: [{question: 'q', why: 'w', lines: [1]}],
+    score: 4.3, scoreRationale: 'ok', issues: [{
+        line: null, severity: 'info', category: 'style', message: 'm',
+    }], questions: [{question: 'q', why: 'w', lines: [1]}],
 };
 // ReviewCode streams (bytes keep arriving, so MV3 does not kill the worker on a slow reasoning model);
 // the fake's "parse" stands in for the stream's final parsed response.
 const mk = (parse: (...a: any[]) => any) =>
-  ({responses: {stream: (...a: any[]) => ({finalResponse: async () => parse(...a)})}}) as unknown as OpenAI;
+    ({responses: {stream: (...a: any[]) => ({finalResponse: async () => parse(...a)})}}) as unknown as OpenAI;
 const sse = (events: object[]) =>
-  new Response(events.map((event: any) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''), {
-    status: 200,
-    headers: {'content-type': 'text/event-stream'},
-  });
+    new Response(events.map((event: any) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''), {
+        status: 200,
+        headers: {'content-type': 'text/event-stream'},
+    });
 const ok = (extra: object = {}) => ({
-  status: 'completed', model: 'gpt-x-2026', output: [], output_parsed: parsed, ...extra,
+    status: 'completed', model: 'gpt-x-2026', output: [], output_parsed: parsed, ...extra,
 });
 const isError = (r: Review | ReviewError): r is ReviewError => 'kind' in r;
 
 describe('reviewCode', () => {
-  it('sends the exact request and stamps/normalizes the result', async () => {
-    const parse = vi.fn().mockResolvedValue(ok());
-    const r = (await reviewCode(snap, ctx, options, mk(parse))) as Review;
-    expect(parse).toHaveBeenCalledWith({
-      model: 'gpt-x',
-      instructions: SYSTEM_PROMPT,
-      input: buildUserMessage(snap, ctx),
-      text: {format: REVIEW_FORMAT},
-      reasoning: {effort: 'medium'},
-      max_output_tokens: 16_000,
-      store: false,
+    it('sends the exact request and stamps/normalizes the result', async () => {
+        const parse = vi.fn().mockResolvedValue(ok());
+        const r = (await reviewCode(snap, ctx, options, mk(parse))) as Review;
+        expect(parse).toHaveBeenCalledWith({
+            model: 'gpt-x',
+            instructions: SYSTEM_PROMPT,
+            input: buildUserMessage(snap, ctx),
+            text: {format: REVIEW_FORMAT},
+            reasoning: {effort: 'medium'},
+            max_output_tokens: 16_000,
+            store: false,
+        });
+        expect(r.score).toBe(4.5);
+        expect(r.servedBy).toBe('gpt-x-2026');
+        expect(r.reviewedVersionId).toBe(7);
+        expect(typeof r.reviewedAt).toBe('number');
+        expect(r.issues).toHaveLength(1);
     });
-    expect(r.score).toBe(4.5);
-    expect(r.servedBy).toBe('gpt-x-2026');
-    expect(r.reviewedVersionId).toBe(7);
-    expect(typeof r.reviewedAt).toBe('number');
-    expect(r.issues).toHaveLength(1);
-  });
-  it('no-key without a call', async () => {
-    const parse = vi.fn();
-    expect(await reviewCode(snap, ctx, {...options, apiKey: '  '}, mk(parse))).toMatchObject({kind: 'no-key'});
-    expect(parse).not.toHaveBeenCalled();
-  });
-  it('too-large without a call', async () => {
-    const parse = vi.fn();
-    const r = await reviewCode({...snap, code: 'x'.repeat(100_001)}, ctx, options, mk(parse));
-    expect(r).toMatchObject({kind: 'too-large'});
-    expect(parse).not.toHaveBeenCalled();
-  });
-  it.each([
-    ['auth', new OpenAI.AuthenticationError(401, {}, 'bad key', new Headers())],
-    ['rate-limit', new OpenAI.RateLimitError(429, {}, 'slow', new Headers())],
-    ['network', new OpenAI.APIConnectionError({message: 'down'})],
-    ['network', new OpenAI.APIConnectionTimeoutError()],
-    ['network', new OpenAI.InternalServerError(500, {}, 'boom', new Headers())],
-  ])('maps %s errors', async (kind, error) => {
-    expect(await reviewCode(snap, ctx, options, mk(() => Promise.reject(error)))).toMatchObject({kind});
-  });
-  it('refusal wins over parsed output', async () => {
-    const out = [{type: 'message', content: [{type: 'refusal', refusal: 'no can do'}]}];
-    const r = await reviewCode(snap, ctx, options, mk(async () => ok({output: out})));
-    expect(r).toMatchObject({kind: 'refusal', message: 'no can do'});
-  });
-  it('incomplete', async () => {
-    const r = await reviewCode(snap, ctx, options, mk(async () => ok({status: 'incomplete', incomplete_details: {reason: 'max_output_tokens'}, output_parsed: null})));
-    expect(r).toMatchObject({kind: 'incomplete'});
-    expect(isError(r) && r.message).toContain('max_output_tokens');
-  });
-  it('bad-output when parsed is null', async () => {
-    expect(await reviewCode(snap, ctx, options, mk(async () => ok({output_parsed: null})))).toMatchObject({kind: 'bad-output'});
-  });
-  it('bad-output when the SDK throws a non-API error while parsing', async () => {
-    expect(await reviewCode(snap, ctx, options, mk(() => Promise.reject(new SyntaxError('bad json'))))).toMatchObject({kind: 'bad-output'});
-  });
+    it('no-key without a call', async () => {
+        const parse = vi.fn();
+        expect(await reviewCode(snap, ctx, {...options, apiKey: '  '}, mk(parse))).toMatchObject({kind: 'no-key'});
+        expect(parse).not.toHaveBeenCalled();
+    });
+    it('too-large without a call', async () => {
+        const parse = vi.fn();
+        const r = await reviewCode({...snap, code: 'x'.repeat(100_001)}, ctx, options, mk(parse));
+        expect(r).toMatchObject({kind: 'too-large'});
+        expect(parse).not.toHaveBeenCalled();
+    });
+    it.each([
+        ['auth', new OpenAI.AuthenticationError(401, {}, 'bad key', new Headers())],
+        ['rate-limit', new OpenAI.RateLimitError(429, {}, 'slow', new Headers())],
+        ['network', new OpenAI.APIConnectionError({message: 'down'})],
+        ['network', new OpenAI.APIConnectionTimeoutError()],
+        ['network', new OpenAI.InternalServerError(500, {}, 'boom', new Headers())],
+    ])('maps %s errors', async (kind, error) => {
+        expect(await reviewCode(snap, ctx, options, mk(() => Promise.reject(error)))).toMatchObject({kind});
+    });
+    it('refusal wins over parsed output', async () => {
+        const out = [{type: 'message', content: [{type: 'refusal', refusal: 'no can do'}]}];
+        const r = await reviewCode(snap, ctx, options, mk(async () => ok({output: out})));
+        expect(r).toMatchObject({kind: 'refusal', message: 'no can do'});
+    });
+    it('incomplete', async () => {
+        const r = await reviewCode(snap, ctx, options, mk(async () => ok({status: 'incomplete', incomplete_details: {reason: 'max_output_tokens'}, output_parsed: null})));
+        expect(r).toMatchObject({kind: 'incomplete'});
+        expect(isError(r) && r.message).toContain('max_output_tokens');
+    });
+    it('bad-output when parsed is null', async () => {
+        expect(await reviewCode(snap, ctx, options, mk(async () => ok({output_parsed: null})))).toMatchObject({kind: 'bad-output'});
+    });
+    it('bad-output when the SDK throws a non-API error while parsing', async () => {
+        expect(await reviewCode(snap, ctx, options, mk(() => Promise.reject(new SyntaxError('bad json'))))).toMatchObject({kind: 'bad-output'});
+    });
 
-  it('sends requests to the configured baseUrl when no client is injected', async () => {
-    const urls: string[] = [];
-    const orig = fetch;
-    globalThis.fetch = (async (u: any) => {
-      urls.push(String(u instanceof Request ? u.url : u));
-      return new Response('{}', {status: 500});
-    }) as any;
-    try {
-      await reviewCode(snap, ctx, {...options, baseUrl: 'https://api.together.ai/v1'});
-    } finally {
-      globalThis.fetch = orig;
-    }
+    it('sends requests to the configured baseUrl when no client is injected', async () => {
+        const urls: string[] = [];
+        const orig = fetch;
+        globalThis.fetch = (async (u: any) => {
+            urls.push(String(u instanceof Request ? u.url : u));
+            return new Response('{}', {status: 500});
+        }) as any;
+        try {
+            await reviewCode(snap, ctx, {...options, baseUrl: 'https://api.together.ai/v1'});
+        } finally {
+            globalThis.fetch = orig;
+        }
 
-    expect(urls[0]).toMatch(/^https:\/\/api\.together\.ai\/v1\/responses/u);
-  });
-  it('really streams: parses structured output from SSE events end to end', async () => {
-    const orig = fetch;
-    let body: any;
-    globalThis.fetch = (async (_u: any, init: any) => {
-      body = JSON.parse(init.body);
-      const response = {
-        id: 'r1', object: 'response', created_at: 0, status: 'completed', model: 'm-served', parallel_tool_calls: false, tools: [],
-        output: [{
-          type: 'message', id: 'm1', status: 'completed', role: 'assistant', content: [{type: 'output_text', text: JSON.stringify(parsed), annotations: []}],
-        }],
-      };
-      return sse([
-        {type: 'response.created', sequence_number: 0, response: {...response, status: 'in_progress', output: []}},
-        {type: 'response.completed', sequence_number: 1, response},
-      ]);
-    }) as any;
-    try {
-      const r = (await reviewCode(snap, ctx, options)) as Review;
-      expect(body.stream).toBe(true);
-      expect(r.servedBy).toBe('m-served');
-      expect(r.score).toBe(4.5);
-    } finally {
-      globalThis.fetch = orig;
-    }
-  });
-  it('no-key message is provider neutral', async () => {
-    const r = (await reviewCode(snap, ctx, {...options, apiKey: ''}, mk(vi.fn()))) as ReviewError;
-    expect(r.message).toBe('No API key set. Add one in the extension options.');
-  });
+        expect(urls[0]).toMatch(/^https:\/\/api\.together\.ai\/v1\/responses/u);
+    });
+    it('really streams: parses structured output from SSE events end to end', async () => {
+        const orig = fetch;
+        let body: any;
+        globalThis.fetch = (async (_u: any, init: any) => {
+            body = JSON.parse(init.body);
+            const response = {
+                id: 'r1', object: 'response', created_at: 0, status: 'completed', model: 'm-served', parallel_tool_calls: false, tools: [],
+                output: [{
+                    type: 'message', id: 'm1', status: 'completed', role: 'assistant', content: [{type: 'output_text', text: JSON.stringify(parsed), annotations: []}],
+                }],
+            };
+            return sse([
+                {type: 'response.created', sequence_number: 0, response: {...response, status: 'in_progress', output: []}},
+                {type: 'response.completed', sequence_number: 1, response},
+            ]);
+        }) as any;
+        try {
+            const r = (await reviewCode(snap, ctx, options)) as Review;
+            expect(body.stream).toBe(true);
+            expect(r.servedBy).toBe('m-served');
+            expect(r.score).toBe(4.5);
+        } finally {
+            globalThis.fetch = orig;
+        }
+    });
+    it('no-key message is provider neutral', async () => {
+        const r = (await reviewCode(snap, ctx, {...options, apiKey: ''}, mk(vi.fn()))) as ReviewError;
+        expect(r.message).toBe('No API key set. Add one in the extension options.');
+    });
 });
 
 describe('checkKey', () => {
-  const models = (retrieve: any, list: any = async function * () {}) => ({models: {retrieve, list}}) as unknown as OpenAI;
-  const nf = () => new OpenAI.NotFoundError(404, {}, 'no such route', new Headers());
-  it('ok when retrieve works', async () => {
-    expect(await checkKey(options, models(async () => ({})))).toBeNull();
-  });
-  it('maps auth errors without falling back', async () => {
-    const list = vi.fn();
-    const r = await checkKey(options, models(async () => {
-      throw new OpenAI.AuthenticationError(401, {}, 'bad', new Headers());
-    }, list));
-    expect(r).toMatchObject({kind: 'auth'});
-    expect(list).not.toHaveBeenCalled();
-  });
-  it('falls back to list and finds the model', async () => {
-    expect(await checkKey(options, models(async () => {
-      throw nf();
-    }, async function * () {
-      yield {id: 'gpt-x'};
-    }))).toBeNull();
-  });
-  it('reports the retrieve error when the model is not listed', async () => {
-    expect(await checkKey(options, models(async () => {
-      throw nf();
-    }, async function * () {
-      yield {id: 'other'};
-    }))).toMatchObject({kind: 'network'});
-  });
-  it('no-key', async () => {
-    expect(await checkKey({...options, apiKey: ''}, models(async () => ({})))).toMatchObject({kind: 'no-key'});
-  });
+    const models = (retrieve: any, list: any = async function * () {}) => ({models: {retrieve, list}}) as unknown as OpenAI;
+    const nf = () => new OpenAI.NotFoundError(404, {}, 'no such route', new Headers());
+    it('ok when retrieve works', async () => {
+        expect(await checkKey(options, models(async () => ({})))).toBeNull();
+    });
+    it('maps auth errors without falling back', async () => {
+        const list = vi.fn();
+        const r = await checkKey(options, models(async () => {
+            throw new OpenAI.AuthenticationError(401, {}, 'bad', new Headers());
+        }, list));
+        expect(r).toMatchObject({kind: 'auth'});
+        expect(list).not.toHaveBeenCalled();
+    });
+    it('falls back to list and finds the model', async () => {
+        expect(await checkKey(options, models(async () => {
+            throw nf();
+        }, async function * () {
+            yield {id: 'gpt-x'};
+        }))).toBeNull();
+    });
+    it('reports the retrieve error when the model is not listed', async () => {
+        expect(await checkKey(options, models(async () => {
+            throw nf();
+        }, async function * () {
+            yield {id: 'other'};
+        }))).toMatchObject({kind: 'network'});
+    });
+    it('no-key', async () => {
+        expect(await checkKey({...options, apiKey: ''}, models(async () => ({})))).toMatchObject({kind: 'no-key'});
+    });
 });

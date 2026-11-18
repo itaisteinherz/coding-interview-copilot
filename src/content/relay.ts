@@ -8,54 +8,54 @@ import {isBridgeMessage} from './validate.js';
  the extension. Returns a function that stops it.
  */
 export function startRelay(win: Window, send: (message: RelayMessage) => Promise<unknown> | void): () => void {
-  const release = claimOnce(win, '__rustpadCopilotRelay');
-  if (!release) {
-    return noop;
-  }
+    const release = claimOnce(win, '__rustpadCopilotRelay');
+    if (!release) {
+        return noop;
+    }
 
-  const forward = (message: RelayMessage) => {
-    try {
-      // Rejections happen while the service worker restarts; throws after an extension reload.
-      void Promise.resolve(send(message)).catch(noop);
-    } catch {
-      /*
+    const forward = (message: RelayMessage) => {
+        try {
+            // Rejections happen while the service worker restarts; throws after an extension reload.
+            void Promise.resolve(send(message)).catch(noop);
+        } catch {
+            /*
       Extension context invalidated
       */
-    }
-  };
+        }
+    };
 
-  const onMessage = (event: MessageEvent) => {
-    if (event.source !== win || event.origin !== win.location.origin) {
-      return;
-    }
+    const onMessage = (event: MessageEvent) => {
+        if (event.source !== win || event.origin !== win.location.origin) {
+            return;
+        }
 
-    const data = event.data as unknown;
-    if (!isBridgeMessage(data)) {
-      return;
-    }
+        const data = event.data as unknown;
+        if (!isBridgeMessage(data)) {
+            return;
+        }
 
-    if (data.type === 'no-editor') {
-      forward({kind: 'no-editor'});
-      return;
-    }
+        if (data.type === 'no-editor') {
+            forward({kind: 'no-editor'});
+            return;
+        }
 
-    // Rebuilt from validated fields only: never forward the page-supplied object itself.
-    const {code, language, versionId, capturedAt} = data.snapshot;
-    forward({
-      kind: 'snapshot', snapshot: {
-        code, language, versionId, capturedAt,
-      },
-    });
-  };
+        // Rebuilt from validated fields only: never forward the page-supplied object itself.
+        const {code, language, versionId, capturedAt} = data.snapshot;
+        forward({
+            kind: 'snapshot', snapshot: {
+                code, language, versionId, capturedAt,
+            },
+        });
+    };
 
-  win.addEventListener('message', onMessage);
-  return () => {
-    win.removeEventListener('message', onMessage);
-    release();
-  };
+    win.addEventListener('message', onMessage);
+    return () => {
+        win.removeEventListener('message', onMessage);
+        release();
+    };
 }
 
 // eslint-disable-next-line unicorn/no-optional-chaining-on-undeclared-variable -- the typeof check guards the bare `chrome` reference
 if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
-  startRelay(window, m => chrome.runtime.sendMessage(m));
+    startRelay(window, m => chrome.runtime.sendMessage(m));
 }
