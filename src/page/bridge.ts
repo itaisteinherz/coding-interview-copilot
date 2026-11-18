@@ -1,4 +1,5 @@
 import type { BridgeMessage } from "../shared/types";
+import { claimOnce } from "../shared/once";
 import { findActiveModel, type Disposable, type EditorLike, type ModelLike, type MonacoLike } from "./find-model";
 
 const POLL_MS = 1000;
@@ -12,6 +13,8 @@ export function startBridge(
   win: Window & { monaco?: MonacoLike },
   opts: { debounceMs?: number } = {},
 ): () => void {
+  const release = claimOnce(win, "__rustpadCopilotBridge");
+  if (!release) return () => {};
   const debounceMs = opts.debounceMs ?? 750;
   const origin = win.location.origin;
   let stopped = false;
@@ -97,6 +100,7 @@ export function startBridge(
     clearTimeout(debounceTimer);
     clearTimeout(reattachTimer);
     clearInterval(pollTimer);
+    release();
   };
 
   if (win.monaco) {

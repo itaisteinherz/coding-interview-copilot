@@ -1,4 +1,4 @@
-import { toMatchPattern } from "../background/origins";
+import { isBuiltinPattern, toMatchPattern } from "../background/origins";
 import { checkKey } from "../review/client";
 import { PROVIDER_PRESETS, getSettings, saveSettings } from "../settings";
 
@@ -54,6 +54,7 @@ async function renderOrigins(): Promise<void> {
 async function removeOrigin(origin: string): Promise<void> {
   const s = await getSettings();
   await saveSettings({ customOrigins: s.customOrigins.filter((o) => o !== origin) });
+  if (isBuiltinPattern(origin)) return renderOrigins(); // required host permission: never remove
   try {
     await chrome.permissions.remove({ origins: [origin] });
   } catch {
@@ -65,6 +66,7 @@ async function removeOrigin(origin: string): Promise<void> {
 async function addOrigin(): Promise<void> {
   const pattern = toMatchPattern($<HTMLInputElement>("originInput").value);
   if (!pattern) return setMsg("originMsg", "Enter a full http(s) URL such as https://pad.example.com (no wildcards).", "error");
+  if (isBuiltinPattern(pattern)) return setMsg("originMsg", "Already supported.", "error");
   const granted = await chrome.permissions.request({ origins: [pattern] });
   if (!granted) return setMsg("originMsg", "Permission was not granted; origin not added.", "error");
   const s = await getSettings();

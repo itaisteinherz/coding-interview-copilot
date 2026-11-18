@@ -33,6 +33,17 @@ describe("startRelay", () => {
       new MessageEvent("message", { data, source: window, origin: window.location.origin, ...init }),
     );
 
+  it("a second relay on the same window is inert (one forward)", () => {
+    const send = vi.fn();
+    stop = startRelay(window, send);
+    const stop2 = startRelay(window, send);
+    dispatch(good);
+    expect(send).toHaveBeenCalledTimes(1);
+    stop2();
+    dispatch(good);
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
   it("forwards valid snapshot and no-editor messages", () => {
     const send = vi.fn();
     stop = startRelay(window, send);

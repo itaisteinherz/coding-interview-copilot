@@ -1,6 +1,10 @@
 // Self-hosted Rustpad support: user-added origins get the same bridge/relay content scripts
 // that the manifest declares for rustpad.io, registered dynamically.
 
+/** Match patterns the manifest's content_scripts already cover; keep in sync with static/manifest.json (tested). */
+export const BUILTIN_MATCHES: readonly string[] = ["https://rustpad.io/*"];
+export const isBuiltinPattern = (p: string) => BUILTIN_MATCHES.includes(p);
+
 /** "https://pad.acme.dev/x" -> "https://pad.acme.dev/*". Null for invalid, non-http(s) or wildcard hosts. */
 export function toMatchPattern(input: string): string | null {
   let u: URL;
@@ -31,7 +35,7 @@ export async function syncContentScripts(origins: string[], c: ChromeLike): Prom
   const patterns = new Set<string>();
   for (const o of origins) {
     const p = toMatchPattern(o);
-    if (p && (await c.permissions.contains({ origins: [p] }))) patterns.add(p);
+    if (p && !isBuiltinPattern(p) && (await c.permissions.contains({ origins: [p] }))) patterns.add(p);
   }
   const wanted = new Map<string, unknown>();
   for (const p of patterns) {
