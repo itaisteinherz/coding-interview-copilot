@@ -14,13 +14,21 @@ type Tab = {
 export class TabStore {
   private tabs = new Map<number, Tab>();
 
+  private fresh(): Tab {
+    return { snapshot: null, noEditor: false, review: null, error: null, problem: "", startedId: 0, finishedId: 0 };
+  }
+
   private tab(tabId: number): Tab {
     let t = this.tabs.get(tabId);
     if (!t) {
-      t = { snapshot: null, noEditor: false, review: null, error: null, problem: "", startedId: 0, finishedId: 0 };
+      t = this.fresh();
       this.tabs.set(tabId, t);
     }
     return t;
+  }
+
+  has(tabId: number): boolean {
+    return this.tabs.has(tabId);
   }
 
   onSnapshot(tabId: number, s: Snapshot): void {
@@ -49,8 +57,8 @@ export class TabStore {
 
   /** Returns false when the result is dropped because a newer request already finished. */
   finishAnalysis(tabId: number, requestId: number, r: Review | ReviewError): boolean {
-    const t = this.tab(tabId);
-    if (requestId <= t.finishedId) return false;
+    const t = this.tabs.get(tabId);
+    if (!t || requestId <= t.finishedId) return false;
     t.finishedId = requestId;
     if ("kind" in r) {
       t.error = r;
@@ -70,7 +78,7 @@ export class TabStore {
   }
 
   state(tabId: number): PanelState {
-    const t = this.tab(tabId);
+    const t = this.tabs.get(tabId) ?? this.fresh();
     let status: PanelState["status"];
     if (t.noEditor) status = "no-editor";
     else if (!t.snapshot) status = "no-pad";

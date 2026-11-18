@@ -138,4 +138,93 @@ describe("service worker", () => {
       expect(cfg.autoAnalyze).toBe(false);
     });
   });
+
+  describe("fix round 1", () => {
+    it("re-analyzes a newer version typed during an in-flight analysis", async () => {
+      let release: (r: Review) => void = () => {};
+      const rc = vi.fn(
+        (s: Snapshot) => new Promise<Review>((res) => { if (s.versionId === 5) release = res; else res(review(s.versionId)); }),
+      );
+      const { bg, timers } = setup({ autoAnalyze: true }, rc as never);
+      await bg.onRelayMessage({ kind: "snapshot", snapshot: snap(5) }, 1);
+      timers.at(-1)!.cb();
+      await flush();
+      expect(rc).toHaveBeenCalledTimes(1);
+      await bg.onRelayMessage({ kind: "snapshot", snapshot: snap(6) }, 1);
+      timers.at(-1)!.cb(); // fires mid-flight
+      await flush();
+      release(review(5));
+      await flush();
+      expect(timers).toHaveLength(3);
+      expect(timers[2].cleared).toBe(false);
+      timers[2].cb();
+      await flush();
+      expect(rc).toHaveBeenCalledTimes(2);
+      expect(rc.mock.calls[1][0].versionId).toBe(6);
+    });
+
+    it("getSettings rejecting yields an error state, not stuck analyzing", async () => {
+      const store = new TabStore();
+      const bg = createBackground({
+        store, getSettings: async () => { throw new Error("storage"); }, saveSettings: async () => {}, reviewCode: vi.fn() as never,
+      });
+      store.onSnapshot(1, snap(1));
+      const p = fakePort();
+      bg.onPanelConnect(p.port);
+      p.send({ kind: "subscribe", tabId: 1 });
+      p.send({ kind: "analyze" });
+      await flush();
+      expect(p.sent.at(-1)!.state.status).toBe("error");
+    });
+
+    it("loadProblem rejecting still posts the initial state", async () => {
+      const bg = createBackground({
+        store: new TabStore(), getSettings: async () => DEFAULT_SETTINGS, saveSettings: async () => {},
+        reviewCode: vi.fn() as never, loadProblem: async () => { throw new Error("x"); },
+      });
+      const p = fakePort();
+      bg.onPanelConnect(p.port);
+      p.send({ kind: "subscribe", tabId: 2 });
+      await flush();
+      expect(p.sent).toHaveLength(1);
+    });
+
+    it("auto off cancels every tab's timer", async () => {
+      const { bg, live } = setup({ autoAnalyze: true });
+      await bg.onRelayMessage({ kind: "snapshot", snapshot: snap(1) }, 1);
+      await bg.onRelayMessage({ kind: "snapshot", snapshot: snap(1) }, 2);
+      expect(live()).toHaveLength(2);
+      const p = fakePort();
+      bg.onPanelConnect(p.port);
+      p.send({ kind: "subscribe", tabId: 1 });
+      p.send({ kind: "set-auto", enabled: false });
+      await flush();
+      expect(live()).toHaveLength(0);
+    });
+
+    it("tab removed mid-flight is not resurrected, pushed to, or re-reviewed", async () => {
+      let release: (r: Review) => void = () => {};
+      const rc = vi.fn(() => new Promise<Review>((res) => void (release = res)));
+      const { bg, store, live } = setup({ autoAnalyze: true }, rc as never);
+      await bg.onRelayMessage({ kind: "snapshot", snapshot: snap(1) }, 1);
+      const p = fakePort();
+      bg.onPanelConnect(p.port);
+      p.send({ kind: "subscribe", tabId: 1 });
+      p.send({ kind: "analyze" });
+      await flush();
+      bg.onTabRemoved(1);
+      const n = p.sent.length;
+      release(review(1));
+      await flush();
+      expect(p.sent.length).toBe(n);
+      expect(store.has(1)).toBe(false);
+      // timer scheduled while settings were loading must not survive removal
+      const pending = bg.onRelayMessage({ kind: "snapshot", snapshot: snap(2) }, 3);
+      bg.onTabRemoved(3);
+      await pending;
+      expect(live()).toHaveLength(0);
+      expect(store.has(3)).toBe(false);
+      expect(rc).toHaveBeenCalledTimes(1);
+    });
+  });
 });

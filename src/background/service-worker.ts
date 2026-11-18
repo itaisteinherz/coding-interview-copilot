@@ -39,22 +39,42 @@ export function createBackground(deps: Deps) {
     timers.delete(tabId);
   };
 
+  function schedule(tabId: number, idleMs: number) {
+    timers.set(
+      tabId,
+      setT(() => {
+        timers.delete(tabId);
+        if (!store.has(tabId)) return;
+        const st = store.state(tabId);
+        // An in-flight analysis reschedules itself on completion if a newer version exists.
+        if (!st.snapshot || st.status === "analyzing") return;
+        if (st.review && st.review.reviewedVersionId === st.snapshot.versionId) return;
+        void analyze(tabId);
+      }, idleMs),
+    );
+  }
+
   async function analyze(tabId: number): Promise<void> {
     cancelTimer(tabId);
     const begun = store.beginAnalysis(tabId);
-    if ("skip" in begun) {
-      push(tabId);
-      return;
-    }
     push(tabId);
-    const s = await deps.getSettings();
+    if ("skip" in begun) return;
     let result;
+    let auto: Settings | null = null;
     try {
+      const s = await deps.getSettings();
+      auto = s;
       result = await deps.reviewCode(begun.snapshot, begun.ctx, { apiKey: s.apiKey, model: s.model });
     } catch (e) {
       result = { kind: "network" as const, message: e instanceof Error ? e.message : String(e) };
     }
-    if (store.finishAnalysis(tabId, begun.requestId, result)) push(tabId);
+    if (!store.finishAnalysis(tabId, begun.requestId, result)) return;
+    push(tabId);
+    // A newer version arrived mid-flight and its idle timer already fired: pick it up now.
+    const cur = store.state(tabId);
+    if (auto?.autoAnalyze && !timers.has(tabId) && cur.snapshot && cur.snapshot.versionId !== begun.snapshot.versionId) {
+      schedule(tabId, auto.autoIdleMs);
+    }
   }
 
   async function onRelayMessage(msg: RelayMessage, tabId: number): Promise<void> {
@@ -67,48 +87,49 @@ export function createBackground(deps: Deps) {
     store.onSnapshot(tabId, msg.snapshot);
     cancelTimer(tabId);
     push(tabId);
-    const s = await deps.getSettings();
-    if (!s.autoAnalyze) return;
+    let s: Settings;
+    try {
+      s = await deps.getSettings();
+    } catch {
+      return;
+    }
+    if (!s.autoAnalyze || !store.has(tabId)) return; // tab may have been removed while loading
     cancelTimer(tabId); // a newer snapshot may have arrived while settings loaded
-    timers.set(
-      tabId,
-      setT(() => {
-        timers.delete(tabId);
-        const st = store.state(tabId);
-        if (!st.snapshot || st.status === "analyzing") return;
-        if (st.review && st.review.reviewedVersionId === st.snapshot.versionId) return;
-        void analyze(tabId);
-      }, s.autoIdleMs),
-    );
+    schedule(tabId, s.autoIdleMs);
   }
 
   function onPanelConnect(port: PortLike): void {
     let tabId: number | null = null;
-    port.onMessage.addListener((m) => {
-      void (async () => {
-        if (m.kind === "subscribe") {
-          if (tabId !== null) ports.get(tabId)?.delete(port);
-          tabId = m.tabId;
-          if (!ports.has(tabId)) ports.set(tabId, new Set());
-          ports.get(tabId)!.add(port);
-          if (store.state(tabId).problem === "" && deps.loadProblem) {
-            const saved = await deps.loadProblem(tabId);
-            if (saved && store.state(tabId).problem === "") store.setProblem(tabId, saved);
+    const handle = async (m: PanelToWorker) => {
+      if (m.kind === "subscribe") {
+        if (tabId !== null) ports.get(tabId)?.delete(port);
+        const id = (tabId = m.tabId);
+        if (!ports.has(id)) ports.set(id, new Set());
+        ports.get(id)!.add(port);
+        if (store.state(id).problem === "" && deps.loadProblem) {
+          try {
+            const saved = await deps.loadProblem(id);
+            if (saved && store.state(id).problem === "") store.setProblem(id, saved);
+          } catch {
+            // best effort: fall through and post the state without the saved problem
           }
-          port.postMessage({ kind: "state", state: store.state(tabId) });
-          return;
         }
-        if (tabId === null) return;
-        if (m.kind === "analyze") await analyze(tabId);
-        else if (m.kind === "set-problem") {
-          store.setProblem(tabId, m.text);
-          void deps.saveProblem?.(tabId, m.text);
-          push(tabId);
-        } else if (m.kind === "set-auto") {
-          await deps.saveSettings({ autoAnalyze: m.enabled });
-          if (!m.enabled) cancelTimer(tabId);
-        }
-      })();
+        port.postMessage({ kind: "state", state: store.state(id) });
+        return;
+      }
+      if (tabId === null) return;
+      if (m.kind === "analyze") await analyze(tabId);
+      else if (m.kind === "set-problem") {
+        store.setProblem(tabId, m.text);
+        void deps.saveProblem?.(tabId, m.text)?.catch(() => {});
+        push(tabId);
+      } else if (m.kind === "set-auto") {
+        await deps.saveSettings({ autoAnalyze: m.enabled });
+        if (!m.enabled) for (const id of [...timers.keys()]) cancelTimer(id);
+      }
+    };
+    port.onMessage.addListener((m) => {
+      handle(m).catch(() => {});
     });
     port.onDisconnect.addListener(() => {
       if (tabId !== null) ports.get(tabId)?.delete(port);
@@ -119,7 +140,7 @@ export function createBackground(deps: Deps) {
     cancelTimer(tabId);
     ports.delete(tabId);
     store.drop(tabId);
-    void deps.removeProblem?.(tabId);
+    void deps.removeProblem?.(tabId)?.catch(() => {});
   }
 
   return { onRelayMessage, onPanelConnect, onTabRemoved };

@@ -70,4 +70,14 @@ describe("TabStore", () => {
     s.drop(1);
     expect(s.state(1).status).toBe("no-pad");
   });
+
+  it("finishing after drop is rejected and does not recreate the tab", () => {
+    const s = new TabStore();
+    s.onSnapshot(1, snap(1));
+    const a = s.beginAnalysis(1) as { requestId: number };
+    s.drop(1);
+    expect(s.finishAnalysis(1, a.requestId, review(1))).toBe(false);
+    expect(s.state(1).status).toBe("no-pad");
+    expect(s.has(1)).toBe(false);
+  });
 });
