@@ -25,7 +25,12 @@ jobs:
 
       - run: npm ci
 
-      - name: Typecheck
+      - name: Lint
+        run: npm run lint
+
+      # Type-checks the whole project (src, tests, scripts) with tsc in
+      # strict mode; fails on any compile error.
+      - name: Compile
         run: npm run typecheck
 
       # Build before testing so the read-only guard also scans the bundled
