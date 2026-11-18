@@ -2,25 +2,67 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+const NAMES = "setValue|applyEdits|pushEditOperations|executeEdits|setModel|trigger|setSelection|setPosition|focus|send";
 const FORBIDDEN: RegExp[] = [
-  /\.(setValue|applyEdits|pushEditOperations|executeEdits|setModel|trigger|setSelection|setPosition|focus|send)\s*\(/,
+  new RegExp(`\\.(${NAMES})\\s*\\(`),
   /dispatchEvent|execCommand|appendChild|insertBefore|innerHTML\s*=|\.append\(|\.prepend\(/,
+  // bracket access, e.g. m["setValue"](...)
+  new RegExp(`\\[\\s*['"\`](${NAMES})['"\`]\\s*\\]`),
 ];
 
-/** Blank out comments (keeping newlines so line numbers stay correct). */
+/**
+ * Blank out comments, keeping newlines so line numbers stay correct. String
+ * literals ('...', "...", `...`) are skipped when looking for comment starts,
+ * so `//` or `/*` inside a string does not hide code. String contents are kept
+ * (the bracket-access pattern needs them).
+ * Limits: template-literal `${...}` nesting is not parsed (a backtick inside an
+ * interpolation can desync it); regex literals containing quotes or `//` can
+ * confuse it.
+ */
 function stripComments(src: string): string {
-  return src
-    .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "))
-    .replace(/\/\/.*$/gm, "");
+  let out = "";
+  let i = 0;
+  while (i < src.length) {
+    const c = src[i];
+    const n = src[i + 1];
+    if (c === "'" || c === '"' || c === "`") {
+      let j = i + 1;
+      while (j < src.length && src[j] !== c && !(c !== "`" && src[j] === "\n")) {
+        j += src[j] === "\\" ? 2 : 1;
+      }
+      out += src.slice(i, j + 1);
+      i = j + 1;
+    } else if (c === "/" && n === "/") {
+      while (i < src.length && src[i] !== "\n") i++;
+    } else if (c === "/" && n === "*") {
+      const end = src.indexOf("*/", i + 2);
+      const stop = end === -1 ? src.length : end + 2;
+      out += src.slice(i, stop).replace(/[^\n]/g, " ");
+      i = stop;
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  return out;
 }
 
-export function scan(src: string): { line: number; text: string }[] {
+/**
+ * Report forbidden calls, one hit per match with its 1-based line. Runs over the
+ * whole comment-stripped text, so a call split across lines (`.setValue\n(`) is
+ * caught. Remaining limits: computed names (`m[name](...)`, `const f = "setValue";
+ * m[f]()`), aliasing (`const {setValue} = m`), and anything built dynamically.
+ */
+function scan(src: string): { line: number; text: string }[] {
+  const code = stripComments(src);
   const hits: { line: number; text: string }[] = [];
-  stripComments(src)
-    .split("\n")
-    .forEach((text, i) => {
-      if (FORBIDDEN.some((re) => re.test(text))) hits.push({ line: i + 1, text: text.trim() });
-    });
+  for (const re of FORBIDDEN) {
+    const g = new RegExp(re.source, "g");
+    for (const m of code.matchAll(g)) {
+      const line = code.slice(0, m.index).split("\n").length;
+      hits.push({ line, text: code.split("\n")[line - 1].trim() });
+    }
+  }
   return hits;
 }
 
@@ -35,6 +77,14 @@ describe("read-only guard", () => {
   it("scanner detects a mutating call (self-test)", () => {
     expect(scan("m.setValue('x')").length).toBe(1);
     expect(scan("// m.setValue('x')\n/* el.appendChild(x) */").length).toBe(0);
+  });
+
+  it("scanner is string-aware and catches bracket and split calls", () => {
+    expect(scan('const u = "https://x"; m.setValue(1)').length).toBe(1);
+    expect(scan('const u = "/*"; m.setValue(1) /* c */').length).toBe(1);
+    expect(scan('m["setValue"](1)').length).toBe(1);
+    expect(scan("m.setValue\n(1)")).toEqual([{ line: 1, text: "m.setValue" }]);
+    expect(scan('const u = "https://x"; // m.setValue(1)').length).toBe(0);
   });
 
   for (const dir of ["src/page", "src/content"]) {
