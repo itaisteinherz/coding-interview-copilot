@@ -1,0 +1,80 @@
+import type { PanelState, PanelToWorker, WorkerToPanel } from "../shared/types";
+
+export type PortLike = {
+  postMessage(m: PanelToWorker): void;
+  disconnect(): void;
+  onMessage: { addListener(f: (m: WorkerToPanel) => void): void };
+  onDisconnect: { addListener(f: () => void): void };
+};
+
+export type ConnectionDeps = {
+  queryActiveTab: () => Promise<number | undefined>;
+  connectPort: () => PortLike;
+  onState: (s: PanelState) => void;
+  onNoTab: () => void;
+  setTimeout: (fn: () => void, ms: number) => unknown;
+  clearTimeout: (id: unknown) => void;
+};
+
+const PROBLEM_DEBOUNCE_MS = 500;
+const RECONNECT_MS = 500;
+
+/** Owns the single live port to the worker for the active tab. */
+export class PanelConnection {
+  private port: PortLike | null = null;
+  private gen = 0;
+  private reconnectTimer: unknown;
+  private problemTimer: unknown;
+  private pendingProblem: string | null = null;
+
+  constructor(private deps: ConnectionDeps) {}
+
+  send(m: PanelToWorker): void {
+    try {
+      this.port?.postMessage(m);
+    } catch {
+      // port is gone; the reconnect logic will re-subscribe
+    }
+  }
+
+  /** Debounced: sent 500 ms after the last call, always to the port that is current when called. */
+  setProblem(text: string): void {
+    this.deps.clearTimeout(this.problemTimer);
+    this.pendingProblem = text;
+    this.problemTimer = this.deps.setTimeout(() => this.flushProblem(), PROBLEM_DEBOUNCE_MS);
+  }
+
+  private flushProblem(): void {
+    this.deps.clearTimeout(this.problemTimer);
+    if (this.pendingProblem === null) return;
+    const text = this.pendingProblem;
+    this.pendingProblem = null;
+    this.send({ kind: "set-problem", text });
+  }
+
+  async connect(): Promise<void> {
+    this.deps.clearTimeout(this.reconnectTimer);
+    this.flushProblem(); // deliver to the old tab's port before leaving it
+    const old = this.port;
+    this.port = null;
+    old?.disconnect();
+    const gen = ++this.gen;
+    const tabId = await this.deps.queryActiveTab();
+    if (gen !== this.gen) return; // superseded by a newer connect(); it owns the port
+    if (tabId === undefined) {
+      this.deps.onNoTab();
+      return;
+    }
+    const p = this.deps.connectPort();
+    this.port = p;
+    p.onMessage.addListener((m) => {
+      if (this.port === p && m.kind === "state") this.deps.onState(m.state);
+    });
+    p.onDisconnect.addListener(() => {
+      if (this.port !== p) return;
+      this.port = null;
+      this.reconnectTimer = this.deps.setTimeout(() => void this.connect(), RECONNECT_MS); // worker restarted
+    });
+    p.postMessage({ kind: "subscribe", tabId });
+  }
+}

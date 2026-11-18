@@ -1,0 +1,115 @@
+import { describe, expect, it } from "vitest";
+import { PanelConnection, type PortLike } from "../src/sidepanel/connection";
+import type { PanelState } from "../src/shared/types";
+
+function setup() {
+  const ports: (PortLike & { sent: unknown[]; live: boolean; fireDisconnect(): void; push(s: PanelState): void })[] = [];
+  const timers = new Map<number, { fn: () => void; ms: number }>();
+  let nextTimer = 1;
+  const queries: { resolve: (id: number | undefined) => void }[] = [];
+  const states: PanelState[] = [];
+  const conn = new PanelConnection({
+    queryActiveTab: () => new Promise((resolve) => queries.push({ resolve })),
+    connectPort: () => {
+      const msgL: ((m: { kind: "state"; state: PanelState }) => void)[] = [];
+      const disL: (() => void)[] = [];
+      const p = {
+        sent: [] as unknown[],
+        live: true,
+        postMessage(m: unknown) { this.sent.push(m); },
+        disconnect() { this.live = false; },
+        onMessage: { addListener: (f: (typeof msgL)[number]) => void msgL.push(f) },
+        onDisconnect: { addListener: (f: () => void) => void disL.push(f) },
+        fireDisconnect() { this.live = false; disL.forEach((f) => f()); },
+        push(s: PanelState) { msgL.forEach((f) => f({ kind: "state", state: s })); },
+      };
+      ports.push(p);
+      return p;
+    },
+    onState: (s) => states.push(s),
+    onNoTab: () => states.push({ status: "no-pad" } as PanelState),
+    setTimeout: (fn, ms) => { const id = nextTimer++; timers.set(id, { fn, ms }); return id; },
+    clearTimeout: (id) => void timers.delete(id as number),
+  });
+  const fire = (ms?: number) => { for (const [id, t] of [...timers]) if (ms === undefined || t.ms === ms) { timers.delete(id); t.fn(); } };
+  return { conn, ports, queries, timers, fire, states };
+}
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+describe("PanelConnection", () => {
+  it("overlapping connects leave exactly one live port", async () => {
+    const s = setup();
+    const a = s.conn.connect();
+    const b = s.conn.connect();
+    s.queries[0]!.resolve(1);
+    s.queries[1]!.resolve(2);
+    await Promise.all([a, b]);
+    expect(s.ports.filter((p) => p.live)).toHaveLength(1);
+    expect(s.ports.at(-1)!.sent).toEqual([{ kind: "subscribe", tabId: 2 }]);
+  });
+
+  it("overlapping connects resolved in reverse order still keep the latest", async () => {
+    const s = setup();
+    const a = s.conn.connect();
+    const b = s.conn.connect();
+    s.queries[1]!.resolve(2);
+    s.queries[0]!.resolve(1);
+    await Promise.all([a, b]);
+    const live = s.ports.filter((p) => p.live);
+    expect(live).toHaveLength(1);
+    expect(live[0]!.sent).toEqual([{ kind: "subscribe", tabId: 2 }]);
+  });
+
+  it("flushes a pending set-problem to the old tab's port on switch", async () => {
+    const s = setup();
+    const a = s.conn.connect();
+    s.queries[0]!.resolve(1);
+    await a;
+    const old = s.ports[0]!;
+    s.conn.setProblem("two sum");
+    expect(old.sent).toHaveLength(1); // only subscribe so far
+    const b = s.conn.connect();
+    expect(old.sent.at(-1)).toEqual({ kind: "set-problem", text: "two sum" });
+    expect(old.live).toBe(false);
+    s.queries[1]!.resolve(2);
+    await b;
+    s.fire(500); // the cancelled debounce must not fire into the new port
+    expect(s.ports[1]!.sent).toEqual([{ kind: "subscribe", tabId: 2 }]);
+  });
+
+  it("sends set-problem after the 500 ms debounce", async () => {
+    const s = setup();
+    const a = s.conn.connect();
+    s.queries[0]!.resolve(1);
+    await a;
+    s.conn.setProblem("x");
+    s.conn.setProblem("xy");
+    s.fire(500);
+    expect(s.ports[0]!.sent.slice(1)).toEqual([{ kind: "set-problem", text: "xy" }]);
+  });
+
+  it("reconnects once after the port disconnects and re-subscribes", async () => {
+    const s = setup();
+    const a = s.conn.connect();
+    s.queries[0]!.resolve(1);
+    await a;
+    s.ports[0]!.fireDisconnect();
+    expect(s.queries).toHaveLength(1);
+    s.fire(500);
+    expect(s.queries).toHaveLength(2);
+    s.queries[1]!.resolve(1);
+    await tick();
+    expect(s.ports).toHaveLength(2);
+    expect(s.ports[1]!.sent).toEqual([{ kind: "subscribe", tabId: 1 }]);
+    expect(s.ports.filter((p) => p.live)).toHaveLength(1);
+  });
+
+  it("shows no-pad when the active tab has no id", async () => {
+    const s = setup();
+    const a = s.conn.connect();
+    s.queries[0]!.resolve(undefined);
+    await a;
+    expect(s.states[0]!.status).toBe("no-pad");
+    expect(s.ports).toHaveLength(0);
+  });
+});
