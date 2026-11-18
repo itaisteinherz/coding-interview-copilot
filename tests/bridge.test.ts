@@ -61,14 +61,59 @@ describe("startBridge", () => {
     postMessage.mockClear();
     const b = makeModel("new", "python");
     a._dispose();
-    m.setEditorModel(b);
     m.fireCreate(b);
+    m.setEditorModel(b);
+    vi.advanceTimersByTime(0);
     const last = msgs(postMessage).at(-1);
     expect(last.snapshot).toMatchObject({ code: "new", language: "python", versionId: 1 });
     postMessage.mockClear();
     b._edit("newer");
     vi.advanceTimersByTime(750);
     expect(msgs(postMessage).at(-1).snapshot.code).toBe("newer");
+  });
+
+  it("follows editor.setModel(B) after create fired first, without disposing A", () => {
+    const a = makeModel("A code");
+    const m = makeMonaco([a], a);
+    const { win, postMessage } = makeWin(m.monaco);
+    startBridge(win);
+    postMessage.mockClear();
+    const b = makeModel("B code", "python");
+    m.fireCreate(b); // real Monaco: create fires while the editor still shows A
+    vi.advanceTimersByTime(0);
+    expect(postMessage).not.toHaveBeenCalled();
+    m.setEditorModel(b); // then setModel -> onDidChangeModel
+    expect(msgs(postMessage).at(-1).snapshot).toMatchObject({ code: "B code", language: "python" });
+    postMessage.mockClear();
+    a._edit("stale");
+    b._edit("B2");
+    vi.advanceTimersByTime(750);
+    expect(msgs(postMessage)).toHaveLength(1);
+    expect(msgs(postMessage)[0].snapshot.code).toBe("B2");
+  });
+
+  it("falls back to the deferred path when setModel fires no event", () => {
+    const a = makeModel("A");
+    const m = makeMonaco([a], a);
+    const { win, postMessage } = makeWin(m.monaco);
+    startBridge(win);
+    postMessage.mockClear();
+    const b = makeModel("B");
+    m.fireCreate(b);
+    m.setEditorModel(b, true);
+    vi.advanceTimersByTime(0);
+    expect(msgs(postMessage).at(-1).snapshot.code).toBe("B");
+  });
+
+  it("reports a language change on the same model", () => {
+    const a = makeModel("a", "javascript");
+    const { win, postMessage } = makeWin(makeMonaco([a], a).monaco);
+    startBridge(win);
+    postMessage.mockClear();
+    a._setLanguage("python");
+    vi.advanceTimersByTime(750);
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    expect(msgs(postMessage)[0].snapshot).toMatchObject({ code: "a", language: "python", versionId: 1 });
   });
 
   it("re-attaches when the active model is disposed and a replacement already exists", () => {
@@ -105,6 +150,7 @@ describe("startBridge", () => {
     expect(postMessage).not.toHaveBeenCalled();
     expect(a._listenerCount()).toBe(0);
     expect(m.createListenerCount()).toBe(0);
+    expect(m.editorListenerCount()).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
   });
 
