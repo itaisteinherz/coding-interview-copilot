@@ -1,11 +1,15 @@
 // Self-hosted Rustpad support: user-added origins get the same bridge/relay content scripts
 // that the manifest declares for rustpad.io, registered dynamically.
 
-/** Match patterns the manifest's content_scripts already cover; keep in sync with static/manifest.json (tested). */
-export const BUILTIN_MATCHES: readonly string[] = ["https://rustpad.io/*"];
+/**
+Match patterns the manifest's content_scripts already cover; keep in sync with static/manifest.json (tested).
+*/
+export const BUILTIN_MATCHES: readonly string[] = ['https://rustpad.io/*'];
 export const isBuiltinPattern = (p: string) => BUILTIN_MATCHES.includes(p);
 
-/** "https://pad.acme.dev/x" -> "https://pad.acme.dev/*". Null for invalid, non-http(s) or wildcard hosts. */
+/**
+"https://pad.acme.dev/x" -> "https://pad.acme.dev/*". Null for invalid, non-http(s) or wildcard hosts.
+*/
 export function toMatchPattern(input: string): string | null {
   let u: URL;
   try {
@@ -13,39 +17,53 @@ export function toMatchPattern(input: string): string | null {
   } catch {
     return null;
   }
-  if (u.protocol !== "https:" && u.protocol !== "http:") return null;
-  if (!u.hostname || u.hostname.includes("*")) return null;
-  return `${u.protocol}//${u.host}/*`;
+
+  return (u.protocol !== 'https:' && u.protocol !== 'http:') || !u.hostname || u.hostname.includes('*') ? null : `${u.protocol}//${u.host}/*`;
 }
 
 type ScriptingLike = {
-  getRegisteredContentScripts(): Promise<{ id: string }[]>;
+  getRegisteredContentScripts(): Promise<Array<{id: string}>>;
   registerContentScripts(s: unknown[]): Promise<void>;
-  unregisterContentScripts(f: { ids: string[] }): Promise<void>;
+  unregisterContentScripts(f: {ids: string[]}): Promise<void>;
 };
 export type ChromeLike = {
   scripting: ScriptingLike;
-  permissions: { contains(p: { origins: string[] }): Promise<boolean> };
+  permissions: {contains(p: {origins: string[]}): Promise<boolean>};
 };
 
-const idFor = (prefix: string, pattern: string) => `${prefix}-${pattern.replace(/[^A-Za-z0-9]/g, "_")}`;
+const idFor = (prefix: string, pattern: string) => `${prefix}-${pattern.replaceAll(/[^0-9a-z]/gi, '_')}`;
 
-/** Makes the registered content scripts match exactly the granted custom origins. */
+/**
+Makes the registered content scripts match exactly the granted custom origins.
+*/
 export async function syncContentScripts(origins: string[], c: ChromeLike): Promise<void> {
   const patterns = new Set<string>();
   for (const o of origins) {
     const p = toMatchPattern(o);
-    if (p && !isBuiltinPattern(p) && (await c.permissions.contains({ origins: [p] }))) patterns.add(p);
+    if (p && !isBuiltinPattern(p) && (await c.permissions.contains({origins: [p]}))) {
+      patterns.add(p);
+    }
   }
+
   const wanted = new Map<string, unknown>();
   for (const p of patterns) {
-    wanted.set(idFor("bridge", p), { id: idFor("bridge", p), matches: [p], js: ["src/page/bridge.js"], world: "MAIN", runAt: "document_idle" });
-    wanted.set(idFor("relay", p), { id: idFor("relay", p), matches: [p], js: ["src/content/relay.js"], runAt: "document_idle" });
+    wanted.set(idFor('bridge', p), {
+      id: idFor('bridge', p), matches: [p], js: ['src/page/bridge.js'], world: 'MAIN', runAt: 'document_idle',
+    });
+    wanted.set(idFor('relay', p), {
+      id: idFor('relay', p), matches: [p], js: ['src/content/relay.js'], runAt: 'document_idle',
+    });
   }
-  const existing = (await c.scripting.getRegisteredContentScripts()).map((s) => s.id);
+
+  const existing = (await c.scripting.getRegisteredContentScripts()).map(s => s.id);
   // Only touch our own ids; never unregister anything we did not register.
-  const stale = existing.filter((id) => /^(bridge|relay)-/.test(id) && !wanted.has(id));
-  if (stale.length) await c.scripting.unregisterContentScripts({ ids: stale });
+  const stale = existing.filter(id => /^(bridge|relay)-/.test(id) && !wanted.has(id));
+  if (stale.length > 0) {
+    await c.scripting.unregisterContentScripts({ids: stale});
+  }
+
   const fresh = [...wanted].filter(([id]) => !existing.includes(id)).map(([, v]) => v);
-  if (fresh.length) await c.scripting.registerContentScripts(fresh);
+  if (fresh.length > 0) {
+    await c.scripting.registerContentScripts(fresh);
+  }
 }

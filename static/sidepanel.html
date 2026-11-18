@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Rustpad Interview Copilot</title>
-<style>
+  <head>
+    <meta charset="utf-8">
+    <meta content="width=device-width, initial-scale=1" name="viewport">
+    <title>Rustpad Interview Copilot</title>
+    <style>
   :root {
     --bg: #ffffff; --fg: #1f2328; --muted: #656d76; --border: #d0d7de; --chip: #eaeef2;
     --error: #cf222e; --warning: #9a6700; --info: #0969da; --integrity: #8250df; --accent: #0969da;
@@ -41,14 +41,17 @@
   ul.questions li { margin: 8px 0; }
   .q { font-weight: 600; }
   details p { margin: 4px 0; color: var(--muted); }
-</style>
-</head>
-<body>
-  <button id="analyze" type="button">Analyze</button>
-  <label class="toggle"><input id="auto" type="checkbox"> Auto-analyze</label>
-  <label for="problem">Problem statement</label>
-  <textarea id="problem" placeholder="Paste the interview problem (optional)"></textarea>
-  <div id="result"></div>
-  <script src="src/sidepanel/main.js"></script>
-</body>
+    </style>
+  </head>
+  <body>
+    <button id="analyze" type="button">Analyze</button>
+    <label class="toggle">
+      <input id="auto" type="checkbox">
+      Auto-analyze
+    </label>
+    <label for="problem">Problem statement</label>
+    <textarea id="problem" placeholder="Paste the interview problem (optional)"></textarea>
+    <div id="result"></div>
+    <script src="src/sidepanel/main.js"></script>
+  </body>
 </html>

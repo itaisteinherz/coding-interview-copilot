@@ -1,5 +1,7 @@
 export type Settings = {
-  /** API keys by base-URL origin, so a key is only ever sent to the host it was entered for. */
+  /**
+  API keys by base-URL origin, so a key is only ever sent to the host it was entered for.
+  */
   apiKeys: Record<string, string>;
   model: string;
   autoAnalyze: boolean;
@@ -10,20 +12,20 @@ export type Settings = {
 
 // Any OpenAI-compatible Responses API works; these presets just fill baseUrl + model in the options page.
 export const PROVIDER_PRESETS = {
-  openai: { label: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-6.2-astra" },
-  together: { label: "Together AI", baseUrl: "https://api.together.ai/v1", model: "zai-org/GLM-5.3" },
+  openai: {label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-6.2-astra'},
+  together: {label: 'Together AI', baseUrl: 'https://api.together.ai/v1', model: 'zai-org/GLM-5.3'},
 } as const;
 
 export const DEFAULT_SETTINGS: Settings = {
   apiKeys: {},
-  model: "gpt-6.2-astra",
+  model: 'gpt-6.2-astra',
   autoAnalyze: false,
-  autoIdleMs: 20000,
+  autoIdleMs: 20_000,
   customOrigins: [],
   baseUrl: PROVIDER_PRESETS.openai.baseUrl,
 };
 
-const KEY = "settings";
+const KEY = 'settings';
 
 export function originOf(baseUrl: string): string {
   try {
@@ -33,23 +35,26 @@ export function originOf(baseUrl: string): string {
   }
 }
 
-export function activeApiKey(s: Pick<Settings, "apiKeys" | "baseUrl">): string {
-  return s.apiKeys[originOf(s.baseUrl)] ?? "";
+export function activeApiKey(s: Pick<Settings, 'apiKeys' | 'baseUrl'>): string {
+  return s.apiKeys[originOf(s.baseUrl)] ?? '';
 }
 
 export async function getSettings(): Promise<Settings> {
   const got = await chrome.storage.local.get(KEY);
-  const { apiKey: legacy, ...stored } = (got[KEY] as (Partial<Settings> & { apiKey?: string }) | undefined) ?? {};
-  const s: Settings = { ...DEFAULT_SETTINGS, ...stored, apiKeys: { ...(stored.apiKeys ?? {}) } };
+  const {apiKey: legacy, ...stored} = (got[KEY] as (Partial<Settings> & {apiKey?: string}) | undefined) ?? {};
+  const s: Settings = {...DEFAULT_SETTINGS, ...stored, apiKeys: {...stored.apiKeys}};
   // Legacy single key: it was entered for whichever provider was stored, so bind it to that origin.
-  if (legacy && legacy.trim()) {
+  if (legacy?.trim()) {
     const o = originOf(s.baseUrl);
-    if (!s.apiKeys[o]) s.apiKeys[o] = legacy;
+    if (!s.apiKeys[o]) {
+      s.apiKeys[o] = legacy;
+    }
   }
+
   return s;
 }
 
 export async function saveSettings(p: Partial<Settings>): Promise<void> {
   const current = await getSettings();
-  await chrome.storage.local.set({ [KEY]: { ...current, ...p } });
+  await chrome.storage.local.set({[KEY]: {...current, ...p}});
 }

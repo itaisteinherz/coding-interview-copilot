@@ -1,6 +1,6 @@
-import type { Snapshot } from "../shared/types";
+import type {Snapshot} from '../shared/types.js';
 
-export type ReviewContext = { problem: string; previousQuestions: string[] };
+export type ReviewContext = {problem: string; previousQuestions: string[]};
 
 export const SYSTEM_PROMPT = `You are a senior software engineer reviewing a candidate's code during a live coding interview.
 The code may be unfinished; judge what exists, and note what is missing.
@@ -20,19 +20,19 @@ Questions: 3-6 questions the interviewer can ask next that probe reasoning (edge
 testing), never ones that hand the candidate the answer. Do not repeat questions listed as already suggested.`;
 
 // Untrusted text must not be able to close or open our delimiter tags.
-const esc = (s: string) => s.replace(/</g, "&lt;");
+const esc = (s: string) => s.replaceAll('<', '&lt;');
 
 export function buildUserMessage(s: Snapshot, ctx: ReviewContext): string {
-  const problem = ctx.problem.trim() ? esc(ctx.problem.trim()) : "Not provided";
-  const suggested = ctx.previousQuestions.map(esc).join("\n");
+  const problem = ctx.problem.trim() ? esc(ctx.problem.trim()) : 'Not provided';
+  const suggested = ctx.previousQuestions.map(esc).join('\n');
   const code = s.code
-    .split("\n")
+    .split('\n')
     .map((line, i) => `${i + 1}| ${esc(line)}`)
-    .join("\n");
+    .join('\n');
   return [
     `<problem>\n${problem}\n</problem>`,
     `<language>${esc(s.language)}</language>`,
     `<already_suggested>\n${suggested}\n</already_suggested>`,
     `<candidate_code>\n${code}\n</candidate_code>`,
-  ].join("\n");
+  ].join('\n');
 }

@@ -1,23 +1,32 @@
-import type { BridgeMessage } from "../shared/types";
-import { claimOnce } from "../shared/once";
-import { findActiveModel, type Disposable, type EditorLike, type ModelLike, type MonacoLike } from "./find-model";
+import type {BridgeMessage} from '../shared/types.js';
+import {claimOnce} from '../shared/once.js';
+import {
+  findActiveModel,
+  type Disposable,
+  type EditorLike,
+  type ModelLike,
+  type MonacoLike,
+} from './find-model.js';
 
 const POLL_MS = 1000;
 const POLL_LIMIT_MS = 30_000;
 
 /**
- * Read-only bridge (MAIN world). Observes Monaco via getters and listeners and
- * posts snapshots to the content script. Returns a function that stops it.
+ Read-only bridge (MAIN world). Observes Monaco via getters and listeners and
+ posts snapshots to the content script. Returns a function that stops it.
  */
 export function startBridge(
-  win: Window & { monaco?: MonacoLike },
-  opts: { debounceMs?: number } = {},
+  win: Window & {monaco?: MonacoLike},
+  options: {debounceMs?: number} = {},
 ): () => void {
-  const release = claimOnce(win, "__rustpadCopilotBridge");
-  if (!release) return () => {};
-  const debounceMs = opts.debounceMs ?? 750;
-  const origin = win.location.origin;
-  let stopped = false;
+  const release = claimOnce(win, '__rustpadCopilotBridge');
+  if (!release) {
+    return () => {};
+  }
+
+  const debounceMs = options.debounceMs ?? 750;
+  const {origin} = win.location;
+  let isStopped = false;
   let monaco: MonacoLike | null = null;
   let model: ModelLike | null = null;
   let modelSubs: Disposable[] = [];
@@ -27,13 +36,17 @@ export function startBridge(
   let reattachTimer: ReturnType<typeof setTimeout> | undefined;
   let pollTimer: ReturnType<typeof setInterval> | undefined;
 
-  const post = (msg: BridgeMessage) => win.postMessage(msg, origin);
+  const post = (message: BridgeMessage) => {win.postMessage(message, origin);
+};
 
   const postSnapshot = () => {
-    if (!model || model.isDisposed()) return;
+    if (!model || model.isDisposed()) {
+      return;
+    }
+
     post({
-      source: "rustpad-copilot-bridge",
-      type: "snapshot",
+      source: 'rustpad-copilot-bridge',
+      type: 'snapshot',
       snapshot: {
         code: model.getValue(),
         language: model.getLanguageId(),
@@ -50,31 +63,45 @@ export function startBridge(
 
   const scheduleReattach = () => {
     clearTimeout(reattachTimer);
-    // onDidCreateModel fires before editor.setModel, and onWillDispose before the
+    // OnDidCreateModel fires before editor.setModel, and onWillDispose before the
     // disposed flag is set; look again next tick (fallback to onDidChangeModel).
     reattachTimer = setTimeout(attach, 0);
   };
 
   const clearModelSubs = () => {
-    modelSubs.forEach((s) => s.dispose());
+    for (const s of modelSubs) {
+      s.dispose();
+    }
+
     modelSubs = [];
   };
 
   function watchEditors(m: MonacoLike): void {
     for (const ed of m.editor.getEditors()) {
-      if (!editorSubs.has(ed)) editorSubs.set(ed, ed.onDidChangeModel(attach));
+      if (!editorSubs.has(ed)) {
+        editorSubs.set(ed, ed.onDidChangeModel(attach));
+      }
     }
   }
 
   function attach(): void {
-    if (stopped || !monaco) return;
+    if (isStopped || !monaco) {
+      return;
+    }
+
     watchEditors(monaco);
     const next = findActiveModel(monaco);
-    if (next === model && (!next || !next.isDisposed())) return;
+    if (next === model && (!next?.isDisposed())) {
+      return;
+    }
+
     clearModelSubs();
     clearTimeout(debounceTimer);
     model = next;
-    if (!next) return;
+    if (!next) {
+      return;
+    }
+
     modelSubs = [
       next.onDidChangeContent(schedulePost),
       next.onDidChangeLanguage(schedulePost),
@@ -91,10 +118,11 @@ export function startBridge(
   };
 
   const stop = () => {
-    stopped = true;
+    isStopped = true;
     clearModelSubs();
     createSub?.dispose();
-    editorSubs.forEach((s) => s.dispose());
+    editorSubs.forEach(s => {s.dispose();
+});
     editorSubs.clear();
     createSub = null;
     clearTimeout(debounceTimer);
@@ -106,22 +134,29 @@ export function startBridge(
   if (win.monaco) {
     connect(win.monaco);
   }
+
   if (!model) {
     let waited = 0;
     pollTimer = setInterval(() => {
       waited += POLL_MS;
-      if (!monaco && win.monaco) connect(win.monaco);
-      else if (monaco) attach();
-      if (model) return;
-      if (waited >= POLL_LIMIT_MS) {
-        clearInterval(pollTimer);
-        post({ source: "rustpad-copilot-bridge", type: "no-editor" });
+      if (!monaco && win.monaco) {
+        connect(win.monaco);
+      } else if (monaco) {
+        attach();
       }
+
+      if (model || !(waited >= POLL_LIMIT_MS)) {
+        return;
+      }
+
+      clearInterval(pollTimer);
+      post({source: 'rustpad-copilot-bridge', type: 'no-editor'});
     }, POLL_MS);
   }
+
   return stop;
 }
 
-if (typeof chrome === "undefined" || !chrome.runtime?.id) {
-  startBridge(window as Window & { monaco?: MonacoLike });
+if (typeof chrome === 'undefined' || !chrome.runtime?.id) {
+  startBridge(window);
 }

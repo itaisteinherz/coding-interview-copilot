@@ -1,9 +1,10 @@
-import type { ReviewError } from "../review/client";
-export type Snapshot = { code: string; language: string; versionId: number; capturedAt: number };
-export type Severity = "error" | "warning" | "info";
-export type IssueCategory = "syntax" | "bug" | "smell" | "complexity" | "style" | "integrity";
-export type Issue = { line: number | null; severity: Severity; category: IssueCategory; message: string };
-export type Question = { question: string; why: string; lines: number[] };
+import type {ReviewError} from '../review/client.js';
+
+export type Snapshot = {code: string; language: string; versionId: number; capturedAt: number};
+export type Severity = 'error' | 'warning' | 'info';
+export type IssueCategory = 'syntax' | 'bug' | 'smell' | 'complexity' | 'style' | 'integrity';
+export type Issue = {line: number | null; severity: Severity; category: IssueCategory; message: string};
+export type Question = {question: string; why: string; lines: number[]};
 export type Review = {
   score: number;
   scoreRationale: string;
@@ -14,12 +15,12 @@ export type Review = {
   servedBy: string;
 };
 export type BridgeMessage =
-  | { source: "rustpad-copilot-bridge"; type: "snapshot"; snapshot: Snapshot }
-  | { source: "rustpad-copilot-bridge"; type: "no-editor" };
-export type RelayMessage = { kind: "snapshot"; snapshot: Snapshot } | { kind: "no-editor" };
+  | {source: 'rustpad-copilot-bridge'; type: 'snapshot'; snapshot: Snapshot}
+  | {source: 'rustpad-copilot-bridge'; type: 'no-editor'};
+export type RelayMessage = {kind: 'snapshot'; snapshot: Snapshot} | {kind: 'no-editor'};
 
 export type PanelState = {
-  status: "no-pad" | "no-editor" | "empty" | "ready" | "analyzing" | "error";
+  status: 'no-pad' | 'no-editor' | 'empty' | 'ready' | 'analyzing' | 'error';
   snapshot: Snapshot | null;
   review: Review | null;
   error: ReviewError | null;
@@ -27,9 +28,9 @@ export type PanelState = {
   problem: string;
 };
 export type PanelToWorker =
-  | { kind: "subscribe"; tabId: number }
-  | { kind: "analyze" }
-  | { kind: "set-problem"; text: string }
-  | { kind: "set-auto"; enabled: boolean }
-  | { kind: "ping" };
-export type WorkerToPanel = { kind: "state"; state: PanelState };
+  | {kind: 'subscribe'; tabId: number}
+  | {kind: 'analyze'}
+  | {kind: 'set-problem'; text: string}
+  | {kind: 'set-auto'; enabled: boolean}
+  | {kind: 'ping'};
+export type WorkerToPanel = {kind: 'state'; state: PanelState};

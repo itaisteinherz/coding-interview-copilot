@@ -1,13 +1,18 @@
-import { activeApiKey, getSettings, saveSettings, type Settings } from "../settings";
-import { reviewCode } from "../review/client";
-import type { PanelToWorker, RelayMessage, WorkerToPanel } from "../shared/types";
-import { TabStore, type PersistedTab } from "./store";
-import { syncContentScripts } from "./origins";
+import {
+  activeApiKey,
+  getSettings,
+  saveSettings,
+  type Settings,
+} from '../settings.js';
+import {reviewCode} from '../review/client.js';
+import type {PanelToWorker, RelayMessage, WorkerToPanel} from '../shared/types.js';
+import {TabStore, type PersistedTab} from './store.js';
+import {syncContentScripts} from './origins.js';
 
 export type PortLike = {
   postMessage(m: WorkerToPanel): void;
-  onMessage: { addListener(cb: (m: PanelToWorker) => void): void };
-  onDisconnect: { addListener(cb: () => void): void };
+  onMessage: {addListener(cb: (m: PanelToWorker) => void): void};
+  onDisconnect: {addListener(cb: () => void): void};
 };
 
 export type Deps = {
@@ -28,44 +33,60 @@ export type Deps = {
 };
 
 export function createBackground(deps: Deps) {
-  const { store } = deps;
+  const {store} = deps;
   const setT = deps.setTimeout ?? ((cb, ms) => setTimeout(cb, ms));
-  const clearT = deps.clearTimeout ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
+  const clearT = deps.clearTimeout ?? (h => {clearTimeout(h as ReturnType<typeof setTimeout>);
+});
   const ports = new Map<number, Set<PortLike>>();
   const timers = new Map<number, unknown>();
 
-  const removals = new Map<number, number>(); // bumped on tab removal so in-flight loads don't resurrect the tab
+  const removals = new Map<number, number>(); // Bumped on tab removal so in-flight loads don't resurrect the tab
   const loading = new Map<number, Promise<void>>();
-  /** Restores this tab's persisted record once per worker lifetime, before any message mutates the tab. */
+  /**
+  Restores this tab's persisted record once per worker lifetime, before any message mutates the tab.
+  */
   function ensureLoaded(tabId: number): Promise<void> {
-    if (store.has(tabId) || !deps.loadTab) return Promise.resolve();
+    if (store.has(tabId) || !deps.loadTab) {
+      return Promise.resolve();
+    }
+
     let p = loading.get(tabId);
     if (!p) {
       const gen = removals.get(tabId) ?? 0;
       p = deps
         .loadTab(tabId)
-        .then((rec) => {
-          if (rec && !store.has(tabId) && (removals.get(tabId) ?? 0) === gen) store.hydrate(tabId, rec);
+        .then(rec => {
+          if (rec && !store.has(tabId) && (removals.get(tabId) ?? 0) === gen) {
+            store.hydrate(tabId, rec);
+          }
         })
-        .catch(() => {}) // best effort: behave like a fresh worker
+        .catch(() => {}) // Best effort: behave like a fresh worker
         .finally(() => loading.delete(tabId));
       loading.set(tabId, p);
     }
+
     return p;
   }
 
   const persist = (tabId: number) => {
     const rec = store.serialize(tabId);
-    if (rec) void deps.saveTab?.(tabId, rec)?.catch(() => {});
+    if (rec) {
+      void deps.saveTab?.(tabId, rec)?.catch(() => {});
+    }
   };
 
   const push = (tabId: number) => {
     const state = store.state(tabId);
-    for (const p of ports.get(tabId) ?? []) p.postMessage({ kind: "state", state });
+    for (const p of ports.get(tabId) ?? []) {
+      p.postMessage({kind: 'state', state});
+    }
   };
 
   const cancelTimer = (tabId: number) => {
-    if (timers.has(tabId)) clearT(timers.get(tabId));
+    if (timers.has(tabId)) {
+      clearT(timers.get(tabId));
+    }
+
     timers.delete(tabId);
   };
 
@@ -74,11 +95,16 @@ export function createBackground(deps: Deps) {
       tabId,
       setT(() => {
         timers.delete(tabId);
-        if (!store.has(tabId)) return;
+        if (!store.has(tabId)) {
+          return;
+        }
+
         const st = store.state(tabId);
         // An in-flight analysis reschedules itself on completion if a newer version exists.
-        if (!st.snapshot || st.status === "analyzing") return;
-        if (st.review && st.review.reviewedVersionId === st.snapshot.versionId) return;
+        if (!st.snapshot || st.status === 'analyzing' || (st.review && st.review.reviewedVersionId === st.snapshot.versionId)) {
+          return;
+        }
+
         void analyze(tabId);
       }, idleMs),
     );
@@ -89,17 +115,24 @@ export function createBackground(deps: Deps) {
     await ensureLoaded(tabId);
     const begun = store.beginAnalysis(tabId);
     push(tabId);
-    if ("skip" in begun) return;
+    if ('skip' in begun) {
+      return;
+    }
+
     let result;
     let auto: Settings | null = null;
     try {
       const s = await deps.getSettings();
       auto = s;
-      result = await deps.reviewCode(begun.snapshot, begun.ctx, { apiKey: activeApiKey(s), model: s.model, baseUrl: s.baseUrl });
-    } catch (e) {
-      result = { kind: "network" as const, message: e instanceof Error ? e.message : String(e) };
+      result = await deps.reviewCode(begun.snapshot, begun.ctx, {apiKey: activeApiKey(s), model: s.model, baseUrl: s.baseUrl});
+    } catch (error) {
+      result = {kind: 'network' as const, message: error instanceof Error ? error.message : String(error)};
     }
-    if (!store.finishAnalysis(tabId, begun.requestId, result)) return;
+
+    if (!store.finishAnalysis(tabId, begun.requestId, result)) {
+      return;
+    }
+
     persist(tabId);
     push(tabId);
     // A newer version arrived mid-flight and its idle timer already fired: pick it up now.
@@ -109,18 +142,22 @@ export function createBackground(deps: Deps) {
     }
   }
 
-  async function onRelayMessage(msg: RelayMessage, tabId: number): Promise<void> {
+  async function onRelayMessage(message: RelayMessage, tabId: number): Promise<void> {
     const gen = removals.get(tabId) ?? 0;
     await ensureLoaded(tabId);
-    if ((removals.get(tabId) ?? 0) !== gen) return; // tab was closed while its record loaded
-    if (msg.kind === "no-editor") {
+    if ((removals.get(tabId) ?? 0) !== gen) {
+      return;
+    } // Tab was closed while its record loaded
+
+    if (message.kind === 'no-editor') {
       store.onNoEditor(tabId);
       persist(tabId);
       cancelTimer(tabId);
       push(tabId);
       return;
     }
-    store.onSnapshot(tabId, msg.snapshot);
+
+    store.onSnapshot(tabId, message.snapshot);
     persist(tabId);
     cancelTimer(tabId);
     push(tabId);
@@ -130,47 +167,83 @@ export function createBackground(deps: Deps) {
     } catch {
       return;
     }
-    if (!s.autoAnalyze || !store.has(tabId)) return; // tab may have been removed while loading
-    cancelTimer(tabId); // a newer snapshot may have arrived while settings loaded
+
+    if (!s.autoAnalyze || !store.has(tabId)) {
+      return;
+    } // Tab may have been removed while loading
+
+    cancelTimer(tabId); // A newer snapshot may have arrived while settings loaded
     schedule(tabId, s.autoIdleMs);
   }
 
   function onPanelConnect(port: PortLike): void {
     let tabId: number | null = null;
     const handle = async (m: PanelToWorker) => {
-      if (m.kind === "subscribe") {
-        if (tabId !== null) ports.get(tabId)?.delete(port);
+      if (m.kind === 'subscribe') {
+        if (tabId !== null) {
+          ports.get(tabId)?.delete(port);
+        }
+
         const id = (tabId = m.tabId);
         await ensureLoaded(id);
-        if (!ports.has(id)) ports.set(id, new Set());
+        if (!ports.has(id)) {
+          ports.set(id, new Set());
+        }
+
         ports.get(id)!.add(port);
-        if (store.state(id).problem === "" && deps.loadProblem) {
+        if (store.state(id).problem === '' && deps.loadProblem) {
           try {
             const saved = await deps.loadProblem(id);
-            if (saved && store.state(id).problem === "") store.setProblem(id, saved);
+            if (saved && store.state(id).problem === '') {
+              store.setProblem(id, saved);
+            }
           } catch {
-            // best effort: fall through and post the state without the saved problem
+            // Best effort: fall through and post the state without the saved problem
           }
         }
-        port.postMessage({ kind: "state", state: store.state(id) });
+
+        port.postMessage({kind: 'state', state: store.state(id)});
         return;
       }
-      if (tabId === null || m.kind === "ping") return; // ping only keeps the worker alive
-      if (m.kind === "analyze") await analyze(tabId);
-      else if (m.kind === "set-problem") {
-        store.setProblem(tabId, m.text);
-        void deps.saveProblem?.(tabId, m.text)?.catch(() => {});
-        push(tabId);
-      } else if (m.kind === "set-auto") {
-        await deps.saveSettings({ autoAnalyze: m.enabled });
-        if (!m.enabled) for (const id of [...timers.keys()]) cancelTimer(id);
+
+      if (tabId === null || m.kind === 'ping') {
+        return;
+      } // Ping only keeps the worker alive
+
+      switch (m.kind) {
+        case 'analyze': {
+          await analyze(tabId);
+          break;
+        }
+
+        case 'set-problem': {
+          store.setProblem(tabId, m.text);
+          void deps.saveProblem?.(tabId, m.text)?.catch(() => {});
+          push(tabId);
+
+          break;
+        }
+
+        case 'set-auto': {
+          await deps.saveSettings({autoAnalyze: m.enabled});
+          if (!m.enabled) {
+for (const id of timers.keys()) {
+            cancelTimer(id);
+          }}
+
+          break;
+        }
+      // No default
       }
     };
-    port.onMessage.addListener((m) => {
+
+    port.onMessage.addListener(m => {
       handle(m).catch(() => {});
     });
     port.onDisconnect.addListener(() => {
-      if (tabId !== null) ports.get(tabId)?.delete(port);
+      if (tabId !== null) {
+        ports.get(tabId)?.delete(port);
+      }
     });
   }
 
@@ -184,10 +257,10 @@ export function createBackground(deps: Deps) {
     void deps.removeTab?.(tabId)?.catch(() => {});
   }
 
-  return { onRelayMessage, onPanelConnect, onTabRemoved };
+  return {onRelayMessage, onPanelConnect, onTabRemoved};
 }
 
-if (typeof chrome !== "undefined" && chrome.runtime?.id) {
+if (typeof chrome !== 'undefined' && chrome.runtime?.id) {
   const key = (tabId: number) => `problem:${tabId}`;
   const tabKey = (tabId: number) => `tab:${tabId}`;
   const bg = createBackground({
@@ -195,27 +268,34 @@ if (typeof chrome !== "undefined" && chrome.runtime?.id) {
     getSettings,
     saveSettings,
     reviewCode,
-    loadProblem: async (tabId) => ((await chrome.storage.session.get(key(tabId)))[key(tabId)] as string | undefined),
-    saveProblem: (tabId, text) => chrome.storage.session.set({ [key(tabId)]: text }),
-    removeProblem: (tabId) => chrome.storage.session.remove(key(tabId)),
-    loadTab: async (tabId) => ((await chrome.storage.session.get(tabKey(tabId)))[tabKey(tabId)] as PersistedTab | undefined),
-    saveTab: (tabId, rec) => chrome.storage.session.set({ [tabKey(tabId)]: rec }),
-    removeTab: (tabId) => chrome.storage.session.remove(tabKey(tabId)),
+    loadProblem: async tabId => ((await chrome.storage.session.get(key(tabId)))[key(tabId)] as string | undefined),
+    saveProblem: (tabId, text) => chrome.storage.session.set({[key(tabId)]: text}),
+    removeProblem: tabId => chrome.storage.session.remove(key(tabId)),
+    loadTab: async tabId => ((await chrome.storage.session.get(tabKey(tabId)))[tabKey(tabId)] as PersistedTab | undefined),
+    saveTab: (tabId, rec) => chrome.storage.session.set({[tabKey(tabId)]: rec}),
+    removeTab: tabId => chrome.storage.session.remove(tabKey(tabId)),
   });
-  chrome.runtime.onMessage.addListener((msg: RelayMessage, sender) => {
-    if (sender.tab?.id !== undefined) void bg.onRelayMessage(msg, sender.tab.id);
+  chrome.runtime.onMessage.addListener((message: RelayMessage, sender) => {
+    if (sender.tab?.id !== undefined) {
+      void bg.onRelayMessage(message, sender.tab.id);
+    }
   });
-  chrome.runtime.onConnect.addListener((port) => {
-    if (port.name === "panel") bg.onPanelConnect(port as unknown as PortLike);
+  chrome.runtime.onConnect.addListener(port => {
+    if (port.name === 'panel') {
+      bg.onPanelConnect(port);
+    }
   });
-  chrome.tabs.onRemoved.addListener((tabId) => bg.onTabRemoved(tabId));
+  chrome.tabs.onRemoved.addListener(tabId => {bg.onTabRemoved(tabId);
+});
   // Register the bridge/relay content scripts for user-added self-hosted Rustpad origins.
   const sync = async () => syncContentScripts((await getSettings()).customOrigins, chrome).catch(() => {});
   chrome.runtime.onInstalled.addListener(() => void sync());
   chrome.runtime.onStartup.addListener(() => void sync());
   chrome.storage.onChanged.addListener((_c, area) => {
-    if (area === "local") void sync();
+    if (area === 'local') {
+      void sync();
+    }
   });
   chrome.permissions.onRemoved.addListener(() => void sync());
-  void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+  void chrome.sidePanel.setPanelBehavior({openPanelOnActionClick: true});
 }
