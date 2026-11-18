@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import {reviewCode} from '../src/review/client.js';
 
 const apiKey = process.env.OPENAI_API_KEY;
-if (!apiKey) {
+if (apiKey === undefined || apiKey === '') {
   console.log('OPENAI_API_KEY is not set; skipping the live smoke test (no network call made).');
   process.exit(0);
 }
@@ -17,7 +17,9 @@ const r = await reviewCode(
   {apiKey, model: process.env.OPENAI_MODEL ?? 'gpt-6.2-astra', baseUrl: process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1'},
 );
 console.log(JSON.stringify(r, null, 2));
-if ('kind' in r) {console.error('FAIL: error result'); process.exit(1);
+if ('kind' in r) {
+  console.error('FAIL: error result');
+  process.exit(1);
 }
 
 const checks = {

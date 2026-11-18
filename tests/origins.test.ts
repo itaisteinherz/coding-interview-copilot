@@ -22,17 +22,18 @@ describe('toMatchPattern', () => {
     ['https://*.acme.dev/', null],
     ['not a url', null],
     ['', null],
-  ])('%s -> %s', (i, o) => {expect(toMatchPattern(i)).toBe(o);
-});
+  ])('%s -> %s', (i, o) => {
+    expect(toMatchPattern(i)).toBe(o);
+  });
 });
 
-function fake(registered: string[], granted: (p: string) => boolean = () => true) {
+function fake(registered: string[], isGranted: (p: string) => boolean = () => true) {
   const scripting = {
     getRegisteredContentScripts: vi.fn(async () => registered.map(id => ({id}))),
     registerContentScripts: vi.fn(async () => {}),
     unregisterContentScripts: vi.fn(async () => {}),
   };
-  const permissions = {contains: vi.fn(async ({origins}: {origins: string[]}) => granted(origins[0]))};
+  const permissions = {contains: vi.fn(async ({origins}: {origins: string[]}) => isGranted(origins[0]))};
   return {scripting, permissions};
 }
 

@@ -1,5 +1,6 @@
 import type {RelayMessage} from '../shared/types.js';
 import {claimOnce} from '../shared/once.js';
+import {noop} from '../shared/noop.js';
 import {isBridgeMessage} from './validate.js';
 
 /**
@@ -9,13 +10,13 @@ import {isBridgeMessage} from './validate.js';
 export function startRelay(win: Window, send: (message: RelayMessage) => Promise<unknown> | void): () => void {
   const release = claimOnce(win, '__rustpadCopilotRelay');
   if (!release) {
-    return () => {};
+    return noop;
   }
 
   const forward = (message: RelayMessage) => {
     try {
       // Rejections happen while the service worker restarts; throws after an extension reload.
-      void Promise.resolve(send(message)).catch(() => {});
+      void Promise.resolve(send(message)).catch(noop);
     } catch {
       /*
       Extension context invalidated
@@ -28,13 +29,14 @@ export function startRelay(win: Window, send: (message: RelayMessage) => Promise
       return;
     }
 
-    const {data} = event;
+    const data = event.data as unknown;
     if (!isBridgeMessage(data)) {
       return;
     }
 
     if (data.type === 'no-editor') {
-      forward({kind: 'no-editor'}); return;
+      forward({kind: 'no-editor'});
+      return;
     }
 
     // Rebuilt from validated fields only: never forward the page-supplied object itself.
@@ -53,6 +55,7 @@ export function startRelay(win: Window, send: (message: RelayMessage) => Promise
   };
 }
 
-if (typeof chrome !== 'undefined' && chrome.runtime?.id) {
+// eslint-disable-next-line unicorn/no-optional-chaining-on-undeclared-variable -- the typeof check guards the bare `chrome` reference
+if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
   startRelay(window, m => chrome.runtime.sendMessage(m));
 }

@@ -1,5 +1,6 @@
 import type {BridgeMessage} from '../shared/types.js';
 import {claimOnce} from '../shared/once.js';
+import {noop} from '../shared/noop.js';
 import {
   findActiveModel,
   type Disposable,
@@ -21,7 +22,7 @@ export function startBridge(
 ): () => void {
   const release = claimOnce(win, '__rustpadCopilotBridge');
   if (!release) {
-    return () => {};
+    return noop;
   }
 
   const debounceMs = options.debounceMs ?? 750;
@@ -30,14 +31,15 @@ export function startBridge(
   let monaco: MonacoLike | null = null;
   let model: ModelLike | null = null;
   let modelSubs: Disposable[] = [];
-  let createSub: Disposable | null = null;
+  let modelCreatedSub: Disposable | null = null;
   const editorSubs = new Map<EditorLike, Disposable>();
   let debounceTimer: ReturnType<typeof setTimeout> | undefined;
   let reattachTimer: ReturnType<typeof setTimeout> | undefined;
   let pollTimer: ReturnType<typeof setInterval> | undefined;
 
-  const post = (message: BridgeMessage) => {win.postMessage(message, origin);
-};
+  const post = (message: BridgeMessage) => {
+    win.postMessage(message, origin);
+  };
 
   const postSnapshot = () => {
     if (!model || model.isDisposed()) {
@@ -113,18 +115,19 @@ export function startBridge(
 
   const connect = (m: MonacoLike) => {
     monaco = m;
-    createSub = m.editor.onDidCreateModel(scheduleReattach);
+    modelCreatedSub = m.editor.onDidCreateModel(scheduleReattach);
     attach();
   };
 
   const stop = () => {
     isStopped = true;
     clearModelSubs();
-    createSub?.dispose();
-    editorSubs.forEach(s => {s.dispose();
-});
+    modelCreatedSub?.dispose();
+    editorSubs.forEach(s => {
+      s.dispose();
+    });
     editorSubs.clear();
-    createSub = null;
+    modelCreatedSub = null;
     clearTimeout(debounceTimer);
     clearTimeout(reattachTimer);
     clearInterval(pollTimer);
@@ -135,7 +138,7 @@ export function startBridge(
     connect(win.monaco);
   }
 
-  if (!model) {
+  if (model === null) {
     let waited = 0;
     pollTimer = setInterval(() => {
       waited += POLL_MS;
@@ -145,7 +148,7 @@ export function startBridge(
         attach();
       }
 
-      if (model || !(waited >= POLL_LIMIT_MS)) {
+      if (model !== null || waited < POLL_LIMIT_MS) {
         return;
       }
 
@@ -157,6 +160,7 @@ export function startBridge(
   return stop;
 }
 
-if (typeof chrome === 'undefined' || !chrome.runtime?.id) {
+// eslint-disable-next-line unicorn/no-optional-chaining-on-undeclared-variable -- the typeof check guards the bare `chrome` reference
+if (typeof chrome === 'undefined' || (chrome.runtime?.id ?? '') === '') {
   startBridge(window);
 }

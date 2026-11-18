@@ -23,7 +23,7 @@ Optional `?tab=<id>` pins the panel to one tab (used when the panel is opened as
 */
 export function pinnedTabId(search: string): number | undefined {
   const raw = new URLSearchParams(search).get('tab');
-  return raw !== null && /^[1-9]\d*$/.test(raw) ? Number(raw) : undefined;
+  return raw !== null && /^[1-9]\d*$/u.test(raw) ? Number(raw) : undefined;
 }
 
 const PROBLEM_DEBOUNCE_MS = 500;
@@ -46,6 +46,22 @@ export class PanelConnection {
 
   constructor(private readonly deps: ConnectionDeps) {}
 
+  private flushProblem(): void {
+    this.deps.clearTimeout(this.problemTimer);
+    if (this.pendingProblem === null) {
+      return;
+    }
+
+    const text = this.pendingProblem;
+    this.pendingProblem = null;
+    this.send({kind: 'set-problem', text});
+  }
+
+  private stopPing(): void {
+    this.deps.clearInterval(this.pingTimer);
+    this.pingTimer = undefined;
+  }
+
   send(m: PanelToWorker): void {
     try {
       this.port?.postMessage(m);
@@ -60,19 +76,9 @@ export class PanelConnection {
   setProblem(text: string): void {
     this.deps.clearTimeout(this.problemTimer);
     this.pendingProblem = text;
-    this.problemTimer = this.deps.setTimeout(() => {this.flushProblem();
-}, PROBLEM_DEBOUNCE_MS);
-  }
-
-  private flushProblem(): void {
-    this.deps.clearTimeout(this.problemTimer);
-    if (this.pendingProblem === null) {
-      return;
-    }
-
-    const text = this.pendingProblem;
-    this.pendingProblem = null;
-    this.send({kind: 'set-problem', text});
+    this.problemTimer = this.deps.setTimeout(() => {
+      this.flushProblem();
+    }, PROBLEM_DEBOUNCE_MS);
   }
 
   async connect(): Promise<void> {
@@ -107,15 +113,13 @@ export class PanelConnection {
 
       this.port = null;
       this.stopPing();
-      this.reconnectTimer = this.deps.setTimeout(() => void this.connect(), RECONNECT_MS); // Worker restarted
+      this.reconnectTimer = this.deps.setTimeout(() => {
+        void this.connect();
+      }, RECONNECT_MS); // Worker restarted
     });
     p.postMessage({kind: 'subscribe', tabId});
-    this.pingTimer = this.deps.setInterval(() => {this.send({kind: 'ping'});
-}, PING_MS);
-  }
-
-  private stopPing(): void {
-    this.deps.clearInterval(this.pingTimer);
-    this.pingTimer = undefined;
+    this.pingTimer = this.deps.setInterval(() => {
+      this.send({kind: 'ping'});
+    }, PING_MS);
   }
 }

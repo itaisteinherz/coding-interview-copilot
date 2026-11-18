@@ -43,7 +43,7 @@ describe('render', () => {
   it('labels the review with the version it reviewed', () => {
     const r = root();
     render(r, mk({review}));
-    expect(r.querySelector('.meta')!.textContent).toMatch(/^gpt-test · v3 · /);
+    expect(r.querySelector('.meta')!.textContent).toMatch(/^gpt-test · v3 · /u);
   });
 
   it('groups issues: integrity first, then error, warning, info', () => {
@@ -52,7 +52,7 @@ describe('render', () => {
     const groups = [...r.querySelectorAll('.issue-group')];
     expect(groups.map(g => g.querySelector('h3')!.textContent)).toEqual(['Integrity', 'error', 'warning', 'info']);
     const error = groups[1].querySelector('.issue')!;
-    expect(error.textContent).not.toMatch(/L\d/);
+    expect(error.textContent).not.toMatch(/L\d/u);
     expect(error.querySelector('.chip')!.textContent).toBe('bug');
     expect(groups[2].querySelector('.issue')!.textContent).toContain('L7');
     expect(groups[0].querySelector('.issue')!.textContent).toContain('looks pasted');
@@ -61,7 +61,7 @@ describe('render', () => {
   it('renders questions with collapsed details', () => {
     const r = root();
     render(r, mk({review}));
-    const li = r.querySelector('ul.questions > li')!;
+    const li = r.querySelector(':scope ul.questions > li')!;
     expect(li.textContent).toContain('Why a map?');
     const d = li.querySelector('details')!;
     expect(d.open).toBe(false);

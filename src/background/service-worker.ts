@@ -6,6 +6,7 @@ import {
 } from '../settings.js';
 import {reviewCode} from '../review/client.js';
 import type {PanelToWorker, RelayMessage, WorkerToPanel} from '../shared/types.js';
+import {noop} from '../shared/noop.js';
 import {TabStore, type PersistedTab} from './store.js';
 import {syncContentScripts} from './origins.js';
 
@@ -35,8 +36,9 @@ export type Deps = {
 export function createBackground(deps: Deps) {
   const {store} = deps;
   const setT = deps.setTimeout ?? ((cb, ms) => setTimeout(cb, ms));
-  const clearT = deps.clearTimeout ?? (h => {clearTimeout(h as ReturnType<typeof setTimeout>);
-});
+  const clearT = deps.clearTimeout ?? (h => {
+    clearTimeout(h as ReturnType<typeof setTimeout>);
+  });
   const ports = new Map<number, Set<PortLike>>();
   const timers = new Map<number, unknown>();
 
@@ -60,8 +62,10 @@ export function createBackground(deps: Deps) {
             store.hydrate(tabId, rec);
           }
         })
-        .catch(() => {}) // Best effort: behave like a fresh worker
-        .finally(() => loading.delete(tabId));
+        .catch(noop) // Best effort: behave like a fresh worker
+        .finally(() => {
+          loading.delete(tabId);
+        });
       loading.set(tabId, p);
     }
 
@@ -71,7 +75,7 @@ export function createBackground(deps: Deps) {
   const persist = (tabId: number) => {
     const rec = store.serialize(tabId);
     if (rec) {
-      void deps.saveTab?.(tabId, rec)?.catch(() => {});
+      void deps.saveTab?.(tabId, rec)?.catch(noop);
     }
   };
 
@@ -101,7 +105,7 @@ export function createBackground(deps: Deps) {
 
         const st = store.state(tabId);
         // An in-flight analysis reschedules itself on completion if a newer version exists.
-        if (!st.snapshot || st.status === 'analyzing' || (st.review && st.review.reviewedVersionId === st.snapshot.versionId)) {
+        if (!st.snapshot || st.status === 'analyzing' || st.review?.reviewedVersionId === st.snapshot.versionId) {
           return;
         }
 
@@ -184,7 +188,8 @@ export function createBackground(deps: Deps) {
           ports.get(tabId)?.delete(port);
         }
 
-        const id = (tabId = m.tabId);
+        const id = m.tabId;
+        tabId = id;
         await ensureLoaded(id);
         if (!ports.has(id)) {
           ports.set(id, new Set());
@@ -194,7 +199,7 @@ export function createBackground(deps: Deps) {
         if (store.state(id).problem === '' && deps.loadProblem) {
           try {
             const saved = await deps.loadProblem(id);
-            if (saved && store.state(id).problem === '') {
+            if (saved !== undefined && saved !== '' && store.state(id).problem === '') {
               store.setProblem(id, saved);
             }
           } catch {
@@ -218,7 +223,7 @@ export function createBackground(deps: Deps) {
 
         case 'set-problem': {
           store.setProblem(tabId, m.text);
-          void deps.saveProblem?.(tabId, m.text)?.catch(() => {});
+          void deps.saveProblem?.(tabId, m.text)?.catch(noop);
           push(tabId);
 
           break;
@@ -227,18 +232,18 @@ export function createBackground(deps: Deps) {
         case 'set-auto': {
           await deps.saveSettings({autoAnalyze: m.enabled});
           if (!m.enabled) {
-for (const id of timers.keys()) {
-            cancelTimer(id);
-          }}
+            for (const id of timers.keys()) {
+              cancelTimer(id);
+            }
+          }
 
           break;
         }
-      // No default
       }
     };
 
     port.onMessage.addListener(m => {
-      handle(m).catch(() => {});
+      handle(m).catch(noop);
     });
     port.onDisconnect.addListener(() => {
       if (tabId !== null) {
@@ -253,14 +258,15 @@ for (const id of timers.keys()) {
     cancelTimer(tabId);
     ports.delete(tabId);
     store.drop(tabId);
-    void deps.removeProblem?.(tabId)?.catch(() => {});
-    void deps.removeTab?.(tabId)?.catch(() => {});
+    void deps.removeProblem?.(tabId)?.catch(noop);
+    void deps.removeTab?.(tabId)?.catch(noop);
   }
 
   return {onRelayMessage, onPanelConnect, onTabRemoved};
 }
 
-if (typeof chrome !== 'undefined' && chrome.runtime?.id) {
+// eslint-disable-next-line unicorn/no-optional-chaining-on-undeclared-variable -- the typeof check guards the bare `chrome` reference
+if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
   const key = (tabId: number) => `problem:${tabId}`;
   const tabKey = (tabId: number) => `tab:${tabId}`;
   const bg = createBackground({
@@ -268,10 +274,16 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.id) {
     getSettings,
     saveSettings,
     reviewCode,
-    loadProblem: async tabId => ((await chrome.storage.session.get(key(tabId)))[key(tabId)] as string | undefined),
+    async loadProblem(tabId) {
+      const items = await chrome.storage.session.get(key(tabId));
+      return items[key(tabId)] as string | undefined;
+    },
     saveProblem: (tabId, text) => chrome.storage.session.set({[key(tabId)]: text}),
     removeProblem: tabId => chrome.storage.session.remove(key(tabId)),
-    loadTab: async tabId => ((await chrome.storage.session.get(tabKey(tabId)))[tabKey(tabId)] as PersistedTab | undefined),
+    async loadTab(tabId) {
+      const items = await chrome.storage.session.get(tabKey(tabId));
+      return items[tabKey(tabId)] as PersistedTab | undefined;
+    },
     saveTab: (tabId, rec) => chrome.storage.session.set({[tabKey(tabId)]: rec}),
     removeTab: tabId => chrome.storage.session.remove(tabKey(tabId)),
   });
@@ -285,17 +297,28 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.id) {
       bg.onPanelConnect(port);
     }
   });
-  chrome.tabs.onRemoved.addListener(tabId => {bg.onTabRemoved(tabId);
-});
+  chrome.tabs.onRemoved.addListener(tabId => {
+    bg.onTabRemoved(tabId);
+  });
   // Register the bridge/relay content scripts for user-added self-hosted Rustpad origins.
-  const sync = async () => syncContentScripts((await getSettings()).customOrigins, chrome).catch(() => {});
-  chrome.runtime.onInstalled.addListener(() => void sync());
-  chrome.runtime.onStartup.addListener(() => void sync());
+  const sync = async () => {
+    const settings = await getSettings();
+    return syncContentScripts(settings.customOrigins, chrome).catch(noop);
+  };
+
+  chrome.runtime.onInstalled.addListener(() => {
+    void sync();
+  });
+  chrome.runtime.onStartup.addListener(() => {
+    void sync();
+  });
   chrome.storage.onChanged.addListener((_c, area) => {
     if (area === 'local') {
       void sync();
     }
   });
-  chrome.permissions.onRemoved.addListener(() => void sync());
+  chrome.permissions.onRemoved.addListener(() => {
+    void sync();
+  });
   void chrome.sidePanel.setPanelBehavior({openPanelOnActionClick: true});
 }

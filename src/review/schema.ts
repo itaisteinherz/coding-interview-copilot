@@ -4,31 +4,33 @@ import type {Issue, Question, Review} from '../shared/types.js';
 
 // Strict structured-output rules: every field required, nullable (not optional),
 // no min/max (score range is enforced afterwards by normalizeScore).
-const IssueSchema = z.object({
+const issueSchema = z.object({
   line: z.number().int().nullable(),
   severity: z.enum(['error', 'warning', 'info']),
   category: z.enum(['syntax', 'bug', 'smell', 'complexity', 'style', 'integrity']),
   message: z.string(),
 });
-const QuestionSchema = z.object({
+const questionSchema = z.object({
   question: z.string(),
   why: z.string(),
   lines: z.array(z.number().int()),
 });
 
-export const ReviewSchema = z.object({
+export const reviewSchema = z.object({
   score: z.number(),
   scoreRationale: z.string(),
-  issues: z.array(IssueSchema),
-  questions: z.array(QuestionSchema),
+  issues: z.array(issueSchema),
+  questions: z.array(questionSchema),
 });
 
 // Compile-time check: the schema's inferred type is assignable to the shared types.
-type Parsed = z.infer<typeof ReviewSchema>;
+type Parsed = z.infer<typeof reviewSchema>;
 type Expected = Omit<Review, 'reviewedVersionId' | 'reviewedAt' | 'servedBy'>;
-const _assignable: Expected = {} as Parsed;
-const _issue: Issue = {} as Parsed['issues'][number];
-const _question: Question = {} as Parsed['questions'][number];
-void _assignable, _issue, _question;
+type AssertAssignable<From extends To, To> = [From, To];
+export type SchemaMatchesSharedTypes = [
+  AssertAssignable<Parsed, Expected>,
+  AssertAssignable<Parsed['issues'][number], Issue>,
+  AssertAssignable<Parsed['questions'][number], Question>,
+];
 
-export const REVIEW_FORMAT = zodTextFormat(ReviewSchema, 'code_review');
+export const REVIEW_FORMAT = zodTextFormat(reviewSchema, 'code_review');

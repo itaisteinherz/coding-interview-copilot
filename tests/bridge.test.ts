@@ -18,8 +18,10 @@ function makeWin(monaco?: unknown) {
 const msgs = (pm: ReturnType<typeof vi.fn>) => pm.mock.calls.map(c => c[0]);
 
 describe('startBridge', () => {
-  beforeEach(() => {vi.useFakeTimers(); vi.setSystemTime(1000);
-});
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1000);
+  });
   afterEach(() => vi.useRealTimers());
 
   it('posts a snapshot on start with the exact origin', () => {

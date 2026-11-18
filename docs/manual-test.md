@@ -47,7 +47,7 @@ the panel shows the stale badge, and Analyze runs again.
 
 ## Result of the mock run (2026-11-18)
 
-```
+```text
 PASS  candidate's text equals what was typed (extension changed nothing)  (282 vs 282 chars)
 PASS  interviewer's pad received the candidate's text
 PASS  stale badge appeared after the candidate's edit

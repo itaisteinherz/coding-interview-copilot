@@ -3,7 +3,7 @@ import type {PanelState} from '../shared/types.js';
 import {PanelConnection, pinnedTabId} from './connection.js';
 import {render, syncControls} from './render.js';
 
-const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const $ = <T extends HTMLElement>(id: string) => document.querySelector<T>(`#${id}`)!;
 const controls = {analyze: $<HTMLButtonElement>('analyze'), problem: $<HTMLTextAreaElement>('problem')};
 const auto = $<HTMLInputElement>('auto');
 const result = $('result');
@@ -20,30 +20,43 @@ function show(state: PanelState): void {
 }
 
 const conn = new PanelConnection({
-  queryActiveTab: async () => pinned ?? (await chrome.tabs.query({active: true, currentWindow: true}))[0]?.id,
+  async queryActiveTab() {
+    if (pinned !== undefined) {
+      return pinned;
+    }
+
+    const tabs = await chrome.tabs.query({active: true, currentWindow: true});
+    return tabs[0]?.id;
+  },
   connectPort: () => chrome.runtime.connect({name: 'panel'}),
   onState: show,
-  onNoTab() {show(NO_PAD);
-},
+  onNoTab() {
+    show(NO_PAD);
+  },
   setTimeout: (fn, ms) => setTimeout(fn, ms),
-  clearTimeout(id) {clearTimeout(id as ReturnType<typeof setTimeout>);
-},
+  clearTimeout(id) {
+    clearTimeout(id as ReturnType<typeof setTimeout>);
+  },
   setInterval: (fn, ms) => setInterval(fn, ms),
-  clearInterval(id) {clearInterval(id as ReturnType<typeof setInterval>);
-},
+  clearInterval(id) {
+    clearInterval(id as ReturnType<typeof setInterval>);
+  },
 });
 
 controls.analyze.addEventListener('click', () => {
-conn.send({kind: 'analyze'});});
+  conn.send({kind: 'analyze'});
+});
 auto.addEventListener('change', () => {
-conn.send({kind: 'set-auto', enabled: auto.checked});});
+  conn.send({kind: 'set-auto', enabled: auto.checked});
+});
 
 controls.problem.addEventListener('input', () => {
-conn.setProblem(controls.problem.value);});
+  conn.setProblem(controls.problem.value);
+});
 
 if (pinned === undefined) {
   chrome.tabs.onActivated.addListener(info => {
-    chrome.windows.getCurrent().then(w => {
+    void chrome.windows.getCurrent().then(w => {
       if (w.id === info.windowId) {
         void conn.connect();
       }
@@ -54,7 +67,7 @@ if (pinned === undefined) {
       return;
     }
 
-    chrome.tabs.query({active: true, currentWindow: true}).then(([t]) => {
+    void chrome.tabs.query({active: true, currentWindow: true}).then(([t]) => {
       if (t?.id === tabId) {
         void conn.connect();
       }

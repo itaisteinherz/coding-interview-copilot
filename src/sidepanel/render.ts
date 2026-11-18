@@ -6,16 +6,16 @@ import type {
 } from '../shared/types.js';
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  if (cls) {
-    e.className = cls;
+  const node = document.createElement(tag);
+  if (cls !== undefined && cls !== '') {
+    node.className = cls;
   }
 
   if (text !== undefined) {
-    e.textContent = text;
+    node.textContent = text;
   }
 
-  return e;
+  return node;
 }
 
 const STATUS_TEXT: Partial<Record<PanelState['status'], string>> = {
@@ -90,7 +90,7 @@ function renderReview(review: Review): HTMLElement {
 export function render(root: HTMLElement, state: PanelState): void {
   const nodes: HTMLElement[] = [];
   const message = STATUS_TEXT[state.status];
-  if (message) {
+  if (message !== undefined && message !== '') {
     nodes.push(element('p', 'status', message));
   }
 

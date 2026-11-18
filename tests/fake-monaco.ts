@@ -14,7 +14,11 @@ export function makeModel(code: string, language = 'javascript') {
   const disposeCbs: Array<() => void> = [];
   const sub = (array: Array<() => void>) => (cb: () => void) => {
     array.push(cb);
-    return {dispose: () => void array.splice(array.indexOf(cb), 1)};
+    return {
+      dispose() {
+        array.splice(array.indexOf(cb), 1);
+      },
+    };
   };
 
   const model: Record<string, unknown> = {
@@ -49,39 +53,50 @@ export function makeModel(code: string, language = 'javascript') {
     _listenerCount: () => changeCbs.length + disposeCbs.length + langCbs.length,
   };
   for (const m of MUTATORS) {
-    model[m] = () => {throw new Error('MUTATION');
-};
+    model[m] = () => {
+      throw new Error('MUTATION');
+    };
   }
 
   return model as any;
 }
 
 export function makeMonaco(models: FakeModel[], editorModel?: FakeModel | null) {
-  const createCbs: Array<(m: FakeModel) => void> = [];
+  const createdCbs: Array<(m: FakeModel) => void> = [];
   const modelCbs: Array<() => void> = [];
   const editor: Record<string, unknown> = {
     getModel: () => editorModel ?? null,
     onDidChangeModel(cb: () => void) {
       modelCbs.push(cb);
-      return {dispose: () => void modelCbs.splice(modelCbs.indexOf(cb), 1)};
+      return {
+        dispose() {
+          modelCbs.splice(modelCbs.indexOf(cb), 1);
+        },
+      };
     },
   };
   for (const m of MUTATORS) {
-    editor[m] = () => {throw new Error('MUTATION');
-};
+    editor[m] = () => {
+      throw new Error('MUTATION');
+    };
   }
 
   const editorNs: Record<string, unknown> = {
     getEditors: () => (editorModel === undefined ? [] : [editor]),
     getModels: () => models,
     onDidCreateModel: vi.fn((cb: (m: FakeModel) => void) => {
-      createCbs.push(cb);
-      return {dispose: () => void createCbs.splice(createCbs.indexOf(cb), 1)};
+      createdCbs.push(cb);
+      return {
+        dispose() {
+          createdCbs.splice(createdCbs.indexOf(cb), 1);
+        },
+      };
     }),
   };
   for (const m of MUTATORS) {
-    editorNs[m] = () => {throw new Error('MUTATION');
-};
+    editorNs[m] = () => {
+      throw new Error('MUTATION');
+    };
   }
 
   return {
@@ -89,19 +104,21 @@ export function makeMonaco(models: FakeModel[], editorModel?: FakeModel | null) 
     /**
     Like editor.setModel: swaps the model, then fires onDidChangeModel (unless silent).
     */
-    setEditorModel(m: FakeModel, silent = false) {
+    setEditorModel(m: FakeModel, isSilent = false) {
       editorModel = m;
-      if (!silent) {
-        for (const cb of modelCbs) {cb();
-}
+      if (!isSilent) {
+        for (const cb of modelCbs) {
+          cb();
+        }
       }
     },
     editorListenerCount: () => modelCbs.length,
     fireCreate(m: FakeModel) {
-      models.push(m); for (const cb of createCbs) {
+      models.push(m);
+      for (const cb of createdCbs) {
         cb(m);
       }
     },
-    createListenerCount: () => createCbs.length,
+    createListenerCount: () => createdCbs.length,
   };
 }

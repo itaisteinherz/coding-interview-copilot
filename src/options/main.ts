@@ -8,7 +8,7 @@ import {
   saveSettings,
 } from '../settings.js';
 
-const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const $ = <T extends HTMLElement>(id: string) => document.querySelector<T>(`#${id}`)!;
 const setMessage = (id: string, text: string, cls = '') => {
   const element = $(id);
   element.textContent = text;
@@ -25,7 +25,8 @@ Base URLs must be https and parseable; returns the cleaned URL or null.
 function cleanBaseUrl(v: string): string | null {
   try {
     const u = new URL(v.trim());
-    return u.protocol === 'https:' ? v.trim().replace(/\/+$/, '') : null;
+    // eslint-disable-next-line regexp/no-super-linear-move -- input is one user-typed URL; the quadratic worst case is irrelevant
+    return u.protocol === 'https:' ? v.trim().replace(/\/+$/u, '') : null;
   } catch {
     return null;
   }
@@ -34,10 +35,11 @@ function cleanBaseUrl(v: string): string | null {
 async function saveKeyFor(baseUrl: string, key: string): Promise<void> {
   const s = await getSettings();
   const apiKeys = {...s.apiKeys};
-  if (key) {
-    apiKeys[originOf(baseUrl)] = key;
-  } else {
+  if (key === '') {
+    // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- apiKeys is a plain origin-keyed record
     delete apiKeys[originOf(baseUrl)];
+  } else {
+    apiKeys[originOf(baseUrl)] = key;
   }
 
   await saveSettings({apiKeys});
@@ -51,9 +53,10 @@ async function applyBaseUrl(url: string, model?: string): Promise<void> {
   $<HTMLInputElement>('apiKey').value = activeApiKey(await getSettings());
 }
 
+// eslint-disable-next-line unicorn/consistent-boolean-name -- an action that reports whether it saved, not a predicate
 async function saveBaseUrl(): Promise<boolean> {
   const url = cleanBaseUrl($<HTMLInputElement>('baseUrl').value);
-  if (!url) {
+  if (url === null || url === '') {
     setMessage('baseUrlMsg', 'Base URL must be a valid https:// URL.', 'error');
     return false;
   }
@@ -67,14 +70,17 @@ async function saveBaseUrl(): Promise<boolean> {
 async function renderOrigins(): Promise<void> {
   const list = $('origins');
   list.textContent = '';
-  for (const origin of (await getSettings()).customOrigins) {
+  const settings = await getSettings();
+  for (const origin of settings.customOrigins) {
     const li = document.createElement('li');
     const span = document.createElement('span');
     span.textContent = origin;
     const rm = document.createElement('button');
     rm.type = 'button';
     rm.textContent = 'Remove';
-    rm.addEventListener('click', () => void removeOrigin(origin));
+    rm.addEventListener('click', () => {
+      void removeOrigin(origin);
+    });
     li.append(span, rm);
     list.append(li);
   }
@@ -98,17 +104,20 @@ async function removeOrigin(origin: string): Promise<void> {
 
 async function addOrigin(): Promise<void> {
   const pattern = toMatchPattern($<HTMLInputElement>('originInput').value);
-  if (!pattern) {
-    setMessage('originMsg', 'Enter a full http(s) URL such as https://pad.example.com (no wildcards).', 'error'); return;
+  if (pattern === null || pattern === '') {
+    setMessage('originMsg', 'Enter a full http(s) URL such as https://pad.example.com (no wildcards).', 'error');
+    return;
   }
 
   if (isBuiltinPattern(pattern)) {
-    setMessage('originMsg', 'Already supported.', 'error'); return;
+    setMessage('originMsg', 'Already supported.', 'error');
+    return;
   }
 
   const isGranted = await chrome.permissions.request({origins: [pattern]});
   if (!isGranted) {
-    setMessage('originMsg', 'Permission was not granted; origin not added.', 'error'); return;
+    setMessage('originMsg', 'Permission was not granted; origin not added.', 'error');
+    return;
   }
 
   const s = await getSettings();
@@ -123,8 +132,9 @@ async function addOrigin(): Promise<void> {
 
 async function testKey(): Promise<void> {
   const baseUrl = cleanBaseUrl($<HTMLInputElement>('baseUrl').value);
-  if (!baseUrl) {
-    setMessage('testMsg', 'Base URL must be a valid https:// URL.', 'error'); return;
+  if (baseUrl === null || baseUrl === '') {
+    setMessage('testMsg', 'Base URL must be a valid https:// URL.', 'error');
+    return;
   }
 
   setMessage('testMsg', 'Testing...');
@@ -136,6 +146,17 @@ async function testKey(): Promise<void> {
   }
 }
 
+async function saveKeyFromForm(): Promise<void> {
+  // The key belongs to the provider shown in the form; fall back to the stored one if the URL field is invalid.
+  let url = cleanBaseUrl($<HTMLInputElement>('baseUrl').value);
+  if (url === null) {
+    const settings = await getSettings();
+    url = settings.baseUrl;
+  }
+
+  await saveKeyFor(url, $<HTMLInputElement>('apiKey').value.trim());
+}
+
 async function init(): Promise<void> {
   const s = await getSettings();
   $<HTMLInputElement>('apiKey').value = activeApiKey(s);
@@ -143,13 +164,15 @@ async function init(): Promise<void> {
   $<HTMLInputElement>('baseUrl').value = s.baseUrl;
   $<HTMLSelectElement>('provider').value = presetFor(s.baseUrl);
 
-  $('apiKey').addEventListener('blur', async () => {
-    // The key belongs to the provider shown in the form; fall back to the stored one if the URL field is invalid.
-    const url = cleanBaseUrl($<HTMLInputElement>('baseUrl').value) ?? (await getSettings()).baseUrl;
-    await saveKeyFor(url, $<HTMLInputElement>('apiKey').value.trim());
+  $('apiKey').addEventListener('blur', () => {
+    void saveKeyFromForm();
   });
-  $('model').addEventListener('blur', () => void saveSettings({model: $<HTMLInputElement>('model').value.trim()}));
-  $('baseUrl').addEventListener('blur', () => void saveBaseUrl());
+  $('model').addEventListener('blur', () => {
+    void saveSettings({model: $<HTMLInputElement>('model').value.trim()});
+  });
+  $('baseUrl').addEventListener('blur', () => {
+    void saveBaseUrl();
+  });
   $('provider').addEventListener('change', () => {
     const k = $<HTMLSelectElement>('provider').value;
     if (k === 'custom') {
@@ -162,11 +185,16 @@ async function init(): Promise<void> {
     setMessage('baseUrlMsg', '');
     void applyBaseUrl(p.baseUrl, p.model);
   });
-  $('test').addEventListener('click', () => void testKey());
-  $('addOrigin').addEventListener('click', () => void addOrigin());
+  $('test').addEventListener('click', () => {
+    void testKey();
+  });
+  $('addOrigin').addEventListener('click', () => {
+    void addOrigin();
+  });
   await renderOrigins();
 }
 
-if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+// eslint-disable-next-line unicorn/no-optional-chaining-on-undeclared-variable -- the typeof check guards the bare `chrome` reference
+if (typeof chrome !== 'undefined' && Boolean(chrome.storage?.local)) {
   void init();
 }

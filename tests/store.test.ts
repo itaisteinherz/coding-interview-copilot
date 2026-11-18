@@ -91,6 +91,7 @@ describe('TabStore', () => {
     a.onSnapshot(1, snap(2));
     a.beginAnalysis(1); // In flight when the worker "dies"
     expect(a.state(1).status).toBe('analyzing');
+    // eslint-disable-next-line unicorn/prefer-structured-clone -- deliberately a JSON round trip, standing in for persisting to storage
     const rec = JSON.parse(JSON.stringify(a.serialize(1)));
     const b = new TabStore();
     b.hydrate(1, rec);

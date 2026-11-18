@@ -17,8 +17,10 @@ beforeEach(() => {
   (globalThis as any).chrome = {
     storage: {
       local: {
-        get: async (k: string) => (k in data ? {[k]: data[k]} : {}),
-        set: async (o: Record<string, unknown>) => void Object.assign(data, o),
+        get: async (k: string) => (Object.hasOwn(data, k) ? {[k]: data[k]} : {}),
+        async set(o: Record<string, unknown>) {
+          Object.assign(data, o);
+        },
       },
     },
   };

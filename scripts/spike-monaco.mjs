@@ -13,7 +13,9 @@ try {
   await page.waitForSelector('.monaco-editor', {timeout: 30_000});
   await page.click('.monaco-editor .view-lines');
   await page.keyboard.type(snippet);
-  await new Promise(r => setTimeout(r, 2000));
+  await new Promise(r => {
+    setTimeout(r, 2000);
+  });
   console.log('url:', url, 'typed length:', snippet.length);
   console.log(
     'models:',
@@ -23,7 +25,7 @@ try {
   console.log('typeof window.monaco:', await page.evaluate(() => typeof window.monaco));
   console.log(
     'window keys matching /monaco/i:',
-    JSON.stringify(await page.evaluate(() => Object.getOwnPropertyNames(window).filter(k => /monaco/i.test(k)))),
+    JSON.stringify(await page.evaluate(() => Object.getOwnPropertyNames(window).filter(k => /monaco/iu.test(k)))),
   );
 } finally {
   await browser.close();
