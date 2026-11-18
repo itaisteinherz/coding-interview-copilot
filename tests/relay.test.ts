@@ -51,19 +51,27 @@ describe("startRelay", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it("swallows async rejections and sync throws", async () => {
+  it("swallows async rejections and sync throws without reporting errors", async () => {
+    // dispatchEvent never propagates listener exceptions; they go to the window error handler.
+    const onError = vi.fn((e: ErrorEvent) => e.preventDefault());
+    window.addEventListener("error", onError);
     const rejecting = vi.fn(() => Promise.reject(new Error("worker restarting")));
-    stop = startRelay(window, rejecting);
-    expect(() => dispatch(good)).not.toThrow();
-    stop();
     const throwing = vi.fn(() => {
       throw new Error("Extension context invalidated");
     });
-    stop = startRelay(window, throwing);
-    expect(() => dispatch(good)).not.toThrow();
-    await new Promise((r) => setTimeout(r, 0));
-    expect(rejecting).toHaveBeenCalled();
-    expect(throwing).toHaveBeenCalled();
+    try {
+      stop = startRelay(window, rejecting);
+      dispatch(good);
+      stop();
+      stop = startRelay(window, throwing);
+      dispatch(good);
+      await new Promise((r) => setTimeout(r, 0));
+      expect(rejecting).toHaveBeenCalled();
+      expect(throwing).toHaveBeenCalled();
+      expect(onError).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("error", onError);
+    }
   });
 
   it("stops listening when the returned function is called", () => {
