@@ -113,7 +113,7 @@ try {
   await setup.goto(`chrome-extension://${id}/options.html`);
   await setup.evaluate(
     (s) => chrome.storage.local.set({ settings: s }),
-    { apiKey: live ? KEY : "mock-key", baseUrl, model: modelName, autoAnalyze: false },
+    { apiKeys: { [new URL(baseUrl).origin]: live ? KEY : "mock-key" }, baseUrl, model: modelName, autoAnalyze: false },
   );
 
   const pad = `https://rustpad.io/#copilot-demo-${Math.random().toString(36).slice(2, 10)}`;

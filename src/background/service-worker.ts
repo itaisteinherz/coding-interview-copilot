@@ -1,4 +1,4 @@
-import { getSettings, saveSettings, type Settings } from "../settings";
+import { activeApiKey, getSettings, saveSettings, type Settings } from "../settings";
 import { reviewCode } from "../review/client";
 import type { PanelToWorker, RelayMessage, WorkerToPanel } from "../shared/types";
 import { TabStore } from "./store";
@@ -65,7 +65,7 @@ export function createBackground(deps: Deps) {
     try {
       const s = await deps.getSettings();
       auto = s;
-      result = await deps.reviewCode(begun.snapshot, begun.ctx, { apiKey: s.apiKey, model: s.model, baseUrl: s.baseUrl });
+      result = await deps.reviewCode(begun.snapshot, begun.ctx, { apiKey: activeApiKey(s), model: s.model, baseUrl: s.baseUrl });
     } catch (e) {
       result = { kind: "network" as const, message: e instanceof Error ? e.message : String(e) };
     }

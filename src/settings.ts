@@ -1,5 +1,6 @@
 export type Settings = {
-  apiKey: string;
+  /** API keys by base-URL origin, so a key is only ever sent to the host it was entered for. */
+  apiKeys: Record<string, string>;
   model: string;
   autoAnalyze: boolean;
   autoIdleMs: number;
@@ -14,7 +15,7 @@ export const PROVIDER_PRESETS = {
 } as const;
 
 export const DEFAULT_SETTINGS: Settings = {
-  apiKey: "",
+  apiKeys: {},
   model: "gpt-6.2-astra",
   autoAnalyze: false,
   autoIdleMs: 20000,
@@ -24,9 +25,28 @@ export const DEFAULT_SETTINGS: Settings = {
 
 const KEY = "settings";
 
+export function originOf(baseUrl: string): string {
+  try {
+    return new URL(baseUrl).origin;
+  } catch {
+    return baseUrl;
+  }
+}
+
+export function activeApiKey(s: Pick<Settings, "apiKeys" | "baseUrl">): string {
+  return s.apiKeys[originOf(s.baseUrl)] ?? "";
+}
+
 export async function getSettings(): Promise<Settings> {
   const got = await chrome.storage.local.get(KEY);
-  return { ...DEFAULT_SETTINGS, ...((got[KEY] as Partial<Settings> | undefined) ?? {}) };
+  const { apiKey: legacy, ...stored } = (got[KEY] as (Partial<Settings> & { apiKey?: string }) | undefined) ?? {};
+  const s: Settings = { ...DEFAULT_SETTINGS, ...stored, apiKeys: { ...(stored.apiKeys ?? {}) } };
+  // Legacy single key: it was entered for whichever provider was stored, so bind it to that origin.
+  if (legacy && legacy.trim()) {
+    const o = originOf(s.baseUrl);
+    if (!s.apiKeys[o]) s.apiKeys[o] = legacy;
+  }
+  return s;
 }
 
 export async function saveSettings(p: Partial<Settings>): Promise<void> {
