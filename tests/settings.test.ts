@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { getSettings, saveSettings } from "../src/settings";
+import { PROVIDER_PRESETS, getSettings, saveSettings } from "../src/settings";
 
 beforeEach(() => {
   const data: Record<string, unknown> = {};
@@ -16,7 +16,7 @@ beforeEach(() => {
 describe("settings", () => {
   it("returns defaults when empty", async () => {
     expect(await getSettings()).toEqual({
-      apiKey: "", model: "gpt-6.2-astra", autoAnalyze: false, autoIdleMs: 20000, customOrigins: [],
+      apiKey: "", model: "gpt-6.2-astra", autoAnalyze: false, autoIdleMs: 20000, customOrigins: [], baseUrl: "https://api.openai.com/v1",
     });
   });
   it("merges saved partials over defaults", async () => {
@@ -26,5 +26,9 @@ describe("settings", () => {
     expect(s.apiKey).toBe("sk-1");
     expect(s.autoAnalyze).toBe(true);
     expect(s.model).toBe("gpt-6.2-astra");
+  });
+  it("exposes provider presets", () => {
+    expect(PROVIDER_PRESETS.openai).toMatchObject({ baseUrl: "https://api.openai.com/v1", model: "gpt-6.2-astra" });
+    expect(PROVIDER_PRESETS.together).toMatchObject({ baseUrl: "https://api.together.ai/v1", model: "zai-org/GLM-5.3" });
   });
 });

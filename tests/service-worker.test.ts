@@ -40,7 +40,7 @@ function setup(settings: Partial<Settings> = {}, rc = vi.fn(async (s: Snapshot) 
 
 describe("service worker", () => {
   it("analyze calls reviewCode with snapshot, ctx and settings, and pushes state", async () => {
-    const { bg, rc } = setup({ model: "m1" });
+    const { bg, rc } = setup({ model: "m1", baseUrl: "https://api.together.ai/v1" });
     await bg.onRelayMessage({ kind: "snapshot", snapshot: snap(3) }, 7);
     const p = fakePort();
     bg.onPanelConnect(p.port);
@@ -50,7 +50,7 @@ describe("service worker", () => {
     p.send({ kind: "set-problem", text: "prob" });
     p.send({ kind: "analyze" });
     await flush();
-    expect(rc).toHaveBeenCalledWith(snap(3), { problem: "prob", previousQuestions: [] }, { apiKey: "k", model: "m1" });
+    expect(rc).toHaveBeenCalledWith(snap(3), { problem: "prob", previousQuestions: [] }, { apiKey: "k", model: "m1", baseUrl: "https://api.together.ai/v1" });
     const states = p.sent.map((m) => m.state.status);
     expect(states).toContain("analyzing");
     expect(p.sent.at(-1)!.state.review?.reviewedVersionId).toBe(3);

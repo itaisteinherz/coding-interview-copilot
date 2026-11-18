@@ -2,6 +2,7 @@ import { getSettings, saveSettings, type Settings } from "../settings";
 import { reviewCode } from "../review/client";
 import type { PanelToWorker, RelayMessage, WorkerToPanel } from "../shared/types";
 import { TabStore } from "./store";
+import { syncContentScripts } from "./origins";
 
 export type PortLike = {
   postMessage(m: WorkerToPanel): void;
@@ -64,7 +65,7 @@ export function createBackground(deps: Deps) {
     try {
       const s = await deps.getSettings();
       auto = s;
-      result = await deps.reviewCode(begun.snapshot, begun.ctx, { apiKey: s.apiKey, model: s.model });
+      result = await deps.reviewCode(begun.snapshot, begun.ctx, { apiKey: s.apiKey, model: s.model, baseUrl: s.baseUrl });
     } catch (e) {
       result = { kind: "network" as const, message: e instanceof Error ? e.message : String(e) };
     }
@@ -164,5 +165,13 @@ if (typeof chrome !== "undefined" && chrome.runtime?.id) {
     if (port.name === "panel") bg.onPanelConnect(port as unknown as PortLike);
   });
   chrome.tabs.onRemoved.addListener((tabId) => bg.onTabRemoved(tabId));
+  // Register the bridge/relay content scripts for user-added self-hosted Rustpad origins.
+  const sync = async () => syncContentScripts((await getSettings()).customOrigins, chrome).catch(() => {});
+  chrome.runtime.onInstalled.addListener(() => void sync());
+  chrome.runtime.onStartup.addListener(() => void sync());
+  chrome.storage.onChanged.addListener((_c, area) => {
+    if (area === "local") void sync();
+  });
+  chrome.permissions.onRemoved.addListener(() => void sync());
   void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
 }

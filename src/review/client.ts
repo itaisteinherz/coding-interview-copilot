@@ -12,7 +12,7 @@ export type ReviewError = {
 
 const MAX_CODE_CHARS = 100_000;
 
-function mapError(e: unknown): ReviewError {
+export function mapError(e: unknown): ReviewError {
   const message = e instanceof Error ? e.message : String(e);
   if (e instanceof OpenAI.AuthenticationError) return { kind: "auth", message };
   if (e instanceof OpenAI.RateLimitError) return { kind: "rate-limit", message };
@@ -28,16 +28,16 @@ function mapError(e: unknown): ReviewError {
 export async function reviewCode(
   s: Snapshot,
   ctx: ReviewContext,
-  opts: { apiKey: string; model: string },
+  opts: { apiKey: string; model: string; baseUrl: string },
   client?: OpenAI,
 ): Promise<Review | ReviewError> {
-  if (!opts.apiKey.trim()) return { kind: "no-key", message: "No OpenAI API key set. Add one in the extension options." };
+  if (!opts.apiKey.trim()) return { kind: "no-key", message: "No API key set. Add one in the extension options." };
   if (s.code.length > MAX_CODE_CHARS) {
     return { kind: "too-large", message: `Code is ${s.code.length} characters; the limit is ${MAX_CODE_CHARS}.` };
   }
   // dangerouslyAllowBrowser is required in an extension service worker. It is acceptable
-  // because the key is the user's own and never leaves their machine except to OpenAI.
-  const c = client ?? new OpenAI({ apiKey: opts.apiKey, dangerouslyAllowBrowser: true });
+  // because the key is the user's own and never leaves their machine except to the configured OpenAI-compatible provider.
+  const c = client ?? new OpenAI({ apiKey: opts.apiKey, baseURL: opts.baseUrl, dangerouslyAllowBrowser: true });
 
   let response;
   try {
@@ -76,4 +76,30 @@ export async function reviewCode(
     reviewedAt: Date.now(),
     servedBy: response.model,
   };
+}
+
+/**
+ * Checks the key and model name against an OpenAI-compatible provider without generating anything.
+ * Returns null when OK. Some providers don't implement GET /models/{id}, so a failed retrieve
+ * falls back to listing models and looking for the id.
+ */
+export async function checkKey(
+  opts: { apiKey: string; model: string; baseUrl: string },
+  client?: OpenAI,
+): Promise<ReviewError | null> {
+  if (!opts.apiKey.trim()) return { kind: "no-key", message: "No API key set." };
+  const c = client ?? new OpenAI({ apiKey: opts.apiKey, baseURL: opts.baseUrl, dangerouslyAllowBrowser: true });
+  try {
+    await c.models.retrieve(opts.model);
+    return null;
+  } catch (e) {
+    // A bad key or a connection failure won't be fixed by listing; anything else might be a missing endpoint.
+    if (e instanceof OpenAI.AuthenticationError || e instanceof OpenAI.APIConnectionError) return mapError(e);
+    try {
+      for await (const m of c.models.list()) if (m.id === opts.model) return null;
+    } catch (e2) {
+      return mapError(e2);
+    }
+    return mapError(e);
+  }
 }
