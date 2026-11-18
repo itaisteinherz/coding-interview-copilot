@@ -1,0 +1,152 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { startBridge } from "../src/page/bridge";
+import { makeModel, makeMonaco } from "./fake-monaco";
+
+function makeWin(monaco?: unknown) {
+  const postMessage = vi.fn();
+  const win = { monaco, postMessage, location: { origin: "https://rustpad.io" } } as any;
+  return { win, postMessage };
+}
+const msgs = (pm: ReturnType<typeof vi.fn>) => pm.mock.calls.map((c) => c[0]);
+
+describe("startBridge", () => {
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(1000); });
+  afterEach(() => vi.useRealTimers());
+
+  it("posts a snapshot on start with the exact origin", () => {
+    const a = makeModel("let x", "typescript");
+    const { win, postMessage } = makeWin(makeMonaco([a], a).monaco);
+    startBridge(win);
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    expect(postMessage.mock.calls[0][0]).toEqual({
+      source: "rustpad-copilot-bridge",
+      type: "snapshot",
+      snapshot: { code: "let x", language: "typescript", versionId: 1, capturedAt: 1000 },
+    });
+    expect(postMessage.mock.calls[0][1]).toBe("https://rustpad.io");
+  });
+
+  it("debounces content changes to one post after the last change", () => {
+    const a = makeModel("a");
+    const { win, postMessage } = makeWin(makeMonaco([a], a).monaco);
+    startBridge(win);
+    postMessage.mockClear();
+    a._edit("ab");
+    vi.advanceTimersByTime(500);
+    a._edit("abc");
+    vi.advanceTimersByTime(749);
+    expect(postMessage).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    expect(msgs(postMessage)[0].snapshot.code).toBe("abc");
+    vi.advanceTimersByTime(5000);
+    expect(postMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("honors debounceMs", () => {
+    const a = makeModel("a");
+    const { win, postMessage } = makeWin(makeMonaco([a], a).monaco);
+    startBridge(win, { debounceMs: 100 });
+    postMessage.mockClear();
+    a._edit("b");
+    vi.advanceTimersByTime(100);
+    expect(postMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-attaches to a new model after the old one is disposed", () => {
+    const a = makeModel("old");
+    const m = makeMonaco([a], a);
+    const { win, postMessage } = makeWin(m.monaco);
+    startBridge(win);
+    postMessage.mockClear();
+    const b = makeModel("new", "python");
+    a._dispose();
+    m.setEditorModel(b);
+    m.fireCreate(b);
+    const last = msgs(postMessage).at(-1);
+    expect(last.snapshot).toMatchObject({ code: "new", language: "python", versionId: 1 });
+    postMessage.mockClear();
+    b._edit("newer");
+    vi.advanceTimersByTime(750);
+    expect(msgs(postMessage).at(-1).snapshot.code).toBe("newer");
+  });
+
+  it("re-attaches when the active model is disposed and a replacement already exists", () => {
+    const a = makeModel("old");
+    const b = makeModel("other");
+    const m = makeMonaco([a, b]);
+    const { win, postMessage } = makeWin(m.monaco);
+    startBridge(win);
+    postMessage.mockClear();
+    a._dispose();
+    vi.advanceTimersByTime(0);
+    expect(msgs(postMessage).at(-1).snapshot.code).toBe("other");
+  });
+
+  it("does not post twice for an unchanged model", () => {
+    const a = makeModel("a");
+    const m = makeMonaco([a], a);
+    const { win, postMessage } = makeWin(m.monaco);
+    startBridge(win);
+    postMessage.mockClear();
+    m.fireCreate(makeModel("unused"));
+    expect(postMessage).not.toHaveBeenCalled();
+  });
+
+  it("stop removes all listeners and timers", () => {
+    const a = makeModel("a");
+    const m = makeMonaco([a], a);
+    const { win, postMessage } = makeWin(m.monaco);
+    const stop = startBridge(win);
+    a._edit("b");
+    postMessage.mockClear();
+    stop();
+    vi.advanceTimersByTime(60_000);
+    expect(postMessage).not.toHaveBeenCalled();
+    expect(a._listenerCount()).toBe(0);
+    expect(m.createListenerCount()).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("polls for monaco, then starts when it appears", () => {
+    const { win, postMessage } = makeWin(undefined);
+    startBridge(win);
+    expect(postMessage).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(3000);
+    const a = makeModel("late");
+    win.monaco = makeMonaco([a], a).monaco;
+    vi.advanceTimersByTime(1000);
+    expect(msgs(postMessage)).toHaveLength(1);
+    expect(msgs(postMessage)[0].snapshot.code).toBe("late");
+    vi.advanceTimersByTime(60_000);
+    expect(postMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("posts no-editor once after 30s without monaco", () => {
+    const { win, postMessage } = makeWin(undefined);
+    startBridge(win);
+    vi.advanceTimersByTime(29_999);
+    expect(postMessage).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(msgs(postMessage)).toEqual([{ source: "rustpad-copilot-bridge", type: "no-editor" }]);
+    expect(postMessage.mock.calls[0][1]).toBe("https://rustpad.io");
+    vi.advanceTimersByTime(60_000);
+    expect(postMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("never calls a mutator (fake throws MUTATION)", () => {
+    const a = makeModel("a");
+    const m = makeMonaco([a], a);
+    const { win } = makeWin(m.monaco);
+    expect(() => {
+      const stop = startBridge(win);
+      a._edit("b");
+      vi.advanceTimersByTime(2000);
+      const b = makeModel("c");
+      a._dispose();
+      m.fireCreate(b);
+      vi.advanceTimersByTime(2000);
+      stop();
+    }).not.toThrow();
+  });
+});
