@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PanelConnection, type PortLike } from "../src/sidepanel/connection";
+import { PanelConnection, pinnedTabId, type PortLike } from "../src/sidepanel/connection";
 import type { PanelState } from "../src/shared/types";
 
 function setup() {
@@ -111,5 +111,19 @@ describe("PanelConnection", () => {
     await a;
     expect(s.states[0]!.status).toBe("no-pad");
     expect(s.ports).toHaveLength(0);
+  });
+});
+
+describe("pinnedTabId", () => {
+  it("reads a positive integer tab id from ?tab=", () => {
+    expect(pinnedTabId("?tab=42")).toBe(42);
+    expect(pinnedTabId("?x=1&tab=7")).toBe(7);
+  });
+  it("is undefined when absent or not a positive integer", () => {
+    expect(pinnedTabId("")).toBeUndefined();
+    expect(pinnedTabId("?tab=")).toBeUndefined();
+    expect(pinnedTabId("?tab=abc")).toBeUndefined();
+    expect(pinnedTabId("?tab=-3")).toBeUndefined();
+    expect(pinnedTabId("?tab=1.5")).toBeUndefined();
   });
 });
