@@ -1,5 +1,5 @@
-import type { ReviewContext, ReviewError } from "../review/client";
-import type { PanelState, Review, Snapshot } from "../shared/types";
+import type {ReviewContext, ReviewError} from '../review/client.js';
+import type {PanelState, Review, Snapshot} from '../shared/types.js';
 
 type Tab = {
   snapshot: Snapshot | null;
@@ -11,7 +11,9 @@ type Tab = {
   finishedId: number;
 };
 
-/** What survives a service-worker restart. Never includes an in-flight request or the problem text (stored separately). */
+/**
+What survives a service-worker restart. Never includes an in-flight request or the problem text (stored separately).
+*/
 export type PersistedTab = {
   snapshot: Snapshot | null;
   noEditor: boolean;
@@ -20,10 +22,12 @@ export type PersistedTab = {
 };
 
 export class TabStore {
-  private tabs = new Map<number, Tab>();
+  private readonly tabs = new Map<number, Tab>();
 
   private fresh(): Tab {
-    return { snapshot: null, noEditor: false, review: null, error: null, problem: "", startedId: 0, finishedId: 0 };
+    return {
+      snapshot: null, noEditor: false, review: null, error: null, problem: '', startedId: 0, finishedId: 0,
+    };
   }
 
   private tab(tabId: number): Tab {
@@ -32,18 +36,28 @@ export class TabStore {
       t = this.fresh();
       this.tabs.set(tabId, t);
     }
+
     return t;
   }
 
   serialize(tabId: number): PersistedTab | undefined {
     const t = this.tabs.get(tabId);
-    return t && { snapshot: t.snapshot, noEditor: t.noEditor, review: t.review, error: t.error };
+    return t && {
+      snapshot: t.snapshot, noEditor: t.noEditor, review: t.review, error: t.error,
+    };
   }
 
-  /** Restores a persisted record into a tab the store does not know yet; request counters start fresh. */
+  /**
+  Restores a persisted record into a tab the store does not know yet; request counters start fresh.
+  */
   hydrate(tabId: number, rec: PersistedTab): void {
-    if (this.tabs.has(tabId)) return;
-    this.tabs.set(tabId, { ...this.fresh(), snapshot: rec.snapshot, noEditor: rec.noEditor, review: rec.review, error: rec.error });
+    if (this.tabs.has(tabId)) {
+      return;
+    }
+
+    this.tabs.set(tabId, {
+      ...this.fresh(), snapshot: rec.snapshot, noEditor: rec.noEditor, review: rec.review, error: rec.error,
+    });
   }
 
   has(tabId: number): boolean {
@@ -62,29 +76,41 @@ export class TabStore {
 
   beginAnalysis(
     tabId: number,
-  ): { requestId: number; snapshot: Snapshot; ctx: ReviewContext } | { skip: "empty" | "no-snapshot" } {
+  ): {requestId: number; snapshot: Snapshot; ctx: ReviewContext} | {skip: 'empty' | 'no-snapshot'} {
     const t = this.tab(tabId);
-    if (!t.snapshot) return { skip: "no-snapshot" };
-    if (t.snapshot.code.trim() === "") return { skip: "empty" };
+    if (!t.snapshot) {
+      return {skip: 'no-snapshot'};
+    }
+
+    if (t.snapshot.code.trim() === '') {
+      return {skip: 'empty'};
+    }
+
     const requestId = ++t.startedId;
     return {
       requestId,
       snapshot: t.snapshot,
-      ctx: { problem: t.problem, previousQuestions: t.review?.questions.map((q) => q.question) ?? [] },
+      ctx: {problem: t.problem, previousQuestions: t.review?.questions.map(q => q.question) ?? []},
     };
   }
 
-  /** Returns false when the result is dropped because a newer request already finished. */
+  /**
+  Returns false when the result is dropped because a newer request already finished.
+  */
   finishAnalysis(tabId: number, requestId: number, r: Review | ReviewError): boolean {
     const t = this.tabs.get(tabId);
-    if (!t || requestId <= t.finishedId) return false;
+    if (!t || requestId <= t.finishedId) {
+      return false;
+    }
+
     t.finishedId = requestId;
-    if ("kind" in r) {
+    if ('kind' in r) {
       t.error = r;
     } else {
       t.review = r;
       t.error = null;
     }
+
     return true;
   }
 
@@ -98,19 +124,27 @@ export class TabStore {
 
   state(tabId: number): PanelState {
     const t = this.tabs.get(tabId) ?? this.fresh();
-    let status: PanelState["status"];
-    if (t.noEditor) status = "no-editor";
-    else if (!t.snapshot) status = "no-pad";
-    else if (t.startedId > t.finishedId) status = "analyzing";
-    else if (t.snapshot.code.trim() === "") status = "empty";
-    else if (t.error) status = "error";
-    else status = "ready";
+    let status: PanelState['status'];
+    if (t.noEditor) {
+      status = 'no-editor';
+    } else if (!t.snapshot) {
+      status = 'no-pad';
+    } else if (t.startedId > t.finishedId) {
+      status = 'analyzing';
+    } else if (t.snapshot.code.trim() === '') {
+      status = 'empty';
+    } else if (t.error) {
+      status = 'error';
+    } else {
+      status = 'ready';
+    }
+
     return {
       status,
       snapshot: t.snapshot,
       review: t.review,
       error: t.error,
-      stale: !!t.review && !!t.snapshot && t.snapshot.versionId !== t.review.reviewedVersionId,
+      stale: t.review !== null && t.snapshot !== null && t.snapshot.versionId !== t.review.reviewedVersionId,
       problem: t.problem,
     };
   }

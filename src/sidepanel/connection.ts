@@ -1,10 +1,10 @@
-import type { PanelState, PanelToWorker, WorkerToPanel } from "../shared/types";
+import type {PanelState, PanelToWorker, WorkerToPanel} from '../shared/types.js';
 
 export type PortLike = {
   postMessage(m: PanelToWorker): void;
   disconnect(): void;
-  onMessage: { addListener(f: (m: WorkerToPanel) => void): void };
-  onDisconnect: { addListener(f: () => void): void };
+  onMessage: {addListener(f: (m: WorkerToPanel) => void): void};
+  onDisconnect: {addListener(f: () => void): void};
 };
 
 export type ConnectionDeps = {
@@ -18,18 +18,24 @@ export type ConnectionDeps = {
   clearInterval: (id: unknown) => void;
 };
 
-/** Optional `?tab=<id>` pins the panel to one tab (used when the panel is opened as a plain page, e.g. by the demo). */
+/**
+Optional `?tab=<id>` pins the panel to one tab (used when the panel is opened as a plain page, e.g. by the demo).
+*/
 export function pinnedTabId(search: string): number | undefined {
-  const raw = new URLSearchParams(search).get("tab");
+  const raw = new URLSearchParams(search).get('tab');
   return raw !== null && /^[1-9]\d*$/.test(raw) ? Number(raw) : undefined;
 }
 
 const PROBLEM_DEBOUNCE_MS = 500;
 const RECONNECT_MS = 500;
-/** Traffic on an open port resets the MV3 service worker idle timer (30 s); ping well inside it. */
+/**
+Traffic on an open port resets the MV3 service worker idle timer (30 s); ping well inside it.
+*/
 const PING_MS = 20_000;
 
-/** Owns the single live port to the worker for the active tab. */
+/**
+Owns the single live port to the worker for the active tab.
+*/
 export class PanelConnection {
   private port: PortLike | null = null;
   private gen = 0;
@@ -38,58 +44,74 @@ export class PanelConnection {
   private pingTimer: unknown;
   private pendingProblem: string | null = null;
 
-  constructor(private deps: ConnectionDeps) {}
+  constructor(private readonly deps: ConnectionDeps) {}
 
   send(m: PanelToWorker): void {
     try {
       this.port?.postMessage(m);
     } catch {
-      // port is gone; the reconnect logic will re-subscribe
+      // Port is gone; the reconnect logic will re-subscribe
     }
   }
 
-  /** Debounced: sent 500 ms after the last call, always to the port that is current when called. */
+  /**
+  Debounced: sent 500 ms after the last call, always to the port that is current when called.
+  */
   setProblem(text: string): void {
     this.deps.clearTimeout(this.problemTimer);
     this.pendingProblem = text;
-    this.problemTimer = this.deps.setTimeout(() => this.flushProblem(), PROBLEM_DEBOUNCE_MS);
+    this.problemTimer = this.deps.setTimeout(() => {this.flushProblem();
+}, PROBLEM_DEBOUNCE_MS);
   }
 
   private flushProblem(): void {
     this.deps.clearTimeout(this.problemTimer);
-    if (this.pendingProblem === null) return;
+    if (this.pendingProblem === null) {
+      return;
+    }
+
     const text = this.pendingProblem;
     this.pendingProblem = null;
-    this.send({ kind: "set-problem", text });
+    this.send({kind: 'set-problem', text});
   }
 
   async connect(): Promise<void> {
     this.deps.clearTimeout(this.reconnectTimer);
-    this.flushProblem(); // deliver to the old tab's port before leaving it
+    this.flushProblem(); // Deliver to the old tab's port before leaving it
     this.stopPing();
     const old = this.port;
     this.port = null;
     old?.disconnect();
     const gen = ++this.gen;
     const tabId = await this.deps.queryActiveTab();
-    if (gen !== this.gen) return; // superseded by a newer connect(); it owns the port
+    if (gen !== this.gen) {
+      return;
+    } // Superseded by a newer connect(); it owns the port
+
     if (tabId === undefined) {
       this.deps.onNoTab();
       return;
     }
+
     const p = this.deps.connectPort();
     this.port = p;
-    p.onMessage.addListener((m) => {
-      if (this.port === p && m.kind === "state") this.deps.onState(m.state);
+    p.onMessage.addListener(m => {
+      if (this.port === p && m.kind === 'state') {
+        this.deps.onState(m.state);
+      }
     });
     p.onDisconnect.addListener(() => {
-      if (this.port !== p) return;
+      if (this.port !== p) {
+        return;
+      }
+
       this.port = null;
       this.stopPing();
-      this.reconnectTimer = this.deps.setTimeout(() => void this.connect(), RECONNECT_MS); // worker restarted
+      this.reconnectTimer = this.deps.setTimeout(() => void this.connect(), RECONNECT_MS); // Worker restarted
     });
-    p.postMessage({ kind: "subscribe", tabId });
-    this.pingTimer = this.deps.setInterval(() => this.send({ kind: "ping" }), PING_MS);
+    p.postMessage({kind: 'subscribe', tabId});
+    this.pingTimer = this.deps.setInterval(() => {this.send({kind: 'ping'});
+}, PING_MS);
   }
 
   private stopPing(): void {

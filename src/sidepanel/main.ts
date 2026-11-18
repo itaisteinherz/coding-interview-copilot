@@ -1,16 +1,18 @@
-import { getSettings } from "../settings";
-import type { PanelState } from "../shared/types";
-import { PanelConnection, pinnedTabId } from "./connection";
-import { render, syncControls } from "./render";
+import {getSettings} from '../settings.js';
+import type {PanelState} from '../shared/types.js';
+import {PanelConnection, pinnedTabId} from './connection.js';
+import {render, syncControls} from './render.js';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const controls = { analyze: $<HTMLButtonElement>("analyze"), problem: $<HTMLTextAreaElement>("problem") };
-const auto = $<HTMLInputElement>("auto");
-const result = $("result");
+const controls = {analyze: $<HTMLButtonElement>('analyze'), problem: $<HTMLTextAreaElement>('problem')};
+const auto = $<HTMLInputElement>('auto');
+const result = $('result');
 
 const pinned = pinnedTabId(location.search);
 
-const NO_PAD: PanelState = { status: "no-pad", snapshot: null, review: null, error: null, stale: false, problem: "" };
+const NO_PAD: PanelState = {
+  status: 'no-pad', snapshot: null, review: null, error: null, stale: false, problem: '',
+};
 
 function show(state: PanelState): void {
   render(result, state);
@@ -18,36 +20,49 @@ function show(state: PanelState): void {
 }
 
 const conn = new PanelConnection({
-  queryActiveTab: async () => pinned ?? (await chrome.tabs.query({ active: true, currentWindow: true }))[0]?.id,
-  connectPort: () => chrome.runtime.connect({ name: "panel" }),
+  queryActiveTab: async () => pinned ?? (await chrome.tabs.query({active: true, currentWindow: true}))[0]?.id,
+  connectPort: () => chrome.runtime.connect({name: 'panel'}),
   onState: show,
-  onNoTab: () => show(NO_PAD),
+  onNoTab() {show(NO_PAD);
+},
   setTimeout: (fn, ms) => setTimeout(fn, ms),
-  clearTimeout: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+  clearTimeout(id) {clearTimeout(id as ReturnType<typeof setTimeout>);
+},
   setInterval: (fn, ms) => setInterval(fn, ms),
-  clearInterval: (id) => clearInterval(id as ReturnType<typeof setInterval>),
+  clearInterval(id) {clearInterval(id as ReturnType<typeof setInterval>);
+},
 });
 
-controls.analyze.addEventListener("click", () => conn.send({ kind: "analyze" }));
-auto.addEventListener("change", () => conn.send({ kind: "set-auto", enabled: auto.checked }));
+controls.analyze.addEventListener('click', () => {
+conn.send({kind: 'analyze'});});
+auto.addEventListener('change', () => {
+conn.send({kind: 'set-auto', enabled: auto.checked});});
 
-controls.problem.addEventListener("input", () => conn.setProblem(controls.problem.value));
+controls.problem.addEventListener('input', () => {
+conn.setProblem(controls.problem.value);});
 
 if (pinned === undefined) {
-  chrome.tabs.onActivated.addListener((info) => {
-    chrome.windows.getCurrent().then((w) => {
-      if (w.id === info.windowId) void conn.connect();
+  chrome.tabs.onActivated.addListener(info => {
+    chrome.windows.getCurrent().then(w => {
+      if (w.id === info.windowId) {
+        void conn.connect();
+      }
     });
   });
   chrome.tabs.onUpdated.addListener((tabId, change) => {
-    if (change.status !== "complete") return;
-    chrome.tabs.query({ active: true, currentWindow: true }).then(([t]) => {
-      if (t?.id === tabId) void conn.connect();
+    if (change.status !== 'complete') {
+      return;
+    }
+
+    chrome.tabs.query({active: true, currentWindow: true}).then(([t]) => {
+      if (t?.id === tabId) {
+        void conn.connect();
+      }
     });
   });
 }
 
-void getSettings().then((s) => {
+void getSettings().then(s => {
   auto.checked = s.autoAnalyze;
 });
 void conn.connect();

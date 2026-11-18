@@ -1,10 +1,10 @@
 // Structural types expose ONLY getters and listeners, so the compiler rejects
 // any call to an editor/model mutator.
-export interface Disposable {
+export type Disposable = {
   dispose(): void;
-}
+};
 
-export interface ModelLike {
+export type ModelLike = {
   getValue(): string;
   getLanguageId(): string;
   getVersionId(): number;
@@ -12,24 +12,25 @@ export interface ModelLike {
   onDidChangeContent(cb: () => void): Disposable;
   onDidChangeLanguage(cb: () => void): Disposable;
   onWillDispose(cb: () => void): Disposable;
-}
+};
 
-export interface EditorLike {
+export type EditorLike = {
   getModel(): ModelLike | null;
   onDidChangeModel(cb: () => void): Disposable;
-}
+};
 
-export interface MonacoLike {
+export type MonacoLike = {
   editor: {
     getEditors(): EditorLike[];
     getModels(): ModelLike[];
     onDidCreateModel(cb: (model: ModelLike) => void): Disposable;
   };
-}
+};
 
-/** The model shown in the first editor, else the first live model, else null. */
+/**
+The model shown in the first editor, else the first live model, else null.
+*/
 export function findActiveModel(monaco: MonacoLike): ModelLike | null {
   const fromEditor = monaco.editor.getEditors()[0]?.getModel();
-  if (fromEditor && !fromEditor.isDisposed()) return fromEditor;
-  return monaco.editor.getModels().find((m) => !m.isDisposed()) ?? null;
+  return fromEditor && !fromEditor.isDisposed() ? fromEditor : monaco.editor.getModels().find(m => !m.isDisposed()) ?? null;
 }

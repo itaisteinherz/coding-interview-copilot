@@ -1,153 +1,175 @@
-import { describe, expect, it } from "vitest";
-import { PanelConnection, pinnedTabId, type PortLike } from "../src/sidepanel/connection";
-import type { PanelState } from "../src/shared/types";
+import {describe, expect, it} from 'vitest';
+import {PanelConnection, pinnedTabId, type PortLike} from '../src/sidepanel/connection.js';
+import type {PanelState} from '../src/shared/types.js';
 
 function setup() {
-  const ports: (PortLike & { sent: unknown[]; live: boolean; fireDisconnect(): void; push(s: PanelState): void })[] = [];
-  const timers = new Map<number, { fn: () => void; ms: number }>();
-  const intervals = new Map<number, { fn: () => void; ms: number }>();
+  const ports: Array<PortLike & {sent: unknown[]; live: boolean; fireDisconnect(): void; push(s: PanelState): void}> = [];
+  const timers = new Map<number, {fn: () => void; ms: number}>();
+  const intervals = new Map<number, {fn: () => void; ms: number}>();
   let nextTimer = 1;
-  const queries: { resolve: (id: number | undefined) => void }[] = [];
+  const queries: Array<{resolve: (id: number | undefined) => void}> = [];
   const states: PanelState[] = [];
   const conn = new PanelConnection({
-    queryActiveTab: () => new Promise((resolve) => queries.push({ resolve })),
-    connectPort: () => {
-      const msgL: ((m: { kind: "state"; state: PanelState }) => void)[] = [];
-      const disL: (() => void)[] = [];
+    queryActiveTab: () => new Promise(resolve => queries.push({resolve})),
+    connectPort() {
+      const messageL: Array<(m: {kind: 'state'; state: PanelState}) => void> = [];
+      const disL: Array<() => void> = [];
       const p = {
         sent: [] as unknown[],
         live: true,
-        postMessage(m: unknown) { this.sent.push(m); },
-        disconnect() { this.live = false; },
-        onMessage: { addListener: (f: (typeof msgL)[number]) => void msgL.push(f) },
-        onDisconnect: { addListener: (f: () => void) => void disL.push(f) },
-        fireDisconnect() { this.live = false; disL.forEach((f) => f()); },
-        push(s: PanelState) { msgL.forEach((f) => f({ kind: "state", state: s })); },
+        postMessage(m: unknown) {this.sent.push(m);
+},
+        disconnect() {this.live = false;
+},
+        onMessage: {addListener: (f: (typeof messageL)[number]) => void messageL.push(f)},
+        onDisconnect: {addListener: (f: () => void) => void disL.push(f)},
+        fireDisconnect() {
+          this.live = false; for (const f of disL) {
+            f();
+          }
+        },
+        push(s: PanelState) {for (const f of messageL) {
+f({kind: 'state', state: s});}
+},
       };
       ports.push(p);
       return p;
     },
-    onState: (s) => states.push(s),
-    onNoTab: () => states.push({ status: "no-pad" } as PanelState),
-    setTimeout: (fn, ms) => { const id = nextTimer++; timers.set(id, { fn, ms }); return id; },
-    clearTimeout: (id) => void timers.delete(id as number),
-    setInterval: (fn, ms) => { const id = nextTimer++; intervals.set(id, { fn, ms }); return id; },
-    clearInterval: (id) => void intervals.delete(id as number),
+    onState: s => states.push(s),
+    onNoTab: () => states.push({status: 'no-pad'} as PanelState),
+    setTimeout(fn, ms) {
+const id = nextTimer++; timers.set(id, {fn, ms}); return id;},
+    clearTimeout: id => void timers.delete(id as number),
+    setInterval(fn, ms) {
+const id = nextTimer++; intervals.set(id, {fn, ms}); return id;},
+    clearInterval: id => void intervals.delete(id as number),
   });
-  const fire = (ms?: number) => { for (const [id, t] of [...timers]) if (ms === undefined || t.ms === ms) { timers.delete(id); t.fn(); } };
-  return { conn, ports, queries, timers, intervals, fire, states };
+  const fire = (ms?: number) => {
+    for (const [id, t] of timers) {
+      if (!(ms === undefined || t.ms === ms)) {
+        continue;
+      }
+
+      timers.delete(id); t.fn();
+    }
+  };
+
+  return {
+    conn, ports, queries, timers, intervals, fire, states,
+  };
 }
-const tick = () => new Promise((r) => setTimeout(r, 0));
 
-describe("PanelConnection", () => {
-  it("overlapping connects leave exactly one live port", async () => {
+const tick = () => new Promise(r => setTimeout(r, 0));
+
+describe('PanelConnection', () => {
+  it('overlapping connects leave exactly one live port', async () => {
     const s = setup();
     const a = s.conn.connect();
     const b = s.conn.connect();
-    s.queries[0]!.resolve(1);
-    s.queries[1]!.resolve(2);
+    s.queries[0].resolve(1);
+    s.queries[1].resolve(2);
     await Promise.all([a, b]);
-    expect(s.ports.filter((p) => p.live)).toHaveLength(1);
-    expect(s.ports.at(-1)!.sent).toEqual([{ kind: "subscribe", tabId: 2 }]);
+    expect(s.ports.filter(p => p.live)).toHaveLength(1);
+    expect(s.ports.at(-1)!.sent).toEqual([{kind: 'subscribe', tabId: 2}]);
   });
 
-  it("overlapping connects resolved in reverse order still keep the latest", async () => {
+  it('overlapping connects resolved in reverse order still keep the latest', async () => {
     const s = setup();
     const a = s.conn.connect();
     const b = s.conn.connect();
-    s.queries[1]!.resolve(2);
-    s.queries[0]!.resolve(1);
+    s.queries[1].resolve(2);
+    s.queries[0].resolve(1);
     await Promise.all([a, b]);
-    const live = s.ports.filter((p) => p.live);
+    const live = s.ports.filter(p => p.live);
     expect(live).toHaveLength(1);
-    expect(live[0]!.sent).toEqual([{ kind: "subscribe", tabId: 2 }]);
+    expect(live[0].sent).toEqual([{kind: 'subscribe', tabId: 2}]);
   });
 
-  it("flushes a pending set-problem to the old tab's port on switch", async () => {
+  it('flushes a pending set-problem to the old tab\'s port on switch', async () => {
     const s = setup();
     const a = s.conn.connect();
-    s.queries[0]!.resolve(1);
+    s.queries[0].resolve(1);
     await a;
-    const old = s.ports[0]!;
-    s.conn.setProblem("two sum");
-    expect(old.sent).toHaveLength(1); // only subscribe so far
+    const old = s.ports[0];
+    s.conn.setProblem('two sum');
+    expect(old.sent).toHaveLength(1); // Only subscribe so far
     const b = s.conn.connect();
-    expect(old.sent.at(-1)).toEqual({ kind: "set-problem", text: "two sum" });
+    expect(old.sent.at(-1)).toEqual({kind: 'set-problem', text: 'two sum'});
     expect(old.live).toBe(false);
-    s.queries[1]!.resolve(2);
+    s.queries[1].resolve(2);
     await b;
-    s.fire(500); // the cancelled debounce must not fire into the new port
-    expect(s.ports[1]!.sent).toEqual([{ kind: "subscribe", tabId: 2 }]);
+    s.fire(500); // The cancelled debounce must not fire into the new port
+    expect(s.ports[1].sent).toEqual([{kind: 'subscribe', tabId: 2}]);
   });
 
-  it("sends set-problem after the 500 ms debounce", async () => {
+  it('sends set-problem after the 500 ms debounce', async () => {
     const s = setup();
     const a = s.conn.connect();
-    s.queries[0]!.resolve(1);
+    s.queries[0].resolve(1);
     await a;
-    s.conn.setProblem("x");
-    s.conn.setProblem("xy");
+    s.conn.setProblem('x');
+    s.conn.setProblem('xy');
     s.fire(500);
-    expect(s.ports[0]!.sent.slice(1)).toEqual([{ kind: "set-problem", text: "xy" }]);
+    expect(s.ports[0].sent.slice(1)).toEqual([{kind: 'set-problem', text: 'xy'}]);
   });
 
-  it("reconnects once after the port disconnects and re-subscribes", async () => {
+  it('reconnects once after the port disconnects and re-subscribes', async () => {
     const s = setup();
     const a = s.conn.connect();
-    s.queries[0]!.resolve(1);
+    s.queries[0].resolve(1);
     await a;
-    s.ports[0]!.fireDisconnect();
+    s.ports[0].fireDisconnect();
     expect(s.queries).toHaveLength(1);
     s.fire(500);
     expect(s.queries).toHaveLength(2);
-    s.queries[1]!.resolve(1);
+    s.queries[1].resolve(1);
     await tick();
     expect(s.ports).toHaveLength(2);
-    expect(s.ports[1]!.sent).toEqual([{ kind: "subscribe", tabId: 1 }]);
-    expect(s.ports.filter((p) => p.live)).toHaveLength(1);
+    expect(s.ports[1].sent).toEqual([{kind: 'subscribe', tabId: 1}]);
+    expect(s.ports.filter(p => p.live)).toHaveLength(1);
   });
 
-  it("pings every 20 s while a port is open (keeps the MV3 worker alive) and stops on disconnect/switch", async () => {
+  it('pings every 20 s while a port is open (keeps the MV3 worker alive) and stops on disconnect/switch', async () => {
     const s = setup();
     const a = s.conn.connect();
-    s.queries[0]!.resolve(1);
+    s.queries[0].resolve(1);
     await a;
-    expect([...s.intervals.values()].map((i) => i.ms)).toEqual([20_000]);
-    [...s.intervals.values()][0]!.fn();
-    expect(s.ports[0]!.sent.at(-1)).toEqual({ kind: "ping" });
-    s.ports[0]!.fireDisconnect();
+    expect([...s.intervals.values()].map(i => i.ms)).toEqual([20_000]);
+    [...s.intervals.values()][0].fn();
+    expect(s.ports[0].sent.at(-1)).toEqual({kind: 'ping'});
+    s.ports[0].fireDisconnect();
     expect(s.intervals.size).toBe(0);
     s.fire(500);
-    s.queries[1]!.resolve(1);
+    s.queries[1].resolve(1);
     await tick();
     expect(s.intervals.size).toBe(1);
-    const b = s.conn.connect(); // switch: old interval cleared, none while the query is pending
+    const b = s.conn.connect(); // Switch: old interval cleared, none while the query is pending
     expect(s.intervals.size).toBe(0);
-    s.queries[2]!.resolve(2);
+    s.queries[2].resolve(2);
     await b;
     expect(s.intervals.size).toBe(1);
   });
 
-  it("shows no-pad when the active tab has no id", async () => {
+  it('shows no-pad when the active tab has no id', async () => {
     const s = setup();
     const a = s.conn.connect();
-    s.queries[0]!.resolve(undefined);
+    s.queries[0].resolve(undefined);
     await a;
-    expect(s.states[0]!.status).toBe("no-pad");
+    expect(s.states[0].status).toBe('no-pad');
     expect(s.ports).toHaveLength(0);
   });
 });
 
-describe("pinnedTabId", () => {
-  it("reads a positive integer tab id from ?tab=", () => {
-    expect(pinnedTabId("?tab=42")).toBe(42);
-    expect(pinnedTabId("?x=1&tab=7")).toBe(7);
+describe('pinnedTabId', () => {
+  it('reads a positive integer tab id from ?tab=', () => {
+    expect(pinnedTabId('?tab=42')).toBe(42);
+    expect(pinnedTabId('?x=1&tab=7')).toBe(7);
   });
-  it("is undefined when absent or not a positive integer", () => {
-    expect(pinnedTabId("")).toBeUndefined();
-    expect(pinnedTabId("?tab=")).toBeUndefined();
-    expect(pinnedTabId("?tab=abc")).toBeUndefined();
-    expect(pinnedTabId("?tab=-3")).toBeUndefined();
-    expect(pinnedTabId("?tab=1.5")).toBeUndefined();
+  it('is undefined when absent or not a positive integer', () => {
+    expect(pinnedTabId('')).toBeUndefined();
+    expect(pinnedTabId('?tab=')).toBeUndefined();
+    expect(pinnedTabId('?tab=abc')).toBeUndefined();
+    expect(pinnedTabId('?tab=-3')).toBeUndefined();
+    expect(pinnedTabId('?tab=1.5')).toBeUndefined();
   });
 });

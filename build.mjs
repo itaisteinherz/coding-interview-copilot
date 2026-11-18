@@ -1,26 +1,26 @@
-import { build } from "esbuild";
-import { cpSync, mkdirSync, rmSync } from "node:fs";
+import {cpSync, mkdirSync, rmSync} from 'node:fs';
+import {build} from 'esbuild';
 
 const entries = [
-  "src/page/bridge",
-  "src/content/relay",
-  "src/background/service-worker",
-  "src/sidepanel/main",
-  "src/options/main",
+  'src/page/bridge',
+  'src/content/relay',
+  'src/background/service-worker',
+  'src/sidepanel/main',
+  'src/options/main',
 ];
 
-rmSync("dist", { recursive: true, force: true });
-mkdirSync("dist", { recursive: true });
+rmSync('dist', {recursive: true, force: true});
+mkdirSync('dist', {recursive: true});
 
 await build({
-  entryPoints: entries.map((e) => `${e}.ts`),
-  outdir: "dist",
-  outbase: ".",
+  entryPoints: entries.map(e => `${e}.ts`),
+  outdir: 'dist',
+  outbase: '.',
   bundle: true,
-  format: "iife",
-  target: "chrome116",
+  format: 'iife',
+  target: 'chrome116',
   sourcemap: false,
-  logLevel: "info",
+  logLevel: 'info',
 });
 
-cpSync("static", "dist", { recursive: true });
+cpSync('static', 'dist', {recursive: true});

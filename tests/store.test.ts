@@ -1,104 +1,106 @@
-import { describe, expect, it } from "vitest";
-import { TabStore } from "../src/background/store";
-import type { Review, Snapshot } from "../src/shared/types";
+import {describe, expect, it} from 'vitest';
+import {TabStore} from '../src/background/store.js';
+import type {Review, Snapshot} from '../src/shared/types.js';
 
-const snap = (versionId: number, code = "x = 1"): Snapshot => ({ code, language: "python", versionId, capturedAt: 0 });
-const review = (v: number, qs: string[] = ["why?"]): Review => ({
-  score: 4, scoreRationale: "", issues: [], reviewedVersionId: v, reviewedAt: 0, servedBy: "m",
-  questions: qs.map((question) => ({ question, why: "", lines: [] })),
+const snap = (versionId: number, code = 'x = 1'): Snapshot => ({
+  code, language: 'python', versionId, capturedAt: 0,
+});
+const review = (v: number, qs: string[] = ['why?']): Review => ({
+  score: 4, scoreRationale: '', issues: [], reviewedVersionId: v, reviewedAt: 0, servedBy: 'm',
+  questions: qs.map(question => ({question, why: '', lines: []})),
 });
 
-describe("TabStore", () => {
-  it("status no-pad, then no-editor, then ready", () => {
+describe('TabStore', () => {
+  it('status no-pad, then no-editor, then ready', () => {
     const s = new TabStore();
-    expect(s.state(1).status).toBe("no-pad");
+    expect(s.state(1).status).toBe('no-pad');
     s.onNoEditor(1);
-    expect(s.state(1).status).toBe("no-editor");
+    expect(s.state(1).status).toBe('no-editor');
     s.onSnapshot(1, snap(1));
-    expect(s.state(1).status).toBe("ready");
+    expect(s.state(1).status).toBe('ready');
   });
 
-  it("empty snapshot skips analysis and status is empty", () => {
+  it('empty snapshot skips analysis and status is empty', () => {
     const s = new TabStore();
-    expect(s.beginAnalysis(1)).toEqual({ skip: "no-snapshot" });
-    s.onSnapshot(1, snap(1, "  \n "));
-    expect(s.beginAnalysis(1)).toEqual({ skip: "empty" });
-    expect(s.state(1).status).toBe("empty");
+    expect(s.beginAnalysis(1)).toEqual({skip: 'no-snapshot'});
+    s.onSnapshot(1, snap(1, '  \n '));
+    expect(s.beginAnalysis(1)).toEqual({skip: 'empty'});
+    expect(s.state(1).status).toBe('empty');
   });
 
-  it("drops out-of-order results and marks stale", () => {
+  it('drops out-of-order results and marks stale', () => {
     const s = new TabStore();
     s.onSnapshot(1, snap(5));
-    const a = s.beginAnalysis(1) as { requestId: number };
-    const b = s.beginAnalysis(1) as { requestId: number };
-    expect(s.state(1).status).toBe("analyzing");
-    expect(s.finishAnalysis(1, b.requestId, review(5, ["two"]))).toBe(true);
-    expect(s.finishAnalysis(1, a.requestId, review(5, ["one"]))).toBe(false);
-    expect(s.state(1).review?.questions[0].question).toBe("two");
-    expect(s.state(1).status).toBe("ready");
+    const a = s.beginAnalysis(1) as {requestId: number};
+    const b = s.beginAnalysis(1) as {requestId: number};
+    expect(s.state(1).status).toBe('analyzing');
+    expect(s.finishAnalysis(1, b.requestId, review(5, ['two']))).toBe(true);
+    expect(s.finishAnalysis(1, a.requestId, review(5, ['one']))).toBe(false);
+    expect(s.state(1).review?.questions[0].question).toBe('two');
+    expect(s.state(1).status).toBe('ready');
     expect(s.state(1).stale).toBe(false);
     s.onSnapshot(1, snap(6));
     expect(s.state(1).stale).toBe(true);
   });
 
-  it("error keeps previous review", () => {
+  it('error keeps previous review', () => {
     const s = new TabStore();
     s.onSnapshot(1, snap(1));
-    const a = s.beginAnalysis(1) as { requestId: number };
+    const a = s.beginAnalysis(1) as {requestId: number};
     s.finishAnalysis(1, a.requestId, review(1));
-    const b = s.beginAnalysis(1) as { requestId: number };
-    s.finishAnalysis(1, b.requestId, { kind: "network", message: "down" });
+    const b = s.beginAnalysis(1) as {requestId: number};
+    s.finishAnalysis(1, b.requestId, {kind: 'network', message: 'down'});
     const st = s.state(1);
-    expect(st.status).toBe("error");
-    expect(st.error?.kind).toBe("network");
+    expect(st.status).toBe('error');
+    expect(st.error?.kind).toBe('network');
     expect(st.review?.reviewedVersionId).toBe(1);
   });
 
-  it("ctx carries problem and previous questions", () => {
+  it('ctx carries problem and previous questions', () => {
     const s = new TabStore();
     s.onSnapshot(1, snap(1));
-    s.setProblem(1, "two sum");
-    const a = s.beginAnalysis(1) as { requestId: number };
-    s.finishAnalysis(1, a.requestId, review(1, ["q1", "q2"]));
-    const b = s.beginAnalysis(1) as { ctx: unknown };
-    expect(b.ctx).toEqual({ problem: "two sum", previousQuestions: ["q1", "q2"] });
+    s.setProblem(1, 'two sum');
+    const a = s.beginAnalysis(1) as {requestId: number};
+    s.finishAnalysis(1, a.requestId, review(1, ['q1', 'q2']));
+    const b = s.beginAnalysis(1) as {ctx: unknown};
+    expect(b.ctx).toEqual({problem: 'two sum', previousQuestions: ['q1', 'q2']});
   });
 
-  it("drop forgets the tab", () => {
+  it('drop forgets the tab', () => {
     const s = new TabStore();
     s.onSnapshot(1, snap(1));
     s.drop(1);
-    expect(s.state(1).status).toBe("no-pad");
+    expect(s.state(1).status).toBe('no-pad');
   });
 
-  it("finishing after drop is rejected and does not recreate the tab", () => {
+  it('finishing after drop is rejected and does not recreate the tab', () => {
     const s = new TabStore();
     s.onSnapshot(1, snap(1));
-    const a = s.beginAnalysis(1) as { requestId: number };
+    const a = s.beginAnalysis(1) as {requestId: number};
     s.drop(1);
     expect(s.finishAnalysis(1, a.requestId, review(1))).toBe(false);
-    expect(s.state(1).status).toBe("no-pad");
+    expect(s.state(1).status).toBe('no-pad');
     expect(s.has(1)).toBe(false);
   });
 
-  it("serialize/hydrate round-trips snapshot, review and error, never an in-flight request", () => {
+  it('serialize/hydrate round-trips snapshot, review and error, never an in-flight request', () => {
     const a = new TabStore();
     a.onSnapshot(1, snap(1));
-    const b1 = a.beginAnalysis(1) as { requestId: number };
+    const b1 = a.beginAnalysis(1) as {requestId: number};
     a.finishAnalysis(1, b1.requestId, review(1));
     a.onSnapshot(1, snap(2));
-    a.beginAnalysis(1); // in flight when the worker "dies"
-    expect(a.state(1).status).toBe("analyzing");
+    a.beginAnalysis(1); // In flight when the worker "dies"
+    expect(a.state(1).status).toBe('analyzing');
     const rec = JSON.parse(JSON.stringify(a.serialize(1)));
     const b = new TabStore();
     b.hydrate(1, rec);
     const st = b.state(1);
-    expect(st.status).toBe("ready");
+    expect(st.status).toBe('ready');
     expect(st.stale).toBe(true);
     expect(st.review?.reviewedVersionId).toBe(1);
     expect(st.snapshot?.versionId).toBe(2);
     const next = b.beginAnalysis(1);
-    expect("requestId" in next && next.ctx.previousQuestions).toEqual(["why?"]);
+    expect('requestId' in next && next.ctx.previousQuestions).toEqual(['why?']);
     expect(a.serialize(99)).toBeUndefined();
   });
 });

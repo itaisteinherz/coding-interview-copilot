@@ -1,46 +1,58 @@
-import { vi } from "vitest";
+import {vi} from 'vitest';
 
-const MUTATORS = ["setValue", "applyEdits", "pushEditOperations", "executeEdits", "setModel", "setSelection", "setPosition", "focus", "trigger"];
+const MUTATORS = ['setValue', 'applyEdits', 'pushEditOperations', 'executeEdits', 'setModel', 'setSelection', 'setPosition', 'focus', 'trigger'];
 
 export type FakeModel = ReturnType<typeof makeModel>;
 
-export function makeModel(code: string, language = "javascript") {
+export function makeModel(code: string, language = 'javascript') {
   let value = code;
   let version = 1;
-  let disposed = false;
+  let isDisposed = false;
   let language_ = language;
   const changeCbs: Array<() => void> = [];
   const langCbs: Array<() => void> = [];
   const disposeCbs: Array<() => void> = [];
-  const sub = (arr: Array<() => void>) => (cb: () => void) => {
-    arr.push(cb);
-    return { dispose: () => void arr.splice(arr.indexOf(cb), 1) };
+  const sub = (array: Array<() => void>) => (cb: () => void) => {
+    array.push(cb);
+    return {dispose: () => void array.splice(array.indexOf(cb), 1)};
   };
+
   const model: Record<string, unknown> = {
     getValue: () => value,
     getLanguageId: () => language_,
     getVersionId: () => version,
-    isDisposed: () => disposed,
+    isDisposed: () => isDisposed,
     onDidChangeContent: vi.fn(sub(changeCbs)),
     onDidChangeLanguage: vi.fn(sub(langCbs)),
     onWillDispose: vi.fn(sub(disposeCbs)),
-    // test-side drivers
+    // Test-side drivers
     _edit(next: string) {
       value = next;
       version++;
-      [...changeCbs].forEach((cb) => cb());
+      for (const cb of changeCbs) {
+        cb();
+      }
     },
     _setLanguage(l: string) {
       language_ = l;
-      [...langCbs].forEach((cb) => cb());
+      for (const cb of langCbs) {
+        cb();
+      }
     },
     _dispose() {
-      [...disposeCbs].forEach((cb) => cb());
-      disposed = true;
+      for (const cb of disposeCbs) {
+        cb();
+      }
+
+      isDisposed = true;
     },
     _listenerCount: () => changeCbs.length + disposeCbs.length + langCbs.length,
   };
-  for (const m of MUTATORS) model[m] = () => { throw new Error("MUTATION"); };
+  for (const m of MUTATORS) {
+    model[m] = () => {throw new Error('MUTATION');
+};
+  }
+
   return model as any;
 }
 
@@ -49,30 +61,47 @@ export function makeMonaco(models: FakeModel[], editorModel?: FakeModel | null) 
   const modelCbs: Array<() => void> = [];
   const editor: Record<string, unknown> = {
     getModel: () => editorModel ?? null,
-    onDidChangeModel: (cb: () => void) => {
+    onDidChangeModel(cb: () => void) {
       modelCbs.push(cb);
-      return { dispose: () => void modelCbs.splice(modelCbs.indexOf(cb), 1) };
+      return {dispose: () => void modelCbs.splice(modelCbs.indexOf(cb), 1)};
     },
   };
-  for (const m of MUTATORS) editor[m] = () => { throw new Error("MUTATION"); };
+  for (const m of MUTATORS) {
+    editor[m] = () => {throw new Error('MUTATION');
+};
+  }
+
   const editorNs: Record<string, unknown> = {
     getEditors: () => (editorModel === undefined ? [] : [editor]),
     getModels: () => models,
     onDidCreateModel: vi.fn((cb: (m: FakeModel) => void) => {
       createCbs.push(cb);
-      return { dispose: () => void createCbs.splice(createCbs.indexOf(cb), 1) };
+      return {dispose: () => void createCbs.splice(createCbs.indexOf(cb), 1)};
     }),
   };
-  for (const m of MUTATORS) editorNs[m] = () => { throw new Error("MUTATION"); };
+  for (const m of MUTATORS) {
+    editorNs[m] = () => {throw new Error('MUTATION');
+};
+  }
+
   return {
-    monaco: { editor: editorNs } as any,
-    /** Like editor.setModel: swaps the model, then fires onDidChangeModel (unless silent). */
+    monaco: {editor: editorNs} as any,
+    /**
+    Like editor.setModel: swaps the model, then fires onDidChangeModel (unless silent).
+    */
     setEditorModel(m: FakeModel, silent = false) {
       editorModel = m;
-      if (!silent) [...modelCbs].forEach((cb) => cb());
+      if (!silent) {
+        for (const cb of modelCbs) {cb();
+}
+      }
     },
     editorListenerCount: () => modelCbs.length,
-    fireCreate(m: FakeModel) { models.push(m); createCbs.forEach((cb) => cb(m)); },
+    fireCreate(m: FakeModel) {
+      models.push(m); for (const cb of createCbs) {
+        cb(m);
+      }
+    },
     createListenerCount: () => createCbs.length,
   };
 }
