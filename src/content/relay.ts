@@ -1,4 +1,5 @@
 import type { RelayMessage } from "../shared/types";
+import { claimOnce } from "../shared/once";
 import { isBridgeMessage } from "./validate";
 
 /**
@@ -6,6 +7,8 @@ import { isBridgeMessage } from "./validate";
  * the extension. Returns a function that stops it.
  */
 export function startRelay(win: Window, send: (msg: RelayMessage) => Promise<unknown> | void): () => void {
+  const release = claimOnce(win, "__rustpadCopilotRelay");
+  if (!release) return () => {};
   const forward = (msg: RelayMessage) => {
     try {
       // Rejections happen while the service worker restarts; throws after an extension reload.
@@ -23,7 +26,10 @@ export function startRelay(win: Window, send: (msg: RelayMessage) => Promise<unk
   };
 
   win.addEventListener("message", onMessage);
-  return () => win.removeEventListener("message", onMessage);
+  return () => {
+    win.removeEventListener("message", onMessage);
+    release();
+  };
 }
 
 if (typeof chrome !== "undefined" && chrome.runtime?.id) {

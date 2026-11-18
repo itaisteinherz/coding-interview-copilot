@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { syncContentScripts, toMatchPattern } from "../src/background/origins";
+import { readFileSync } from "node:fs";
+import { BUILTIN_MATCHES, isBuiltinPattern, syncContentScripts, toMatchPattern } from "../src/background/origins";
 
 describe("toMatchPattern", () => {
   it.each([
@@ -52,5 +53,28 @@ describe("syncContentScripts", () => {
     await syncContentScripts([], c);
     expect(c.scripting.registerContentScripts).not.toHaveBeenCalled();
     expect(c.scripting.unregisterContentScripts).not.toHaveBeenCalled();
+  });
+  it("never registers duplicates of the manifest's built-in matches", async () => {
+    const c = fake([]);
+    await syncContentScripts(["https://rustpad.io", "https://rustpad.io/pad/1"], c);
+    expect(c.scripting.registerContentScripts).not.toHaveBeenCalled();
+    expect(c.permissions.contains).not.toHaveBeenCalled();
+  });
+  it("removes previously registered duplicates of built-in matches", async () => {
+    const c = fake(["bridge-https___rustpad_io__", "relay-https___rustpad_io__"]);
+    await syncContentScripts(["https://rustpad.io"], c);
+    expect(c.scripting.unregisterContentScripts).toHaveBeenCalledWith({ ids: ["bridge-https___rustpad_io__", "relay-https___rustpad_io__"] });
+  });
+});
+
+describe("BUILTIN_MATCHES", () => {
+  it("equals the manifest content_scripts matches", () => {
+    const m = JSON.parse(readFileSync("static/manifest.json", "utf8"));
+    const all = new Set(m.content_scripts.flatMap((c: any) => c.matches));
+    expect([...all]).toEqual([...BUILTIN_MATCHES]);
+  });
+  it("isBuiltinPattern", () => {
+    expect(isBuiltinPattern("https://rustpad.io/*")).toBe(true);
+    expect(isBuiltinPattern("https://pad.acme.dev/*")).toBe(false);
   });
 });

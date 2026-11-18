@@ -26,6 +26,25 @@ describe("startBridge", () => {
     expect(postMessage.mock.calls[0][1]).toBe("https://rustpad.io");
   });
 
+  it("a second bridge on the same window is inert (one set of posts)", () => {
+    const a = makeModel("a");
+    const { win, postMessage } = makeWin(makeMonaco([a], a).monaco);
+    const stop1 = startBridge(win);
+    const stop2 = startBridge(win);
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    postMessage.mockClear();
+    a._edit("ab");
+    vi.advanceTimersByTime(750);
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    stop2();
+    a._edit("abc");
+    vi.advanceTimersByTime(750);
+    expect(postMessage).toHaveBeenCalledTimes(2); // stopping the inert one did not stop the live one
+    stop1();
+    expect(startBridge(win)).toBeTypeOf("function"); // marker cleared after stop
+    expect(postMessage).toHaveBeenCalledTimes(3);
+  });
+
   it("debounces content changes to one post after the last change", () => {
     const a = makeModel("a");
     const { win, postMessage } = makeWin(makeMonaco([a], a).monaco);
