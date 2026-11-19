@@ -95,7 +95,7 @@ describe('reviewCode', () => {
             input: buildUserMessage(snap, ctx),
             text: {format: REVIEW_FORMAT},
             reasoning: {effort: 'medium'},
-            max_output_tokens: 16_000,
+            max_output_tokens: 4000,
             store: false,
         });
         expect(r.score).toBe(4.5);
