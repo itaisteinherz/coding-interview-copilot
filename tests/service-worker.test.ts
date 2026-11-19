@@ -1,4 +1,5 @@
 import {
+    afterEach,
     describe,
     expect,
     it,
@@ -7,6 +8,7 @@ import {
 import {createBackground, type PortLike} from '../src/background/service-worker.js';
 import {TabStore} from '../src/background/store.js';
 import {DEFAULT_SETTINGS, originOf, type Settings} from '../src/settings.js';
+import type {ReviewError} from '../src/review/client.js';
 import type {
     PanelToWorker,
     Review,
@@ -248,100 +250,248 @@ describe('service worker', () => {
         });
     });
 
-    describe('auto-analyze', () => {
-        it('fires after autoIdleMs only when on and version differs', async () => {
-            const {bg, rc, live} = setup({autoAnalyze: true, autoIdleMs: 5000});
-            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
-            expect(live()).toHaveLength(1);
-            expect(live()[0].ms).toBe(5000);
-            live()[0].cb();
+    describe('auto-analyze (throttled: at most one start per 5 s per tab)', () => {
+        // Real timers of the worker (setTimeout/Date.now) run on vitest's fake clock; setImmediate stays real for flush().
+        type Rc = (s: Snapshot) => Promise<Review | ReviewError>;
+        const code = (versionId: number, text: string): Snapshot => ({
+            code: text, language: 'python', versionId, capturedAt: 0,
+        });
+        const reviewOf = (s: Snapshot): Review => ({...review(s.versionId), reviewedCode: s.code});
+        function clock(settings: Partial<Settings> = {}, impl: Rc = async s => reviewOf(s)) {
+            vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'Date']});
+            vi.setSystemTime(0);
+            const cfg: Settings = {
+                ...DEFAULT_SETTINGS, autoAnalyze: true, apiKeys: {'https://api.openai.com': 'k'}, ...settings,
+            };
+            const starts: Array<{at: number; code: string}> = [];
+            let running = 0;
+            let maxRunning = 0;
+            const rc = vi.fn(async (s: Snapshot) => {
+                starts.push({at: Date.now(), code: s.code});
+                running++;
+                maxRunning = Math.max(maxRunning, running);
+                try {
+                    return await impl(s);
+                } finally {
+                    running--;
+                }
+            });
+            const store = new TabStore();
+            const bg = createBackground({store, getSettings: async () => cfg, reviewCode: rc});
+            const edit = async (v: number, text: string, tabId = 1) => bg.onRelayMessage({kind: 'snapshot', snapshot: code(v, text)}, tabId);
+            const advance = async (ms: number) => {
+                await vi.advanceTimersByTimeAsync(ms);
+                await flush();
+            };
+
+            const change = async (patch: Partial<Settings>) => {
+                const before = {...cfg};
+                Object.assign(cfg, patch);
+                await bg.onSettingsChanged(before, {...cfg});
+                await flush();
+            };
+
+            return {
+                bg, store, rc, starts, edit, advance, change, maxRunning: () => maxRunning,
+            };
+        }
+
+        const slow = (ms: number): Rc => async s => new Promise(resolve => {
+            setTimeout(() => {
+                resolve(reviewOf(s));
+            }, ms);
+        });
+
+        afterEach(() => {
+            vi.useRealTimers();
+        });
+
+        it('reproduces the report: typing with short pauses for a minute now gets reviews every 5 s, not none', async () => {
+            const {starts, edit, advance} = clock();
+            for (let i = 1; i <= 20; i++) { // A snapshot every 3 s, as the bridge posts them while the candidate types
+                // eslint-disable-next-line no-await-in-loop -- each step happens at its own time, in order
+                await edit(i, `x = ${i}`);
+                // eslint-disable-next-line no-await-in-loop -- same
+                await advance(3000);
+            }
+
+            expect(starts.length).toBeGreaterThanOrEqual(10);
+            expect(starts.at(-1)!.code).toBe('x = 20');
+        });
+
+        it('the first change starts a review right away (no idle wait)', async () => {
+            const {starts, edit} = clock();
+            await edit(1, 'a');
             await flush();
-            expect(rc).toHaveBeenCalledTimes(1);
-            // Same version again: timer fires but nothing to do
-            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
-            live()[0].cb();
-            await flush();
-            expect(rc).toHaveBeenCalledTimes(1);
+            expect(starts).toEqual([{at: 0, code: 'a'}]);
         });
 
-        it('does not schedule when autoAnalyze is off', async () => {
-            const {bg, live} = setup({autoAnalyze: false});
-            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
-            expect(live()).toHaveLength(0);
-        });
-
-        it('a new snapshot resets the timer', async () => {
-            const {bg, timers, live} = setup({autoAnalyze: true});
-            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
-            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(2)}, 1);
-            expect(timers).toHaveLength(2);
-            expect(timers[0].cleared).toBe(true);
-            expect(live()).toHaveLength(1);
-        });
-
-        it('tab removal clears timer', async () => {
-            const {bg, live} = setup({autoAnalyze: true});
-            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
-            bg.onTabRemoved(1);
-            expect(live()).toHaveLength(0);
-        });
-
-        it('turning auto-analyze on in the settings schedules tabs whose code is not reviewed yet', async () => {
+        it('a burst of changes starts at most once per 5 s, the trailing start using the latest code', async () => {
             const {
-                bg, live, change, rc, timers,
-            } = setup({autoAnalyze: false, autoIdleMs: 5000});
-            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
-            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 2);
+                starts, edit, advance, store,
+            } = clock();
+            for (let i = 0; i < 12; i++) { // A change every second, 0..11 s
+                // eslint-disable-next-line no-await-in-loop -- each step happens at its own time, in order
+                await edit(i + 1, `v${i}`);
+                // eslint-disable-next-line no-await-in-loop -- same
+                await advance(1000);
+            }
+
+            await advance(10_000);
+            expect(starts.map(s => s.at)).toEqual([0, 5000, 10_000, 15_000]);
+            // Each start takes the newest code at that moment; the last one is the final code.
+            expect(starts.map(s => s.code)).toEqual(['v0', 'v4', 'v9', 'v11']); // The v5 and v10 edits land just after the 5 s and 10 s starts
+            expect(store.state(1).stale).toBe(false);
+        });
+
+        it('changes during an in-flight review start the next one when it finishes, never two at once', async () => {
+            const {
+                starts, edit, advance, maxRunning,
+            } = clock({}, slow(8000));
+            await edit(1, 'a');
+            await advance(1000);
+            await edit(2, 'b');
+            await advance(1000);
+            await edit(3, 'c');
+            await advance(6000); // First finishes at 8 s (> 5 s after its start): next starts right away
+            expect(starts).toEqual([{at: 0, code: 'a'}, {at: 8000, code: 'c'}]);
+            await advance(20_000);
+            expect(starts).toHaveLength(2);
+            expect(maxRunning()).toBe(1);
+        });
+
+        it('a short in-flight review still keeps the 5 s spacing for the follow-up', async () => {
+            const {starts, edit, advance} = clock({}, slow(2000));
+            await edit(1, 'a');
+            await advance(1000);
+            await edit(2, 'b');
+            await advance(1000); // Finishes at 2 s
+            expect(starts).toHaveLength(1);
+            await advance(2999);
+            expect(starts).toHaveLength(1);
+            await advance(1);
+            expect(starts).toEqual([{at: 0, code: 'a'}, {at: 5000, code: 'b'}]);
+        });
+
+        it('code identical to the reviewed (or in-flight) code is skipped', async () => {
+            const {
+                starts, edit, advance, store,
+            } = clock({}, slow(1000));
+            await edit(1, 'a');
+            await advance(500);
+            await edit(2, 'a'); // New version, same text, while in flight
+            await advance(10_000);
+            await edit(3, 'a'); // And again after it finished
+            await advance(10_000);
+            expect(starts).toHaveLength(1);
+            expect(store.state(1).stale).toBe(false);
+        });
+
+        it('an empty pad is not reviewed', async () => {
+            const {starts, edit, advance} = clock();
+            await edit(1, '  \n');
+            await advance(10_000);
+            expect(starts).toHaveLength(0);
+        });
+
+        it('auto off: changes start nothing and arm no timer', async () => {
+            const {starts, edit, advance} = clock({autoAnalyze: false});
+            await edit(1, 'a');
+            await edit(2, 'b');
+            expect(vi.getTimerCount()).toBe(0);
+            await advance(30_000);
+            expect(starts).toHaveLength(0);
+        });
+
+        it('a manual Analyze counts as a start for the spacing', async () => {
+            const {
+                bg, starts, edit, advance,
+            } = clock();
+            await edit(1, 'a'); // Auto start at 0
+            await advance(3000);
+            await edit(2, 'b'); // Pending until 5 s
             const p = fakePort();
             bg.onPanelConnect(p.port);
-            p.send({kind: 'subscribe', tabId: 2});
-            p.send({kind: 'analyze'});
+            p.send({kind: 'subscribe', tabId: 1});
             await flush();
-            expect(live()).toHaveLength(0);
+            p.send({kind: 'analyze'}); // Manual at 3 s reviews 'b' and cancels the pending start
+            await advance(1000);
+            await edit(3, 'c'); // At 4 s: next auto start no earlier than 3 + 5 = 8 s
+            await advance(3999);
+            expect(starts.map(s => s.at)).toEqual([0, 3000]);
+            await advance(1);
+            expect(starts).toEqual([{at: 0, code: 'a'}, {at: 3000, code: 'b'}, {at: 8000, code: 'c'}]);
+        });
+
+        it('a failed auto review is not retried for the same code; the next change retries', async () => {
+            const {starts, edit, advance} = clock({}, async () => ({kind: 'rate-limit', message: 'slow down'}));
+            await edit(1, 'a');
+            await advance(60_000);
+            expect(starts).toHaveLength(1);
+            await edit(2, 'a'); // Same text again: still backed off
+            await advance(10_000);
+            expect(starts).toHaveLength(1);
+            await edit(3, 'b');
+            await advance(0);
+            expect(starts.map(s => s.code)).toEqual(['a', 'b']);
+            await advance(60_000);
+            expect(starts).toHaveLength(2);
+        });
+
+        it('turning auto-analyze on reviews tabs whose code is not reviewed yet; turning it off cancels pending starts', async () => {
+            const {
+                starts, edit, advance, change,
+            } = clock({autoAnalyze: false});
+            await edit(1, 'a', 1);
+            await edit(1, 'b', 2);
             await change({autoAnalyze: true});
-            expect(live()).toHaveLength(1);
-            expect(live()[0].ms).toBe(5000);
-            live()[0].cb();
-            await flush();
-            expect(rc).toHaveBeenCalledTimes(2);
-            expect(rc.mock.calls[1][0]).toEqual(snap(1));
-            // Unrelated changes and a repeated "on" schedule nothing more
+            expect(starts.map(s => s.code).sort()).toEqual(['a', 'b']);
+            await edit(2, 'a2', 1); // Pending until 5 s
+            await change({autoAnalyze: false});
+            expect(vi.getTimerCount()).toBe(0);
+            await advance(30_000);
+            expect(starts).toHaveLength(2);
+            // Unrelated changes and a repeated "off" start nothing
             await change({model: 'other'});
-            await change({autoAnalyze: true});
-            expect(timers).toHaveLength(1);
+            await change({autoAnalyze: false});
+            expect(starts).toHaveLength(2);
+        });
+
+        it('tab removal clears its pending start', async () => {
+            const {
+                bg, starts, edit, advance,
+            } = clock();
+            await edit(1, 'a');
+            await edit(2, 'b');
+            bg.onTabRemoved(1);
+            await advance(30_000);
+            expect(starts).toHaveLength(1);
+        });
+
+        it('tells the panel whether the change will be reviewed automatically', async () => {
+            let isFailing = false;
+            const {
+                bg, edit, advance, change,
+            } = clock({}, async s => isFailing ? {kind: 'network', message: 'x'} : reviewOf(s));
+            const p = fakePort();
+            bg.onPanelConnect(p.port);
+            p.send({kind: 'subscribe', tabId: 1});
+            await flush();
+            await edit(1, 'a');
+            await flush();
+            expect(p.sent.at(-1)!.state).toMatchObject({stale: false, autoUpdating: false});
+            await edit(2, 'b'); // Pending until 5 s
+            expect(p.sent.at(-1)!.state).toMatchObject({status: 'ready', stale: true, autoUpdating: true});
+            isFailing = true;
+            await advance(5000);
+            expect(p.sent.at(-1)!.state).toMatchObject({status: 'error', stale: true, autoUpdating: false}); // Backed off
+            await change({autoAnalyze: false});
+            await edit(3, 'c');
+            expect(p.sent.at(-1)!.state).toMatchObject({stale: true, autoUpdating: false});
         });
     });
 
     describe('fix round 1', () => {
-        it('re-analyzes a newer version typed during an in-flight analysis', async () => {
-            let release: (r: Review) => void = () => {};
-            const rc = vi.fn(
-                (s: Snapshot) => new Promise<Review>(resolve => {
-                    if (s.versionId === 5) {
-                        release = resolve;
-                    } else {
-                        resolve(review(s.versionId));
-                    }
-                }),
-            );
-            const {bg, timers} = setup({autoAnalyze: true}, rc);
-            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(5)}, 1);
-            timers.at(-1)!.cb();
-            await flush();
-            expect(rc).toHaveBeenCalledTimes(1);
-            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(6)}, 1);
-            timers.at(-1)!.cb(); // Fires mid-flight
-            await flush();
-            release(review(5));
-            await flush();
-            expect(timers).toHaveLength(3);
-            expect(timers[2].cleared).toBe(false);
-            timers[2].cb();
-            await flush();
-            expect(rc).toHaveBeenCalledTimes(2);
-            expect(rc.mock.calls[1][0].versionId).toBe(6);
-        });
-
         it('getSettings rejecting yields an error state, not stuck analyzing', async () => {
             const store = new TabStore();
             const bg = createBackground({
@@ -376,15 +526,6 @@ describe('service worker', () => {
             expect(p.sent).toHaveLength(1);
         });
 
-        it('auto off in the settings cancels every tab\'s timer', async () => {
-            const {bg, live} = setup({autoAnalyze: true});
-            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
-            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 2);
-            expect(live()).toHaveLength(2);
-            await bg.onSettingsChanged({...DEFAULT_SETTINGS, autoAnalyze: true}, {...DEFAULT_SETTINGS, autoAnalyze: false});
-            expect(live()).toHaveLength(0);
-        });
-
         it('tab removed mid-flight is not resurrected, pushed to, or re-reviewed', async () => {
             let release: (r: Review) => void = () => {};
             // eslint-disable-next-line unicorn/prefer-promise-with-resolvers -- tsconfig lib is ES2022, which has no Promise.withResolvers
@@ -396,8 +537,7 @@ describe('service worker', () => {
             const p = fakePort();
             bg.onPanelConnect(p.port);
             p.send({kind: 'subscribe', tabId: 1});
-            p.send({kind: 'analyze'});
-            await flush();
+            await flush(); // Auto-analyze started the review
             bg.onTabRemoved(1);
             const n = p.sent.length;
             release(review(1));

@@ -72,7 +72,7 @@ function toDecorations({reviewedCode, items}: Highlights, model: ModelLike): Dec
  */
 export function startBridge(
     win: Window & {monaco?: MonacoLike},
-    options: {debounceMs?: number} = {},
+    options: {debounceMs?: number; maxWaitMs?: number} = {},
 ): () => void {
     const release = claimOnce(win, '__codingInterviewCopilotBridge');
     if (!release) {
@@ -80,6 +80,7 @@ export function startBridge(
     }
 
     const debounceMs = options.debounceMs ?? 750;
+    const maxWaitMs = options.maxWaitMs ?? 2000;
     const {origin} = win.location;
     let isStopped = false;
     let monaco: MonacoLike | null = null;
@@ -88,6 +89,7 @@ export function startBridge(
     let modelCreatedSub: Disposable | null = null;
     const editorSubs = new Map<EditorLike, Disposable>();
     let debounceTimer: ReturnType<typeof setTimeout> | undefined;
+    let pendingSince: number | undefined; // When the oldest change not yet posted happened
     let reattachTimer: ReturnType<typeof setTimeout> | undefined;
     let pollTimer: ReturnType<typeof setInterval> | undefined;
     let hasGivenUp = false;
@@ -99,6 +101,8 @@ export function startBridge(
     };
 
     const postSnapshot = () => {
+        clearTimeout(debounceTimer);
+        pendingSince = undefined;
         if (!model || model.isDisposed()) {
             return;
         }
@@ -115,9 +119,12 @@ export function startBridge(
         });
     };
 
+    // Debounced, but never held back longer than maxWaitMs, so code typed without a pause still reaches the worker.
     const schedulePost = () => {
         clearTimeout(debounceTimer);
-        debounceTimer = setTimeout(postSnapshot, debounceMs);
+        const t = Date.now();
+        pendingSince ??= t;
+        debounceTimer = setTimeout(postSnapshot, Math.max(0, Math.min(debounceMs, pendingSince + maxWaitMs - t)));
     };
 
     const scheduleReattach = () => {
@@ -185,6 +192,7 @@ export function startBridge(
 
         clearModelSubs();
         clearTimeout(debounceTimer);
+        pendingSince = undefined;
         model = next;
         if (!next) {
             return;

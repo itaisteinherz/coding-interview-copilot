@@ -7,8 +7,10 @@ export type Settings = {
   */
     apiKeys: Record<string, string>;
     model: string;
+    /**
+  Re-review as the candidate types, at most one start per AUTO_SPACING_MS per tab.
+  */
     autoAnalyze: boolean;
-    autoIdleMs: number;
     customOrigins: string[];
     baseUrl: string;
     highlightInEditor: boolean;
@@ -21,11 +23,12 @@ export const PROVIDER_PRESETS = {
     together: {label: 'Together AI', baseUrl: 'https://api.together.ai/v1', model: 'zai-org/GLM-5.3-Flash'},
 } as const;
 
+export const AUTO_SPACING_MS = 5000;
+
 export const DEFAULT_SETTINGS: Settings = {
     apiKeys: {},
     model: 'gpt-6.2-astra',
     autoAnalyze: false,
-    autoIdleMs: 20_000,
     customOrigins: [],
     baseUrl: PROVIDER_PRESETS.openai.baseUrl,
     highlightInEditor: true,
@@ -48,7 +51,8 @@ export function activeApiKey(s: Pick<Settings, 'apiKeys' | 'baseUrl'>): string {
 
 export async function getSettings(): Promise<Settings> {
     const got = await chrome.storage.local.get(KEY);
-    const {apiKey: legacy, ...stored} = (got[KEY] as (Partial<Settings> & {apiKey?: string}) | undefined) ?? {};
+    // AutoIdleMs (the old 20 s idle wait) is gone: dropped here so it is not saved back.
+    const {apiKey: legacy, autoIdleMs: _idle, ...stored} = (got[KEY] as (Partial<Settings> & {apiKey?: string; autoIdleMs?: unknown}) | undefined) ?? {};
     const s: Settings = {...DEFAULT_SETTINGS, ...stored, apiKeys: {...stored.apiKeys}};
     if (!REASONING_EFFORTS.includes(s.reasoningEffort)) {
         s.reasoningEffort = DEFAULT_SETTINGS.reasoningEffort;

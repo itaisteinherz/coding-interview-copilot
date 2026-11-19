@@ -85,6 +85,17 @@ describe('TabStore', () => {
         expect(s.state(1).stale).toBe(true);
     });
 
+    it('a newer version with the reviewed text (an edit undone) is not stale', () => {
+        const s = new TabStore();
+        s.onSnapshot(1, snap(1, 'a'));
+        const a = s.beginAnalysis(1) as {requestId: number};
+        s.finishAnalysis(1, a.requestId, {...review(1), reviewedCode: 'a'});
+        s.onSnapshot(1, snap(3, 'ab'));
+        expect(s.state(1).stale).toBe(true);
+        s.onSnapshot(1, snap(4, 'a'));
+        expect(s.state(1).stale).toBe(false);
+    });
+
     it('error keeps previous review', () => {
         const s = new TabStore();
         s.onSnapshot(1, snap(1));

@@ -673,6 +673,32 @@ describe('alerts, stale banner and dimming', () => {
         expect(r.querySelector('.alert-note')).toBeNull();
     });
 
+    it('with Auto-analyze updating, the stale banner is a passive note with no button', () => {
+        const snapshot = {
+            code: 'x', language: 'js', versionId: 5, capturedAt: 0,
+        };
+        const r = root();
+        render(r, mk({
+            review, snapshot, stale: true, autoUpdating: true,
+        }), {onAnalyze() {}});
+        const banner = r.querySelector('.stale')!;
+        expect(banner.textContent).toBe('Code changed — updating automatically…');
+        expect(banner.querySelector('button')).toBeNull();
+        expect(r.querySelector('.review')!.classList.contains('dimmed')).toBe(true);
+        render(r, mk({
+            status: 'analyzing', review, snapshot, stale: true, autoUpdating: true, progress: {
+                phase: 'sending', reached: ['sending'], phaseStartedAt: 0, startedAt: 0,
+            },
+        }), {onAnalyze() {}});
+        expect(r.querySelector('.stale')!.textContent).toBe('Code changed — updating automatically…');
+        expect(r.querySelector(':scope .stale button')).toBeNull();
+        // Auto on but backed off after a failure (autoUpdating false): the manual prompt comes back
+        render(r, mk({
+            review, snapshot, stale: true, autoUpdating: false,
+        }), {onAnalyze() {}});
+        expect(r.querySelector(':scope .stale button')!.textContent).toBe('Re-analyze');
+    });
+
     it('the stale banner has a Re-analyze button when idle, and the stale review is dimmed', () => {
         const snapshot = {
             code: '', language: 'js', versionId: 5, capturedAt: 0,

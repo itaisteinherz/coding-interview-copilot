@@ -1,4 +1,5 @@
 import {
+    AUTO_SPACING_MS,
     DEFAULT_SETTINGS,
     activeApiKey,
     getSettings,
@@ -13,7 +14,7 @@ import type {
 } from '../shared/types.js';
 import {noop} from '../shared/noop.js';
 import {issueItems} from '../shared/highlights.js';
-import {TabStore, type PersistedTab} from './store.js';
+import {TabStore, isReviewOf, type PersistedTab} from './store.js';
 import {injectIntoOpenTabs, openPadTabIds, syncContentScripts} from './origins.js';
 
 export type PortLike = {
@@ -49,7 +50,10 @@ export function createBackground(deps: Deps) {
     });
     const now = deps.now ?? Date.now;
     const ports = new Map<number, Set<PortLike>>();
-    const timers = new Map<number, unknown>();
+    const timers = new Map<number, unknown>(); // Pending auto-analyze start per tab
+    const lastStart = new Map<number, number>(); // Last review start per tab (auto or manual), for the spacing
+    const failedCode = new Map<number, string>(); // Code whose last review failed: not retried automatically
+    let isAutoOn = false; // Settings.autoAnalyze as last read
 
     const removals = new Map<number, number>(); // Bumped on tab removal so in-flight loads don't resurrect the tab
     const loading = new Map<number, Promise<void>>();
@@ -88,8 +92,22 @@ export function createBackground(deps: Deps) {
         }
     };
 
+    /**
+  Auto-analyze owes this tab a review: its code changed since the review (or has none), is not empty and did not just fail.
+  */
+    function isAutoOwed(tabId: number): boolean {
+        if (!isAutoOn || !store.has(tabId)) {
+            return false;
+        }
+
+        const {snapshot, review} = store.state(tabId);
+        return snapshot !== null && snapshot.code.trim() !== '' && !(review && isReviewOf(review, snapshot)) && failedCode.get(tabId) !== snapshot.code;
+    }
+
+    const panelState = (tabId: number) => ({...store.state(tabId), autoUpdating: isAutoOwed(tabId)});
+
     const push = (tabId: number) => {
-        const state = store.state(tabId);
+        const state = panelState(tabId);
         for (const p of ports.get(tabId) ?? []) {
             p.postMessage({kind: 'state', state});
         }
@@ -148,24 +166,30 @@ export function createBackground(deps: Deps) {
         timers.delete(tabId);
     };
 
-    function schedule(tabId: number, idleMs: number) {
-        timers.set(
-            tabId,
-            setT(() => {
-                timers.delete(tabId);
-                if (!store.has(tabId)) {
-                    return;
-                }
+    /**
+  Throttle with a trailing edge: start now if the last start is AUTO_SPACING_MS old, else once it is; a running review
+  is never joined by a second one (its completion calls this again). The start always takes the latest snapshot.
+  */
+    function considerAuto(tabId: number): void {
+        if (!isAutoOwed(tabId)) {
+            cancelTimer(tabId);
+            return;
+        }
 
-                const st = store.state(tabId);
-                // An in-flight analysis reschedules itself on completion if a newer version exists.
-                if (!st.snapshot || st.status === 'analyzing' || st.review?.reviewedVersionId === st.snapshot.versionId) {
-                    return;
-                }
+        if (store.state(tabId).status === 'analyzing' || timers.has(tabId)) {
+            return;
+        }
 
-                void analyze(tabId);
-            }, idleMs),
-        );
+        const wait = (lastStart.get(tabId) ?? -Infinity) + AUTO_SPACING_MS - now();
+        if (wait <= 0) {
+            void analyze(tabId);
+            return;
+        }
+
+        timers.set(tabId, setT(() => {
+            timers.delete(tabId);
+            considerAuto(tabId);
+        }, wait));
     }
 
     async function analyze(tabId: number): Promise<void> {
@@ -177,11 +201,11 @@ export function createBackground(deps: Deps) {
             return;
         }
 
+        lastStart.set(tabId, now());
         let result;
-        let auto: Settings | null = null;
         try {
             const s = await deps.getSettings();
-            auto = s;
+            isAutoOn = s.autoAnalyze;
             result = await deps.reviewCode(begun.snapshot, begun.ctx, {
                 apiKey: activeApiKey(s),
                 model: s.model,
@@ -202,16 +226,17 @@ export function createBackground(deps: Deps) {
             return;
         }
 
+        if ('kind' in result) {
+            failedCode.set(tabId, begun.snapshot.code); // Back off: no automatic retry until the code changes
+        } else {
+            failedCode.delete(tabId);
+        }
+
         persist(tabId);
+        considerAuto(tabId); // Changes that arrived mid-flight
         push(tabId);
         if (!('kind' in result)) {
             void sendHighlights(tabId);
-        }
-
-        // A newer version arrived mid-flight and its idle timer already fired: pick it up now.
-        const cur = store.state(tabId);
-        if (auto?.autoAnalyze && !timers.has(tabId) && cur.snapshot && cur.snapshot.versionId !== begun.snapshot.versionId) {
-            schedule(tabId, auto.autoIdleMs);
         }
     }
 
@@ -237,21 +262,19 @@ export function createBackground(deps: Deps) {
 
         store.onSnapshot(tabId, message.snapshot);
         persist(tabId);
-        cancelTimer(tabId);
-        push(tabId);
-        let s: Settings;
         try {
-            s = await deps.getSettings();
+            const settings = await deps.getSettings();
+            isAutoOn = settings.autoAnalyze;
         } catch {
-            return;
+            // Keep the last known setting
         }
 
-        if (!s.autoAnalyze || !store.has(tabId)) {
+        if (!store.has(tabId)) {
             return;
-        } // Tab may have been removed while loading
+        } // Tab was removed while settings loaded
 
-        cancelTimer(tabId); // A newer snapshot may have arrived while settings loaded
-        schedule(tabId, s.autoIdleMs);
+        considerAuto(tabId);
+        push(tabId);
     }
 
     async function subscribePanel(port: PortLike, previous: number | null, id: number): Promise<void> {
@@ -276,20 +299,15 @@ export function createBackground(deps: Deps) {
             }
         }
 
-        port.postMessage({kind: 'state', state: store.state(id)});
-        await sendHighlights(id);
-    }
-
-    /**
-  Auto-analyze turned on: tabs whose current code has no review yet get the usual idle timer.
-  */
-    function scheduleUnreviewed(idleMs: number): void {
-        for (const id of store.ids()) {
-            const st = store.state(id);
-            if (!timers.has(id) && st.snapshot && st.status !== 'analyzing' && st.review?.reviewedVersionId !== st.snapshot.versionId) {
-                schedule(id, idleMs);
-            }
+        try {
+            const settings = await deps.getSettings(); // A restarted worker has not read it yet
+            isAutoOn = settings.autoAnalyze;
+        } catch {
+            // Keep the last known setting
         }
+
+        port.postMessage({kind: 'state', state: panelState(id)});
+        await sendHighlights(id);
     }
 
     async function resendHighlights(): Promise<void> {
@@ -310,12 +328,10 @@ export function createBackground(deps: Deps) {
         const before = {...DEFAULT_SETTINGS, ...previous};
         const after = {...DEFAULT_SETTINGS, ...next};
         if (before.autoAnalyze !== after.autoAnalyze) {
-            if (after.autoAnalyze) {
-                scheduleUnreviewed(after.autoIdleMs);
-            } else {
-                for (const id of timers.keys()) {
-                    cancelTimer(id);
-                }
+            isAutoOn = after.autoAnalyze;
+            for (const id of store.ids()) {
+                considerAuto(id); // On: review unreviewed code; off: cancel pending starts
+                push(id);
             }
         }
 
@@ -380,6 +396,8 @@ export function createBackground(deps: Deps) {
         removals.set(tabId, (removals.get(tabId) ?? 0) + 1);
         loading.delete(tabId);
         cancelTimer(tabId);
+        lastStart.delete(tabId);
+        failedCode.delete(tabId);
         ports.delete(tabId);
         store.drop(tabId);
         void deps.removeProblem?.(tabId)?.catch(noop);

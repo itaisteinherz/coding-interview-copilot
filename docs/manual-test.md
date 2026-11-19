@@ -50,7 +50,8 @@ that stops repainting is kept. The review wait times out after 30 s in mock mode
 4. An issue below the fold is clicked and the interviewer's editor scrolls to it; then an issue near the top.
 5. Cut to the candidate's screen: no markings.
 6. The candidate changes `>=` to `>`; the panel shows the "Code changed since this review." banner with a
-   **Re-analyze** button and dims the old review.
+   **Re-analyze** button and dims the old review (Auto-analyze is off in the demo; with it on, the banner reads
+   "Code changed — updating automatically…" with no button and the review re-runs by itself).
 7. Analyze again: the markings update and the usage line adds the session total.
 
 ## What the checklist verifies
@@ -125,6 +126,10 @@ screen, so they are visible to anyone watching a screen share.
   but nothing inspects the cursors and selections the candidate's Rustpad UI draws.
 - Switching the pad language in Rustpad's dropdown after the first snapshot (Review Focus 3): the demo switches the
   language once, before typing, so a mid-session switch still needs a manual look.
+- Auto-analyze: turn it on in the options, open the panel and type continuously in the pad for ~15 s. Reviews start
+  about every 5 s (the first right away), the banner reads "Code changed — updating automatically…" with no button,
+  and the last review is of the final code. While typing without a pause the page posts a snapshot at least every 2 s.
+  Unit-tested with fake timers in `tests/service-worker.test.ts` and `tests/bridge.test.ts`.
 - A real provider's behaviour (rate limits, refusals, slow reasoning models) beyond the live-mode run.
 - Service-worker lifetime: reviews and snapshots are mirrored to `chrome.storage.session` and restored when Chrome
   restarts the worker (unit-tested with a simulated restart); the panel pings every 20 s to keep the worker alive, and

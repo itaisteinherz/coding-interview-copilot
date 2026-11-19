@@ -401,6 +401,12 @@ function renderAlert(state: PanelState & {error: ReviewError}, options: RenderOp
 
 function renderStale(state: PanelState, options: RenderOptions): HTMLElement {
     const banner = element('div', 'stale');
+    if (state.autoUpdating) {
+        // Auto-analyze reviews the change by itself: nothing to approve.
+        banner.append(element('span', undefined, 'Code changed — updating automatically…'));
+        return banner;
+    }
+
     banner.append(element('span', undefined, 'Code changed since this review.'));
     if (state.status === 'analyzing') {
         banner.append(element('span', 'muted', 'Updating…'));
