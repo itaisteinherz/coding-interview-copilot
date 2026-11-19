@@ -9,6 +9,7 @@ import {
     BUILTIN_MATCHES,
     injectIntoOpenTabs,
     isBuiltinPattern,
+    openPadTabIds,
     syncContentScripts,
     toMatchPattern,
 } from '../src/background/origins.js';
@@ -137,5 +138,17 @@ describe('injectIntoOpenTabs', () => {
         const c = fakeTabs([4, 9], () => true, [4]);
         await injectIntoOpenTabs([], c);
         expect(c.calls.map(x => x.tabId)).toEqual([9, 9]);
+    });
+});
+
+describe('openPadTabIds', () => {
+    it('returns ids of open tabs on rustpad.io plus granted custom origins', async () => {
+        const query = vi.fn(async (_q: {url: string[]}) => [{id: 3}, {}, {id: 8}]);
+        const c = {
+            tabs: {query},
+            permissions: {contains: vi.fn(async ({origins}: {origins: string[]}) => origins[0].includes('yes'))},
+        };
+        await expect(openPadTabIds(['https://yes.dev', 'https://no.dev'], c)).resolves.toEqual([3, 8]);
+        expect(query).toHaveBeenCalledWith({url: ['https://rustpad.io/*', 'https://yes.dev/*']});
     });
 });

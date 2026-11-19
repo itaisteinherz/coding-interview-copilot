@@ -542,6 +542,71 @@ describe('service worker', () => {
             }
         });
 
+        it('set-highlights also reaches open pad tabs the worker does not know (after a restart)', async () => {
+            const store = new TabStore();
+            const cfg: Settings = {...DEFAULT_SETTINGS};
+            const sendToTab = vi.fn(async (tabId: number, _m: WorkerToTab) => {
+                if (tabId === 12) {
+                    throw new Error('Could not establish connection. Receiving end does not exist.');
+                }
+            });
+            const persisted = {
+                snapshot: snap(1), noEditor: false, review: withIssues(1), error: null,
+            };
+            const bg = createBackground({
+                store,
+                getSettings: async () => cfg,
+                saveSettings: vi.fn(async (p: Partial<Settings>) => {
+                    Object.assign(cfg, p);
+                }),
+                reviewCode: vi.fn(),
+                sendToTab,
+                loadTab: async tabId => (tabId === 11 ? persisted : undefined),
+                queryPadTabs: async () => [5, 11, 12],
+            });
+            const p = fakePort();
+            bg.onPanelConnect(p.port);
+            p.send({kind: 'subscribe', tabId: 5});
+            await flush();
+            sendToTab.mockClear();
+            p.send({kind: 'set-highlights', enabled: false});
+            await flush();
+            const byTab = new Map(sendToTab.mock.calls.map(([id, m]) => [id, m]));
+            expect([...byTab.keys()].sort((a, b) => a - b)).toEqual([5, 11, 12]);
+            expect(sendToTab).toHaveBeenCalledTimes(3);
+            expect(byTab.get(11)).toEqual({
+                kind: 'highlights', reviewedCode: 'code', reviewedAt: 42, items: [],
+            });
+            sendToTab.mockClear();
+            p.send({kind: 'set-highlights', enabled: true});
+            await flush();
+            expect(sendToTab).toHaveBeenCalledWith(11, {
+                kind: 'highlights', reviewedCode: 'code', reviewedAt: 42, items,
+            });
+        });
+
+        it('set-highlights still reaches known tabs when querying open tabs fails', async () => {
+            const t = await analyzeTab(ok());
+            const bg = createBackground({
+                store: t.store,
+                getSettings: async () => t.cfg,
+                saveSettings: vi.fn(async () => {}),
+                reviewCode: vi.fn(),
+                sendToTab: t.sendToTab,
+                async queryPadTabs() {
+                    throw new Error('no tabs permission');
+                },
+            });
+            const p = fakePort();
+            bg.onPanelConnect(p.port);
+            p.send({kind: 'subscribe', tabId: 5});
+            await flush();
+            t.sendToTab.mockClear();
+            p.send({kind: 'set-highlights', enabled: false});
+            await flush();
+            expect(t.sendToTab.mock.calls.map(c => c[0])).toEqual([5]);
+        });
+
         it('forwards reveal to the subscribed tab, tagged with the review the worker holds', async () => {
             const t = await analyzeTab(ok());
             t.p.send({kind: 'analyze'});

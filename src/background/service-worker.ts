@@ -14,7 +14,7 @@ import type {
 import {noop} from '../shared/noop.js';
 import {issueItems} from '../shared/highlights.js';
 import {TabStore, type PersistedTab} from './store.js';
-import {injectIntoOpenTabs, syncContentScripts} from './origins.js';
+import {injectIntoOpenTabs, openPadTabIds, syncContentScripts} from './origins.js';
 
 export type PortLike = {
     postMessage(m: WorkerToPanel): void;
@@ -28,6 +28,8 @@ export type Deps = {
     saveSettings: (p: Partial<Settings>) => Promise<void>;
     reviewCode: typeof reviewCode;
     sendToTab?: (tabId: number, m: WorkerToTab) => Promise<void>;
+    // Open Rustpad tabs (rustpad.io + granted custom origins), including ones this worker has not seen since it started.
+    queryPadTabs?: () => Promise<number[]>;
     now?: () => number;
     setTimeout?: (cb: () => void, ms: number) => unknown;
     clearTimeout?: (h: unknown) => void;
@@ -286,7 +288,13 @@ export function createBackground(deps: Deps) {
 
     async function setHighlights(isEnabled: boolean): Promise<void> {
         await deps.saveSettings({highlightInEditor: isEnabled});
-        await Promise.all(store.ids().map(async id => sendHighlights(id)));
+        // After a worker restart the store only knows tabs touched since; open pads may still show markings.
+        const open = await deps.queryPadTabs?.().catch(() => []) ?? [];
+        const ids = new Set([...store.ids(), ...open]);
+        await Promise.all([...ids].map(async id => {
+            await ensureLoaded(id);
+            await sendHighlights(id);
+        }));
     }
 
     function setProblem(tabId: number, text: string): void {
@@ -375,6 +383,10 @@ if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
         reviewCode,
         async sendToTab(tabId, m) {
             await chrome.tabs.sendMessage(tabId, m).catch(noop);
+        },
+        async queryPadTabs() {
+            const settings = await getSettings();
+            return openPadTabIds(settings.customOrigins, chrome);
         },
         async loadProblem(tabId) {
             const items = await chrome.storage.session.get(key(tabId));
