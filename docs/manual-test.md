@@ -67,13 +67,12 @@ that stops repainting is kept. The review wait times out after 30 s in mock mode
 | An issue below the fold existed and clicking it scrolled the editor to it | Click-to-jump really scrolls. |
 | No `cic-` decorations, `.cic-line`/`.cic-bar` or highlight style in the candidate's pad | The candidate sees nothing. |
 | Out-of-date badge after the candidate's edit; second review rendered; session total; markings match the second review | Re-analysis. |
-| Video composed; GIF 10 to 20 s and at most 5 MB | Outputs. |
+| Video composed; GIF 10 to 20 s and at most 10 MB | Outputs. |
 
-## Result of the live run (2026-11-19, Together AI, zai-org/GLM-5.3-Flash, reasoning effort low)
+## Result of the live run (2026-11-19, v0.1.0, rustpad.io, Together AI, zai-org/GLM-5.3-Flash, reasoning effort low)
 
-All 24 checks passed. First review 2.5 / 6 (8 issues, 6 questions, 799 tokens in, 1,054 out with 119 reasoning);
-second review 3 / 6 (938 in, 581 out). Video 58.5 s, GIF 16.9 s and 0.57 MB. The first stepper walked through every
-step including "Thinking"; the second skipped it (no reasoning events streamed).
+All checks passed. First review 2.5 / 6 (9 issues with lines, all highlighted); second review 2 / 6. Pages render at
+2x (`DEMO_SCALE`), so the video is 2920x1608 (58.1 s) and the GIF is 1280 px wide at 15 fps (16.6 s, 2.0 MB).
 
 The mock run covers the extension, bridge, relay, worker, panel and the Responses API client against a fake provider
 that streams the same event types as a real one (including a reasoning item, so "Thinking" shows).

@@ -46,6 +46,8 @@ const MOCK_DELAY_MS = 7000;
 const PAD_W = 1000;
 const PANEL_W = 460;
 const PANE_H = 720;
+// Pages render at this device pixel ratio, so the video and GIF stay sharp (DEMO_SCALE=1 for the old size).
+const SCALE = Number(process.env.DEMO_SCALE ?? 2);
 const STRIP_H = 84;
 mkdirSync(out, {recursive: true});
 // Start clean: stale recordings or results from an earlier run must not be mistaken for this run's output.
@@ -427,7 +429,7 @@ try {
             left: 0, top: 0, width: PAD_W, height: PANE_H + 120,
         },
     });
-    await padA.setViewport({width: PAD_W, height: PANE_H});
+    await padA.setViewport({width: PAD_W, height: PANE_H, deviceScaleFactor: SCALE});
     await padA.goto(pad, {waitUntil: 'networkidle2', timeout: 60_000});
     await padA.waitForSelector('.monaco-editor', {timeout: 30_000});
 
@@ -443,7 +445,7 @@ try {
 
     B = await launch(temporaryB, false);
     const padB = await B.newPage();
-    await padB.setViewport({width: PAD_W, height: PANE_H});
+    await padB.setViewport({width: PAD_W, height: PANE_H, deviceScaleFactor: SCALE});
     await padB.goto(pad, {waitUntil: 'networkidle2', timeout: 60_000});
     await padB.waitForSelector('.monaco-editor', {timeout: 30_000});
     // Candidate-local editor options (never synced): no auto-closing or auto-indent, so the typed text is exactly CODE.
@@ -456,7 +458,7 @@ try {
             left: PAD_W + 20, top: 0, width: PANEL_W, height: PANE_H + 120,
         },
     });
-    await panel.setViewport({width: PANEL_W, height: PANE_H});
+    await panel.setViewport({width: PANEL_W, height: PANE_H, deviceScaleFactor: SCALE});
     await panel.goto(`chrome-extension://${id}/sidepanel.html?tab=${tabId}`);
     await sleep(1500);
 
@@ -727,15 +729,15 @@ if (lists.length === 3 && lists.every(Boolean) && marks.end) {
     const inputs = lists.flatMap(list => ['-f', 'concat', '-safe', '0', '-i', list]);
     const shown = candidateShown.map(([a, b]) => `between(t,${a.toFixed(2)},${b.toFixed(2)})`).join('+');
     const graph = [
-        `[0:v]setpts=PTS-STARTPTS,fps=30,scale=${PAD_W}:${PANE_H},setsar=1[c]`,
-        `[1:v]setpts=PTS-STARTPTS,fps=30,scale=${PAD_W}:${PANE_H},setsar=1[i]`,
-        `[2:v]setpts=PTS-STARTPTS,fps=30,scale=${PANEL_W}:${PANE_H},setsar=1[p]`,
+        `[0:v]setpts=PTS-STARTPTS,fps=30,scale=${PAD_W * SCALE}:${PANE_H * SCALE}:flags=lanczos,setsar=1[c]`,
+        `[1:v]setpts=PTS-STARTPTS,fps=30,scale=${PAD_W * SCALE}:${PANE_H * SCALE}:flags=lanczos,setsar=1[i]`,
+        `[2:v]setpts=PTS-STARTPTS,fps=30,scale=${PANEL_W * SCALE}:${PANE_H * SCALE}:flags=lanczos,setsar=1[p]`,
         `[i][c]overlay=0:0:enable='${shown}'[l]`,
-        `[l][p]hstack=inputs=2,pad=${W}:${H}:0:${STRIP_H}:color=0x111111,split=${segs.length}${segs.map((_, n) => `[s${n}]`).join('')}`,
+        `[l][p]hstack=inputs=2,pad=${W * SCALE}:${H * SCALE}:0:${STRIP_H * SCALE}:color=0x111111,split=${segs.length}${segs.map((_, n) => `[s${n}]`).join('')}`,
         ...segs.map(([a, b, speed], n) => `[s${n}]trim=start=${a.toFixed(3)}:end=${b.toFixed(3)},setpts=(PTS-STARTPTS)/${speed}[v${n}]`),
         `${segs.map((_, n) => `[v${n}]`).join('')}concat=n=${segs.length}:v=1:a=0,fps=30,subtitles=${assFile}:fontsdir=${path.dirname(FONT)},format=yuv420p[v]`,
     ].join(';');
-    const encoding = ['-r', '30', '-c:v', 'libx264', '-preset', 'medium', '-crf', '23', '-pix_fmt', 'yuv420p', '-movflags', '+faststart'];
+    const encoding = ['-r', '30', '-c:v', 'libx264', '-preset', 'slow', '-crf', '18', '-pix_fmt', 'yuv420p', '-movflags', '+faststart'];
     const r = spawnSync(FFMPEG, ['-y', '-loglevel', 'error', ...inputs, '-filter_complex', graph, '-map', '[v]', ...encoding, video], {encoding: 'utf8'});
     if (r.status === 0) {
         const still = (name, t) => spawnSync(FFMPEG, ['-y', '-loglevel', 'error', '-ss', vt(t).toFixed(2), '-i', video, '-frames:v', '1', path.join(out, `still-${name}.png`)]);
@@ -753,13 +755,13 @@ if (lists.length === 3 && lists.every(Boolean) && marks.end) {
         // The README GIF: Analyze -> progress -> review with highlights -> click an issue -> the editor jumps.
         const gifEnd = vt(marks.jumpBack - 0.2);
         const gifStart = Math.max(vt(marks.analyze1) - 0.5, gifEnd - 20);
-        const palette = 'fps=10,scale=900:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[pal];[b][pal]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle';
+        const palette = 'fps=15,scale=1280:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=256:stats_mode=diff[pal];[b][pal]paletteuse=dither=sierra2_4a:diff_mode=rectangle';
         const gifArgs = ['-ss', gifStart.toFixed(2), '-t', (gifEnd - gifStart).toFixed(2), '-i', video, '-filter_complex', palette, '-loop', '0'];
         const g = spawnSync(FFMPEG, ['-y', '-loglevel', 'error', ...gifArgs, gif], {encoding: 'utf8'});
         state.gifSeconds = Number((gifEnd - gifStart).toFixed(1));
         state.gifBytes = existsSync(gif) ? statSync(gif).size : 0;
-        const isGifOk = g.status === 0 && state.gifBytes > 0 && state.gifBytes <= 5_000_000 && state.gifSeconds >= 10 && state.gifSeconds <= 20;
-        check('GIF made (10-20 s, at most 5 MB)', isGifOk, `${state.gifSeconds} s, ${(state.gifBytes / 1e6).toFixed(2)} MB`);
+        const isGifOk = g.status === 0 && state.gifBytes > 0 && state.gifBytes <= 10_000_000 && state.gifSeconds >= 10 && state.gifSeconds <= 20;
+        check('GIF made (10-20 s, at most 10 MB)', isGifOk, `${state.gifSeconds} s, ${(state.gifBytes / 1e6).toFixed(2)} MB`);
     } else {
         check('video composed', false, redact(r.stderr).split('\n', 1)[0]);
     }
