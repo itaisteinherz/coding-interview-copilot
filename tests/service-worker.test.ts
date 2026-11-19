@@ -96,7 +96,9 @@ describe('service worker', () => {
         p.send({kind: 'set-problem', text: 'prob'});
         p.send({kind: 'analyze'});
         await flush();
-        expect(rc).toHaveBeenCalledWith(snap(3), {problem: 'prob', previousQuestions: []}, {apiKey: 'k', model: 'm1', baseUrl: 'https://api.together.ai/v1'});
+        expect(rc).toHaveBeenCalledWith(snap(3), {problem: 'prob', previousQuestions: []}, {
+            apiKey: 'k', model: 'm1', baseUrl: 'https://api.together.ai/v1', onPhase: expect.any(Function),
+        });
         const states = p.sent.map(m => m.state.status);
         expect(states).toContain('analyzing');
         expect(p.sent.at(-1)!.state.review?.reviewedVersionId).toBe(3);
@@ -388,5 +390,49 @@ describe('service worker', () => {
             expect(store.has(3)).toBe(false);
             expect(rc).toHaveBeenCalledTimes(1);
         });
+    });
+
+    it('clears a stored error before the review resolves', async () => {
+        let resolve!: (r: Review) => void;
+        // eslint-disable-next-line unicorn/prefer-promise-with-resolvers -- lib is ES2022
+        const pending = new Promise<Review>(r => {
+            resolve = r;
+        });
+        const rc = vi.fn()
+            .mockResolvedValueOnce({kind: 'no-key', message: 'no key'})
+            .mockReturnValueOnce(pending);
+        const {bg} = setup({}, rc as never);
+        await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
+        const p = fakePort();
+        bg.onPanelConnect(p.port);
+        p.send({kind: 'subscribe', tabId: 1});
+        p.send({kind: 'analyze'});
+        await flush();
+        expect(p.sent.at(-1)!.state.error?.kind).toBe('no-key');
+        p.send({kind: 'analyze'});
+        await flush();
+        const last = p.sent.at(-1)!.state;
+        expect(last.status).toBe('analyzing');
+        expect(last.error).toBeNull();
+        resolve(review(1));
+        await flush();
+    });
+
+    it('pushes state for each reported phase', async () => {
+        const rc = vi.fn(async (s: Snapshot, _c: unknown, o: {onPhase?: (p: 'sending' | 'thinking') => void}) => {
+            o.onPhase?.('sending');
+            o.onPhase?.('thinking');
+            return review(s.versionId);
+        });
+        const {bg} = setup({}, rc as never);
+        await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
+        const p = fakePort();
+        bg.onPanelConnect(p.port);
+        p.send({kind: 'subscribe', tabId: 1});
+        p.send({kind: 'analyze'});
+        await flush();
+        const phases = p.sent.map(m => m.state.progress?.phase);
+        expect(phases).toContain('thinking');
+        expect(p.sent.find(m => m.state.progress?.phase === 'thinking')!.state.progress!.reached).toEqual(['sending', 'thinking']);
     });
 });

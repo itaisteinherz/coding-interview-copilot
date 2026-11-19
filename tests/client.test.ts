@@ -27,8 +27,26 @@ const parsed = {
 };
 // ReviewCode streams (bytes keep arriving, so MV3 does not kill the worker on a slow reasoning model);
 // the fake's "parse" stands in for the stream's final parsed response.
-const mk = (parse: (...a: any[]) => any) =>
-    ({responses: {stream: (...a: any[]) => ({finalResponse: async () => parse(...a)})}}) as unknown as OpenAI;
+const mk = (parse: (...a: any[]) => any, events: object[] = []) =>
+    ({
+        responses: {
+            stream(...a: any[]) {
+                let handler: (event: object) => void = () => {};
+                return {
+                    on(_name: string, fn: (event: object) => void) {
+                        handler = fn;
+                    },
+                    async finalResponse() {
+                        for (const event of events) {
+                            handler(event);
+                        }
+
+                        return parse(...a);
+                    },
+                };
+            },
+        },
+    }) as unknown as OpenAI;
 const sse = (events: object[]) =>
     new Response(events.map((event: any) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''), {
         status: 200,
@@ -40,6 +58,32 @@ const ok = (extra: object = {}) => ({
 const isError = (r: Review | ReviewError): r is ReviewError => 'kind' in r;
 
 describe('reviewCode', () => {
+    it('reports phases from stream events', async () => {
+        const phases: string[] = [];
+        const events = [
+            {type: 'response.created'},
+            {type: 'response.reasoning_summary_text.delta'},
+            {type: 'response.output_text.delta'},
+        ];
+        await reviewCode(snap, ctx, {
+            ...options, onPhase(p) {
+                phases.push(p);
+            },
+        }, mk(async () => ok(), events));
+        expect(phases).toEqual(['sending', 'started', 'thinking', 'writing', 'checking']);
+    });
+
+    it('reports phases for a text-only stream', async () => {
+        const phases: string[] = [];
+        const events = [{type: 'response.output_text.delta'}];
+        await reviewCode(snap, ctx, {
+            ...options, onPhase(p) {
+                phases.push(p);
+            },
+        }, mk(async () => ok(), events));
+        expect(phases).toEqual(['sending', 'writing', 'checking']);
+    });
+
     it('sends the exact request and stamps/normalizes the result', async () => {
         const parse = vi.fn().mockResolvedValue(ok());
         const r = (await reviewCode(snap, ctx, options, mk(parse))) as Review;
