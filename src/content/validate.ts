@@ -9,7 +9,7 @@ export function isBridgeMessage(x: unknown): x is BridgeMessage {
     }
 
     const m = x as Record<string, unknown>;
-    if (m.source !== 'rustpad-copilot-bridge') {
+    if (m.source !== 'coding-interview-copilot-bridge') {
         return false;
     }
 

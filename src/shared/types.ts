@@ -15,8 +15,8 @@ export type Review = {
     servedBy: string;
 };
 export type BridgeMessage =
-    | {source: 'rustpad-copilot-bridge'; type: 'snapshot'; snapshot: Snapshot}
-    | {source: 'rustpad-copilot-bridge'; type: 'no-editor'};
+    | {source: 'coding-interview-copilot-bridge'; type: 'snapshot'; snapshot: Snapshot}
+    | {source: 'coding-interview-copilot-bridge'; type: 'no-editor'};
 export type RelayMessage = {kind: 'snapshot'; snapshot: Snapshot} | {kind: 'no-editor'};
 
 export type PanelState = {

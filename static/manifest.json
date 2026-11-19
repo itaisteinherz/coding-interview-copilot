@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "Rustpad Interview Copilot",
+  "name": "Coding Interview Copilot",
   "version": "0.1.0",
   "minimum_chrome_version": "116",
   "permissions": ["sidePanel", "storage", "scripting"],

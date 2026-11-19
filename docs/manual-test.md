@@ -22,7 +22,7 @@ TOGETHER_API_KEY=... node scripts/demo.mjs
 ```
 
 Needs `/usr/bin/chromium`, ffmpeg at `$HOME/.local/ffmpeg/ffmpeg`, and internet access to rustpad.io.
-Output goes to `demo-output/` (gitignored): `rustpad-copilot-demo.mp4` (H.264, yuv420p, 30 fps, candidate pad left, panel right,
+Output goes to `demo-output/` (gitignored): `coding-interview-copilot-demo.mp4` (H.264, yuv420p, 30 fps, candidate pad left, panel right,
 captions from DejaVu Sans via libass), `still-*.png`, `result.json` (marks + checklist). Exit code is non-zero if any check fails.
 The review wait times out after 30 s in mock mode and 120 s in live mode.
 

@@ -8,7 +8,7 @@ import {isBridgeMessage} from './validate.js';
  the extension. Returns a function that stops it.
  */
 export function startRelay(win: Window, send: (message: RelayMessage) => Promise<unknown> | void): () => void {
-    const release = claimOnce(win, '__rustpadCopilotRelay');
+    const release = claimOnce(win, '__codingInterviewCopilotRelay');
     if (!release) {
         return noop;
     }

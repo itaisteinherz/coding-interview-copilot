@@ -47,6 +47,6 @@ jobs:
         if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ github.event_name == 'pull_request' && format('rustpad-interview-copilot-pr{0}-{1}', github.event.number, github.event.pull_request.head.sha) || format('rustpad-interview-copilot-{0}', github.sha) }}
+          name: ${{ github.event_name == 'pull_request' && format('coding-interview-copilot-pr{0}-{1}', github.event.number, github.event.pull_request.head.sha) || format('coding-interview-copilot-{0}', github.sha) }}
           path: dist/
           if-no-files-found: error

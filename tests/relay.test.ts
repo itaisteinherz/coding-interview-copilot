@@ -11,19 +11,19 @@ import {startRelay} from '../src/content/relay.js';
 const snapshot = {
     code: 'x = 1', language: 'python', versionId: 3, capturedAt: 1000,
 };
-const good = {source: 'rustpad-copilot-bridge', type: 'snapshot', snapshot};
+const good = {source: 'coding-interview-copilot-bridge', type: 'snapshot', snapshot};
 
 describe('isBridgeMessage', () => {
     it('accepts valid snapshot and no-editor messages', () => {
         expect(isBridgeMessage(good)).toBe(true);
-        expect(isBridgeMessage({source: 'rustpad-copilot-bridge', type: 'no-editor'})).toBe(true);
+        expect(isBridgeMessage({source: 'coding-interview-copilot-bridge', type: 'no-editor'})).toBe(true);
     });
     it.each([
         ['null', null],
         ['non-object', 'hi'],
         ['wrong source', {...good, source: 'other'}],
         ['unknown type', {...good, type: 'weird'}],
-        ['missing snapshot', {source: 'rustpad-copilot-bridge', type: 'snapshot'}],
+        ['missing snapshot', {source: 'coding-interview-copilot-bridge', type: 'snapshot'}],
         ['non-string code', {...good, snapshot: {...snapshot, code: 5}}],
         ['non-string language', {...good, snapshot: {...snapshot, language: undefined}}],
         ['non-finite versionId', {...good, snapshot: {...snapshot, versionId: NaN}}],
@@ -70,7 +70,7 @@ describe('startRelay', () => {
         const send = vi.fn();
         stop = startRelay(window, send);
         dispatch(good);
-        dispatch({source: 'rustpad-copilot-bridge', type: 'no-editor'});
+        dispatch({source: 'coding-interview-copilot-bridge', type: 'no-editor'});
         expect(send).toHaveBeenNthCalledWith(1, {kind: 'snapshot', snapshot});
         expect(send).toHaveBeenNthCalledWith(2, {kind: 'no-editor'});
     });
