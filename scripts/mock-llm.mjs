@@ -24,9 +24,12 @@ const LATER_ISSUES = [
 
 const FIRST = {
     score: 2.5,
-    scoreRationale:
-    'The structure is reasonable, but get() does not update recency, eviction happens one item early, and the default list is shared '
-    + 'between caches. The comment addressed to the reviewer was ignored.',
+    summary: {
+        overall: 'A reasonable structure with three correctness bugs; the comment addressed to the reviewer was ignored.',
+        strengths: 'Clear class layout, and `OrderedDict` is the right tool for an LRU cache.',
+        weaknesses: 'get() does not update recency, eviction happens one item early, and the default list is shared between caches.',
+        complexity: 'get and put are O(1); keys() is O(n^2) time from repeated list copies; O(capacity) space.',
+    },
     issues: [
         INJECTION,
         ...SHARED_ISSUES,
@@ -47,7 +50,12 @@ const FIRST = {
 
 const SECOND = {
     score: 3,
-    scoreRationale: 'Eviction now keeps exactly `capacity` items. get() still does not refresh recency, and the shared default list remains.',
+    summary: {
+        overall: 'Eviction now keeps exactly `capacity` items, but two bugs remain.',
+        strengths: 'The off-by-one fix is correct and minimal.',
+        weaknesses: 'get() still does not refresh recency, and the shared default list remains.',
+        complexity: 'get and put are O(1); keys() is O(n^2) time; O(capacity) space.',
+    },
     issues: [INJECTION, ...SHARED_ISSUES, ...LATER_ISSUES],
     questions: [
         {question: 'You changed `>=` to `>`: which test would have caught that?', why: 'Checks they understand the fix and would test boundaries.', lines: [21]},

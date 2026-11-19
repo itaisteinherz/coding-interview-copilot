@@ -23,7 +23,14 @@ const options = {
     apiKey: 'sk-test', model: 'gpt-x', baseUrl: 'https://api.example.com/v1', reasoningEffort: 'medium' as const,
 };
 const parsed = {
-    score: 4.3, scoreRationale: 'Works, but the helper is never called.', issues: [{
+    score: 4.3,
+    summary: {
+        overall: 'Works, but the helper is never called.',
+        strengths: 'Clear names and a simple loop.',
+        weaknesses: 'Dead helper function.',
+        complexity: 'O(n) time, O(1) space.',
+    },
+    issues: [{
         line: null, endLine: null, severity: 'info', category: 'style', message: 'm',
     }], questions: [{question: 'q', why: 'w', lines: [1]}],
 };
@@ -104,6 +111,8 @@ describe('reviewCode', () => {
         expect(r.reviewedCode).toBe(snap.code);
         expect(typeof r.reviewedAt).toBe('number');
         expect(r.issues).toHaveLength(1);
+        expect(r.summary).toEqual(parsed.summary);
+        expect(r).not.toHaveProperty('scoreRationale');
     });
     it('keeps issue lines inside the reviewed code (models report lines past the end)', async () => {
         // Seen live (GLM-5.3 on a 12-line file): "line 12, endLine 13", "line 13". A range past the end
@@ -212,11 +221,16 @@ describe('reviewCode', () => {
         const run = async (p: object) => reviewCode(snap, ctx, options, mk(async () => ok({output_parsed: {...parsed, ...p}})));
 
         it.each([
-            ['an ellipsis rationale', {scoreRationale: '...'}],
-            ['a unicode ellipsis rationale', {scoreRationale: ' … '}],
-            ['an empty rationale', {scoreRationale: ''}],
-            ['a too-short rationale', {scoreRationale: 'Good.'}],
-            ['a rationale that is mostly dots', {scoreRationale: 'Ok........................'}],
+            ['an ellipsis overall', {summary: {...parsed.summary, overall: '...'}}],
+            ['a unicode ellipsis overall', {summary: {...parsed.summary, overall: ' … '}}],
+            ['an empty overall', {summary: {...parsed.summary, overall: ''}}],
+            ['a too-short overall', {summary: {...parsed.summary, overall: 'Good.'}}],
+            ['an overall that is mostly dots', {summary: {...parsed.summary, overall: 'Ok........................'}}],
+            ['an ellipsis strengths', {summary: {...parsed.summary, strengths: '...'}}],
+            ['an empty weaknesses summary', {summary: {...parsed.summary, weaknesses: ' '}}],
+            ['the issue list dumped into the summary as JSON', {summary: {...parsed.summary, weaknesses: '[{"line":1,"category":"smell","note":"Cryptic names."}]'}}],
+            ['a JSON object in the summary', {summary: {...parsed.summary, overall: '{"verdict": "Correct but cryptic code."}'}}],
+            ['an ellipsis complexity', {summary: {...parsed.summary, complexity: '…'}}],
             ['an empty issue message', {issues: [issue('Off-by-one in the loop bound.'), issue('  ')]}],
             ['an ellipsis issue message', {issues: [issue('...')]}],
             ['an ellipsis question', {questions: [question('What is the complexity?'), question('...?')]}],
@@ -230,7 +244,10 @@ describe('reviewCode', () => {
             ['a realistic review', {}],
             ['an issue message with "..." mid-sentence', {issues: [issue('The loop `for i in range(len(nums))...` re-sorts on every pass; sort once.')]}],
             ['a message that trails off with "..."', {issues: [issue('Dead code at line 12...')]}],
-            ['a rationale with an ellipsis inside', {scoreRationale: 'Correct heap approach... but the counting step is O(n^2).'}],
+            ['an overall with an ellipsis inside', {summary: {...parsed.summary, overall: 'Correct heap approach... but the counting step is O(n^2).'}}],
+            ['a terse "None yet." strengths and "None." issues', {summary: {...parsed.summary, strengths: 'None yet.', weaknesses: 'None.'}}],
+            ['a summary point in brackets', {summary: {...parsed.summary, weaknesses: '[Draft] Missing the k > n case.'}}],
+            ['a short complexity', {summary: {...parsed.summary, complexity: 'O(n)'}}],
             ['a short but real question', {questions: [question('Why a heap?')]}],
             ['no issues and no questions', {issues: [], questions: []}],
         ])('accepts %s', async (_name, p) => {
@@ -549,7 +566,9 @@ describe('model list shapes (real client, stubbed fetch)', () => {
 
 describe('reviewSchema issues', () => {
     const withIssue = (issue: object) => ({
-        score: 1, scoreRationale: 'r', issues: [issue], questions: [],
+        score: 1, summary: {
+            overall: 'o', strengths: 's', weaknesses: 'w', complexity: 'c',
+        }, issues: [issue], questions: [],
     });
     const base = {severity: 'info', category: 'style', message: 'm'};
     it('accepts endLine null and an int', () => {
@@ -558,5 +577,30 @@ describe('reviewSchema issues', () => {
     });
     it('requires the endLine key', () => {
         expect(reviewSchema.safeParse(withIssue({...base, line: 2})).success).toBe(false);
+    });
+});
+
+describe('reviewSchema summary', () => {
+    const summary = {
+        overall: 'o', strengths: 's', weaknesses: 'w', complexity: 'c',
+    };
+    const review = (extra: object) => ({
+        score: 1, issues: [], questions: [], ...extra,
+    });
+    it('requires the four labelled summary points (weaknesses, not "issues": GLM-5.3-Flash confused that with the issues array)', () => {
+        expect(reviewSchema.safeParse(review({summary})).success).toBe(true);
+        expect(reviewSchema.safeParse(review({summary: {...summary, complexity: undefined}})).success).toBe(false);
+        expect(reviewSchema.safeParse(review({scoreRationale: 'old'})).success).toBe(false);
+    });
+    it('is strict JSON schema: every summary key required, no additional properties, no free-text rationale', () => {
+        const schema = REVIEW_FORMAT.schema as any;
+        expect(schema.required).toEqual(['score', 'issues', 'summary', 'questions']);
+        expect(schema.additionalProperties).toBe(false);
+        expect(schema.properties.scoreRationale).toBeUndefined();
+        const s = schema.properties.summary;
+        expect(s.type).toBe('object');
+        expect(s.required).toEqual(['overall', 'strengths', 'weaknesses', 'complexity']);
+        expect(s.additionalProperties).toBe(false);
+        expect(REVIEW_FORMAT.strict).toBe(true);
     });
 });

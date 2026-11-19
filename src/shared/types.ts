@@ -6,9 +6,17 @@ export type IssueCategory = 'syntax' | 'bug' | 'smell' | 'complexity' | 'style' 
 export type Issue = {line: number | null; endLine: number | null; severity: Severity; category: IssueCategory; message: string};
 export type Question = {question: string; why: string; lines: number[]};
 export type Usage = {input: number; cached: number; output: number; reasoning: number};
+/**
+The labelled points at the top of a review, one short sentence each.
+*/
+export type ReviewSummary = {overall: string; strengths: string; weaknesses: string; complexity: string};
 export type Review = {
     score: number;
-    scoreRationale: string;
+    summary?: ReviewSummary;
+    /**
+    Free-text summary of reviews persisted before `summary` existed; new reviews do not set it.
+    */
+    scoreRationale?: string;
     issues: Issue[];
     questions: Question[];
     reviewedCode: string;

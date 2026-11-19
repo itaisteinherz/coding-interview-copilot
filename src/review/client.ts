@@ -5,6 +5,7 @@ import type {
     Issue,
     Phase,
     Review,
+    ReviewSummary,
     Snapshot,
     Usage,
 } from '../shared/types.js';
@@ -161,21 +162,23 @@ function isTransientNotFound(error: unknown): boolean {
     return error instanceof OpenAI.NotFoundError && error.code !== 'model_not_found' && !/<html|model/iu.test(error.message);
 }
 
-const MIN_RATIONALE_CHARS = 15;
+const MIN_OVERALL_CHARS = 15;
 const hasNoWords = (t: string): boolean => !/[\p{Letter}\p{Number}]/u.test(t);
+// Seen live on GLM-5.3-Flash: the issue list serialized into a summary point.
+const isJsonLike = (t: string): boolean => /^\s*[[{]\s*["[{]/u.test(t);
 
 /**
  Spots schema-valid but useless output, seen live on GLM-5.3 with the strict schema (3 of 12 runs):
- a rationale of "...", questions of "...?". Deliberately narrow so a real review is never rejected:
- a text only counts as junk when it has no letters or digits at all; the rationale must also be at
- least a short sentence and not mostly dots.
+ a summary of "...", questions of "...?", an issue list written as JSON into a summary point. Deliberately narrow so a real review is never rejected:
+ a text only counts as junk when it has no letters or digits at all; the overall point must also be at
+ least a short sentence and not mostly dots. The other points may be terse ("None yet.", "O(n)").
  */
-function isDegenerate(p: {scoreRationale: string; issues: Array<{message: string}>; questions: Array<{question: string}>}): boolean {
-    const rationale = p.scoreRationale.trim();
-    const dots = rationale.replaceAll(/[^.…]/gu, '').length;
-    return rationale.length < MIN_RATIONALE_CHARS
-        || hasNoWords(rationale)
-        || dots * 2 >= rationale.replaceAll(/\s/gu, '').length
+function isDegenerate(p: {summary: ReviewSummary; issues: Array<{message: string}>; questions: Array<{question: string}>}): boolean {
+    const overall = p.summary.overall.trim();
+    const dots = overall.replaceAll(/[^.…]/gu, '').length;
+    return overall.length < MIN_OVERALL_CHARS
+        || dots * 2 >= overall.replaceAll(/\s/gu, '').length
+        || Object.values(p.summary).some(t => hasNoWords(t) || isJsonLike(t))
         || p.issues.some(i => hasNoWords(i.message))
         || p.questions.some(q => hasNoWords(q.question));
 }
@@ -272,7 +275,7 @@ export async function reviewCode(
     const usage = mapUsage(response.usage);
     return {
         score: normalizeScore(p.score),
-        scoreRationale: p.scoreRationale,
+        summary: p.summary,
         issues: clampIssueLines(p.issues, s.code.split('\n').length),
         questions: p.questions,
         reviewedCode: s.code,

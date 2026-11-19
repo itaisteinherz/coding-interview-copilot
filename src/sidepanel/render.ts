@@ -4,6 +4,7 @@ import {
     type PanelState,
     type Phase,
     type Review,
+    type ReviewSummary,
     type Severity,
     type Usage,
 } from '../shared/types.js';
@@ -318,6 +319,28 @@ function renderQuestions(review: Review, onReveal?: Reveal): HTMLElement[] {
     return [title, ul];
 }
 
+const SUMMARY_LABELS: Array<[keyof ReviewSummary, string]> = [
+    ['overall', 'Overall:'], ['strengths', 'Strengths:'], ['weaknesses', 'Issues:'], ['complexity', 'Complexity:'],
+];
+
+/**
+The labelled summary points; a review persisted before they existed shows its free-text rationale.
+*/
+function renderVerdict(review: Review): HTMLElement {
+    if (!review.summary) {
+        return richText('p', 'rationale', review.scoreRationale ?? '');
+    }
+
+    const ul = element('ul', 'verdict');
+    for (const [key, label] of SUMMARY_LABELS) {
+        const li = richText('li', undefined, review.summary[key]);
+        li.prepend(element('strong', undefined, label), ' ');
+        ul.append(li);
+    }
+
+    return ul;
+}
+
 function renderReview(state: PanelState & {review: Review}, collapsed: Set<string>, onReveal?: Reveal): HTMLElement {
     const {review} = state;
     const isDimmed = state.stale || state.status === 'analyzing' || state.error !== null;
@@ -326,7 +349,7 @@ function renderReview(state: PanelState & {review: Review}, collapsed: Set<strin
     const band = bandOf(review.score);
     const scoreLine = element('div', 'score-line');
     scoreLine.append(element('span', 'score', `${review.score} / 6`), element('span', `band ${band}`, capitalize(band)));
-    wrap.append(scoreLine, renderSummary(review, wrap), richText('p', 'rationale', review.scoreRationale));
+    wrap.append(scoreLine, renderSummary(review, wrap), renderVerdict(review));
     if (review.usage) {
         const line = element('div', 'meta usage', usageText(review.usage, state.totalUsage));
         line.title = usageTitle(review.usage, state.totalUsage);

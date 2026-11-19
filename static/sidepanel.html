@@ -49,7 +49,7 @@
   .alert-note { margin-top: 8px !important; font-size: 12px; }
   .stale { display: flex; justify-content: space-between; align-items: center; column-gap: 8px; margin: 8px 0; padding: 4px 4px 4px 8px; font-size: 12px; border-radius: 6px; border: 1px solid var(--warning); color: var(--warning); }
   .stale button.link { flex: none; padding: 2px 4px; font-weight: 600; }
-  .review.dimmed :is(.score-line, .summary, .rationale, .meta, .issue, summary, h2, ul.questions li) { opacity: .6; }
+  .review.dimmed :is(.score-line, .summary, .rationale, .verdict, .meta, .issue, summary, h2, ul.questions li) { opacity: .6; }
   .review.dimmed .issue:is(:hover, :focus-visible) { opacity: 1; }
   .score-line { display: flex; align-items: baseline; gap: 8px; margin-top: 8px; }
   .score { font-size: 22px; font-weight: 700; }
@@ -59,6 +59,8 @@
   .summary .jump { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; }
   .summary .jump:hover { text-decoration: underline; }
   .rationale { margin: 4px 0; }
+  .verdict { margin: 4px 0; padding-left: 18px; }
+  .verdict li { margin: 2px 0; }
   .issue-group { margin-top: 10px; }
   .issue-group > summary { cursor: pointer; padding: 2px 0; margin-bottom: 2px; }
   .issue-group.error h3 { color: var(--error); }

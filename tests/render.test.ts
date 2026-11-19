@@ -10,7 +10,12 @@ import type {PanelState, Review} from '../src/shared/types.js';
 
 const review: Review = {
     score: 4.5,
-    scoreRationale: 'Solid but untested.',
+    summary: {
+        overall: 'Solid but untested.',
+        strengths: 'Clear `Counter` use.',
+        weaknesses: 'No tests.',
+        complexity: 'O(n log k) time, O(n) space.',
+    },
     issues: [
         {
             line: 3, endLine: null, severity: 'info', category: 'style', message: 'naming',
@@ -76,7 +81,30 @@ describe('render usage line', () => {
 });
 
 describe('render', () => {
-    it('shows score and rationale', () => {
+    it('shows the summary as a bulleted list with bold labels', () => {
+        const r = root();
+        render(r, mk({review}));
+        const items = [...r.querySelectorAll(':scope ul.verdict > li')];
+        expect(items.map(li => li.querySelector('strong')!.textContent)).toEqual(['Overall:', 'Strengths:', 'Issues:', 'Complexity:']);
+        expect(items.map(li => li.textContent)).toEqual([
+            'Overall: Solid but untested.',
+            'Strengths: Clear Counter use.',
+            'Issues: No tests.',
+            'Complexity: O(n log k) time, O(n) space.',
+        ]);
+        expect(items[1].querySelector('code')!.textContent).toBe('Counter');
+        expect(r.querySelector('.rationale')).toBeNull();
+    });
+
+    it('still renders a persisted review that only has scoreRationale', () => {
+        const r = root();
+        const {summary: _, ...old} = review;
+        render(r, mk({review: {...old, scoreRationale: 'Old `free` text.'}}));
+        expect(r.querySelector('p.rationale')!.textContent).toBe('Old free text.');
+        expect(r.querySelector('ul.verdict')).toBeNull();
+    });
+
+    it('shows score and summary', () => {
         const r = root();
         render(r, mk({review}));
         expect(r.textContent).toContain('4.5 / 6');
@@ -185,7 +213,7 @@ describe('render', () => {
     it('renders model output as text, not HTML', () => {
         const r = root();
         const bad = '<img src=x onerror=alert(1)>';
-        render(r, mk({review: {...review, scoreRationale: bad, issues: [{...review.issues[0], message: bad}]}}));
+        render(r, mk({review: {...review, summary: {...review.summary!, overall: bad, strengths: bad}, issues: [{...review.issues[0], message: bad}]}}));
         expect(r.querySelector('img')).toBeNull();
         expect(r.textContent).toContain(bad);
     });
@@ -578,13 +606,15 @@ describe('score, summary and code spans', () => {
         render(r, mk({
             review: {
                 ...review,
-                scoreRationale: 'Uses `a<b>` well',
+                summary: {
+                    overall: 'Uses `a<b>` well', strengths: 's', weaknesses: 'w', complexity: 'c',
+                },
                 issues: [{...review.issues[0], message: 'Mutable default `history=[]` and `x`'}],
                 questions: [{question: 'Why `dict`?', why: 'Checks `O(1)`', lines: []}],
             },
         }));
         expect([...r.querySelectorAll('code')].map(c => c.textContent)).toEqual(['a<b>', 'history=[]', 'x', 'dict', 'O(1)']);
-        expect(r.querySelector('.rationale')!.textContent).toBe('Uses a<b> well');
+        expect(r.querySelector(':scope ul.verdict li')!.textContent).toBe('Overall: Uses a<b> well');
         expect(r.querySelector('b')).toBeNull();
         expect(r.querySelector('.msg')!.textContent).toBe('Mutable default history=[] and x style');
     });
