@@ -18,7 +18,11 @@
   .row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
   .row input, .row select { flex: 1; }
   .custom-model { margin-top: 8px; } [hidden] { display: none !important; }
-  .msg { min-height: 1.4em; margin: 6px 0 0; color: var(--muted); }
+  .msg { margin: 6px 0 0; color: var(--muted); } .msg:empty { display: none; }
+  .row .msg { margin: 0; }
+  input[readonly] { background: var(--chip); color: var(--muted); }
+  .provider-group { padding: 4px 12px 12px; border: 1px solid var(--border); border-radius: 8px; }
+  .provider-group label:first-child { margin-top: 8px; }
   .msg.error { color: var(--error); } .msg.ok { color: var(--ok); }
   ul { list-style: none; padding: 0; margin: 8px 0; }
   li { display: flex; justify-content: space-between; align-items: center; padding: 4px 0; border-bottom: 1px solid var(--border); }
@@ -32,28 +36,36 @@
         <h1>Coding Interview Copilot</h1>
 
         <h2>Provider</h2>
-        <label for="provider">Provider</label>
-        <select id="provider">
-            <option value="openai">OpenAI</option>
-            <option value="together">Together AI</option>
-            <option value="custom">Custom</option>
-        </select>
-        <label for="baseUrl">Base URL</label>
-        <input
-            id="baseUrl"
-            type="text"
-            autocomplete="off"
-            spellcheck="false"
-        >
-        <!-- eslint-disable-next-line @html-eslint/require-content -- status line filled at runtime by setMessage() -->
-        <p id="baseUrlMsg" class="msg"></p>
+        <div class="provider-group">
+            <label for="provider">Provider</label>
+            <select id="provider">
+                <option value="openai">OpenAI</option>
+                <option value="together">Together AI</option>
+                <option value="custom">Custom</option>
+            </select>
+            <label for="baseUrl">Base URL</label>
+            <input
+                id="baseUrl"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+            >
+            <!-- eslint-disable-next-line @html-eslint/require-content -- status line filled at runtime by setMessage() -->
+            <p id="baseUrlMsg" class="msg"></p>
+        </div>
         <label for="apiKey">API key</label>
-        <input
-            id="apiKey"
-            type="password"
-            autocomplete="off"
-            spellcheck="false"
-        >
+        <div class="row">
+            <input
+                id="apiKey"
+                type="password"
+                autocomplete="off"
+                placeholder="Paste your provider API key"
+                spellcheck="false"
+            >
+            <button id="test" type="button">Test key</button>
+        </div>
+        <!-- eslint-disable-next-line @html-eslint/require-content -- status line filled at runtime by setMessage() -->
+        <p id="testMsg" class="msg"></p>
         <label for="model">Model</label>
         <div class="row">
             <select id="model"></select>
@@ -78,10 +90,6 @@
             <option value="high">High</option>
         </select>
         <p class="hint">Lower is faster and cheaper; higher may catch subtler issues.</p>
-        <div class="row">
-            <button id="test" type="button">Test key</button>
-            <span id="testMsg" class="msg"></span>
-        </div>
         <p class="hint">The provider must support the OpenAI Responses API. Your key is stored only in this browser.</p>
 
         <h2>Review</h2>
