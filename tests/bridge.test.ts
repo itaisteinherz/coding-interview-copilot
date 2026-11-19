@@ -583,6 +583,190 @@ describe('bridge highlights', () => {
     });
 });
 
+describe('bridge hover', () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+    });
+    afterEach(() => vi.useRealTimers());
+
+    const hover = (start: unknown, end: unknown, reviewedAt: unknown = 1) => ({
+        source: relay, type: 'hover', reviewedAt, start, end,
+    });
+    const unhover = (reviewedAt: unknown = 1) => ({
+        source: relay, type: 'hover', reviewedAt, start: null,
+    });
+    const isActive = (d: any) => String(d.options.className).includes('cic-active');
+    // The hover's own collection: the one whose sets carry the active class (never mixed with issue decorations).
+    const hoverOf = (m: ReturnType<typeof makeMonaco>) => {
+        const found = m.collections.filter(c => c.set.mock.calls.some(call => (call[0] as any[]).some(d => isActive(d))));
+        expect(found.length).toBeLessThanOrEqual(1);
+        expect(found.every(c => c.set.mock.calls.every(call => (call[0] as any[]).every(d => isActive(d))))).toBe(true);
+        return found.at(0);
+    };
+
+    // What the hover collection shows now: its last set, or nothing if a clear came after it.
+    const shown = (m: ReturnType<typeof makeMonaco>) => {
+        const c = hoverOf(m);
+        if (!c) {
+            return null;
+        }
+
+        const lastSetAt = c.set.mock.invocationCallOrder.at(-1) ?? -1;
+        const lastClearAt = c.clear.mock.invocationCallOrder.at(-1) ?? -1;
+        return lastClearAt > lastSetAt ? [] : c.set.mock.calls.at(-1)![0] as any[];
+    };
+
+    it('adds one stronger, whole-line decoration in its own collection, in the issue colour', () => {
+        const {m, deliver} = setup();
+        deliver(highlights(CODE, [item(2, 3), item(5, 5, {severity: 'error'})]));
+        const issueSets = m.collections[0].set.mock.calls.length;
+        deliver(hover(5, 5));
+        expect(m.collections).toHaveLength(2);
+        expect(m.collections[0].set.mock.calls).toHaveLength(issueSets); // Issue decorations untouched
+        expect(m.collections[0].clear).not.toHaveBeenCalled();
+        expect(shown(m)).toEqual([{
+            range: {
+                startLineNumber: 5, startColumn: 1, endLineNumber: 5, endColumn: 1,
+            },
+            options: {
+                isWholeLine: true,
+                className: 'cic-active cic-error',
+                linesDecorationsClassName: 'cic-bar-active cic-error',
+            },
+        }]);
+        deliver(hover(2, 3));
+        expect(lines(shown(m)!)).toEqual([[2, 3]]);
+        expect(shown(m)![0].options.className).toBe('cic-active cic-warning');
+        expect(m.collections).toHaveLength(2); // Reused
+    });
+
+    it('a range that is no issue (a question line chip) gets the neutral colour; integrity its own', () => {
+        const {m, deliver} = setup();
+        deliver(highlights(CODE, [item(1, 1, {severity: 'info', category: 'integrity'})]));
+        deliver(hover(4, 4));
+        expect(shown(m)![0].options.className).toBe('cic-active cic-ref');
+        deliver(hover(1, 1));
+        expect(shown(m)![0].options.className).toBe('cic-active cic-integrity');
+    });
+
+    it('works for a review with no issues (question chips only)', () => {
+        const {m, deliver} = setup();
+        deliver(highlights(CODE, []));
+        deliver(hover(2, 2));
+        expect(lines(shown(m)!)).toEqual([[2, 2]]);
+    });
+
+    it('a clear removes it, whatever review it names', () => {
+        const {m, deliver} = setup();
+        deliver(highlights(CODE, [item(2, 3)]));
+        deliver(hover(2, 3));
+        deliver(unhover(99));
+        expect(shown(m)).toEqual([]);
+    });
+
+    it('maps the range onto the live text', () => {
+        const {a, m, deliver} = setup();
+        deliver(highlights(CODE, [item(3, 4)]));
+        a._edit('x\ny\n' + CODE);
+        deliver(hover(3, 4));
+        expect(lines(shown(m)!)).toEqual([[5, 6]]);
+    });
+
+    it('a hover on an edited or unmappable range shows nothing', () => {
+        const {a, m, deliver} = setup();
+        deliver(highlights(CODE, [item(2, 3)]));
+        deliver(hover(4, 4));
+        a._edit('a\nb\nC\nd\ne');
+        deliver(hover(2, 3));
+        expect(shown(m)).toEqual([]);
+        deliver(hover(4, 99));
+        expect(shown(m)).toEqual([]);
+    });
+
+    it('ignores a hover for another review, before any highlights, or with invalid lines', () => {
+        const {m, deliver} = setup();
+        deliver(hover(2, 3));
+        deliver(highlights(CODE, [item(2, 3)], 1));
+        deliver(hover(2, 3, 2));
+        deliver(hover(2, 3, '1'));
+        deliver(hover(0, 1));
+        deliver(hover(1.5, 2));
+        deliver(hover(3, 2));
+        deliver(hover('1', 2));
+        deliver(hover(1, undefined));
+        deliver({source: relay, type: 'hover', reviewedAt: 1});
+        expect(hoverOf(m)).toBeUndefined();
+    });
+
+    it('ignores a hover from another window or origin', () => {
+        const {m, deliver} = setup();
+        deliver(highlights(CODE, [item(2, 3)]));
+        deliver(hover(2, 3), {source: {}});
+        deliver(hover(2, 3), {origin: 'https://evil.example'});
+        expect(hoverOf(m)).toBeUndefined();
+    });
+
+    it('new highlights for another review clear it; the same review keeps it', () => {
+        const {m, deliver} = setup();
+        deliver(highlights(CODE, [item(2, 3)], 1));
+        deliver(hover(2, 3));
+        deliver(highlights(CODE, [item(2, 3)], 1)); // Re-sent on subscribe/hello
+        expect(lines(shown(m)!)).toEqual([[2, 3]]);
+        deliver(highlights(CODE, [item(2, 3)], 2));
+        expect(shown(m)).toEqual([]);
+        deliver(hover(2, 3, 1)); // The old review is gone
+        expect(shown(m)).toEqual([]);
+    });
+
+    it('highlights turned off (empty items) clear it', () => {
+        const {m, deliver} = setup();
+        deliver(highlights(CODE, [item(2, 3)], 1));
+        deliver(hover(2, 3));
+        deliver(highlights(CODE, [], 1));
+        expect(shown(m)).toEqual([]);
+    });
+
+    it('follows the model into a new editor model, and clears on stop', () => {
+        const a = makeModel(CODE);
+        const m = makeMonaco([a], a);
+        const w = makeWin(m.monaco);
+        const stop = startBridge(w.win);
+        w.deliver(highlights(CODE, [item(2, 2)]));
+        w.deliver(hover(2, 2));
+        const b = makeModel('new\n' + CODE);
+        m.fireCreate(b);
+        m.setEditorModel(b);
+        expect(lines(shown(m)!)).toEqual([[3, 3]]);
+        stop();
+        expect(shown(m)).toEqual([]);
+    });
+
+    it('never scrolls, moves the cursor, focuses or calls a mutator (fake throws MUTATION)', () => {
+        const {a, m, deliver} = setup();
+        deliver(highlights(CODE, [item(1, 2)]));
+        m.editorCalls.length = 0;
+        expect(() => {
+            deliver(hover(1, 2));
+            a._edit('z\n' + CODE);
+            deliver(hover(1, 2));
+            deliver(unhover());
+            deliver(hover(1, 2));
+            vi.advanceTimersByTime(2000);
+        }).not.toThrow();
+        expect(m.editor.revealLinesInCenterIfOutsideViewport).not.toHaveBeenCalled();
+        expect(new Set(m.editorCalls)).toEqual(new Set(['getModel', 'createDecorationsCollection']));
+    });
+
+    it('posts nothing to the page for a hover', () => {
+        const {deliver, postMessage} = setup();
+        deliver(highlights(CODE, [item(1, 2)]));
+        postMessage.mockClear();
+        deliver(hover(1, 2));
+        deliver(unhover());
+        expect(postMessage).not.toHaveBeenCalled();
+    });
+});
+
 describe('ensureStyle', () => {
     it('adds one <style> to the head, however often it is called', () => {
         const doc = document.implementation.createHTMLDocument('pad');
@@ -604,5 +788,26 @@ describe('ensureStyle', () => {
         expect(css).toContain('.cic-bar.cic-info { background-color: rgb(100, 116, 139); }');
         expect(css).toContain('.monaco-editor.vs-dark .cic-line.cic-error { background-color: rgba(220, 38, 38, 0.24); }');
         expect(css).toMatch(/\.cic-bar \{[^}]*height: calc\(100% - 2px\) !important;[^}]*margin-top: 1px/u);
+    });
+
+    it('styles the hovered line clearly stronger than an issue tint, in light and dark', () => {
+        const doc = document.implementation.createHTMLDocument('pad');
+        ensureStyle(doc);
+        const css = doc.querySelector('style')!.textContent;
+        const alpha = (selector: string) => {
+            const at = css.indexOf(`${selector} { background-color: rgba(`);
+            expect(at, selector).toBeGreaterThanOrEqual(0);
+            const rule = css.slice(at, css.indexOf('}', at));
+            return Number(/, (?<alpha>[\d.]+)\);/u.exec(rule)?.groups?.alpha);
+        };
+
+        for (const kind of ['error', 'warning', 'info', 'integrity']) {
+            expect(alpha(`.cic-active.cic-${kind}`)).toBeGreaterThanOrEqual(2 * alpha(`.cic-line.cic-${kind}`));
+            expect(alpha(`.monaco-editor.vs-dark .cic-active.cic-${kind}`)).toBeGreaterThanOrEqual(1.5 * alpha(`.monaco-editor.vs-dark .cic-line.cic-${kind}`));
+            expect(css).toContain(`.cic-bar-active.cic-${kind} {`);
+        }
+
+        expect(alpha('.cic-active.cic-ref')).toBeGreaterThan(0);
+        expect(css).toMatch(/\.cic-active\.cic-error \{[^}]*box-shadow: inset/u);
     });
 });

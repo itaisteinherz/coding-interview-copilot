@@ -109,9 +109,46 @@ const rangeText = (start: number, end: number) => (end > start ? `L${start}–${
 const revealTitle = (start: number, end: number) => `Show ${rangeText(start, end)} in editor`;
 
 /**
-Makes `node` reveal `start..end` in the editor on click, Enter or Space (Space doesn't scroll the panel).
+Keyboard focus only: a row focused by a click shouldn't stay highlighted once the pointer leaves it.
 */
-function makeRevealing(node: HTMLElement, start: number, end: number, onReveal: Reveal): void {
+function isKeyboardFocus(node: HTMLElement): boolean {
+    try {
+        return node.matches(':focus-visible');
+    } catch {
+        return true; // Selector unsupported: treat any focus as keyboard focus
+    }
+}
+
+/**
+Reports `start..end` to `onHover` while the pointer is over `node` or it has keyboard focus (null when that ends).
+*/
+function makeHovering(node: HTMLElement, start: number, end: number, onHover: Hover): void {
+    const lines = {start, end};
+    node.addEventListener('mouseenter', () => {
+        onHover('pointer', lines);
+    });
+    node.addEventListener('mouseleave', () => {
+        onHover('pointer', null);
+    });
+    node.addEventListener('focus', () => {
+        if (isKeyboardFocus(node)) {
+            onHover('focus', lines);
+        }
+    });
+    node.addEventListener('blur', () => {
+        onHover('focus', null);
+    });
+}
+
+/**
+Makes `node` reveal `start..end` in the editor on click, Enter or Space (Space doesn't scroll the panel),
+and highlight it there while hovered or focused.
+*/
+function makeRevealing(node: HTMLElement, start: number, end: number, {onReveal, onHover}: Jump): void {
+    if (onHover) {
+        makeHovering(node, start, end, onHover);
+    }
+
     const reveal = () => {
         onReveal(start, end);
     };
@@ -128,7 +165,7 @@ function makeRevealing(node: HTMLElement, start: number, end: number, onReveal: 
     });
 }
 
-function renderIssueRow(i: Issue, kind: Kind, onReveal?: Reveal): HTMLElement {
+function renderIssueRow(i: Issue, kind: Kind, jump?: Jump): HTMLElement {
     const row = element('div', `issue sev-${kind}`);
     const end = i.line === null ? null : Math.max(i.endLine ?? i.line, i.line);
     row.append(element('span', 'line', i.line === null ? '—' : rangeText(i.line, end!)));
@@ -139,16 +176,16 @@ function renderIssueRow(i: Issue, kind: Kind, onReveal?: Reveal): HTMLElement {
     }
 
     row.append(message);
-    if (onReveal && i.line !== null) {
+    if (jump && i.line !== null) {
         row.setAttribute('role', 'button');
         row.tabIndex = 0;
-        makeRevealing(row, i.line, end!, onReveal);
+        makeRevealing(row, i.line, end!, jump);
     }
 
     return row;
 }
 
-function renderIssues(issues: Issue[], collapsed: Set<string>, onReveal?: Reveal): HTMLElement | null {
+function renderIssues(issues: Issue[], collapsed: Set<string>, jump?: Jump): HTMLElement | null {
     if (issues.length === 0) {
         return null;
     }
@@ -165,7 +202,7 @@ function renderIssues(issues: Issue[], collapsed: Set<string>, onReveal?: Reveal
         g.open = !collapsed.has(kind);
         const summary = element('summary');
         summary.append(element('h3', undefined, `${KIND_LABEL[kind]} (${list.length})`));
-        g.append(summary, ...list.map(i => renderIssueRow(i, kind, onReveal)));
+        g.append(summary, ...list.map(i => renderIssueRow(i, kind, jump)));
         wrap.append(g);
     }
 
@@ -288,7 +325,7 @@ function renderSummary(review: Review, wrap: HTMLElement): HTMLElement {
 
 const shortTime = (at: number) => new Date(at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
 
-function renderQuestions(review: Review, onReveal?: Reveal): HTMLElement[] {
+function renderQuestions(review: Review, jump?: Jump): HTMLElement[] {
     if (review.questions.length === 0) {
         return [];
     }
@@ -302,11 +339,11 @@ function renderQuestions(review: Review, onReveal?: Reveal): HTMLElement[] {
         const valid = (q.lines ?? []).filter(n => Number.isSafeInteger(n) && n >= 1);
         const lines = [...new Set(valid)].sort((a, b) => a - b);
         for (const line of lines) {
-            const tag = onReveal ? 'button' : 'span';
+            const tag = jump ? 'button' : 'span';
             const ref = element(tag, 'ref', `L${line}`);
-            if (onReveal && ref instanceof HTMLButtonElement) {
+            if (jump && ref instanceof HTMLButtonElement) {
                 ref.type = 'button';
-                makeRevealing(ref, line, line, onReveal);
+                makeRevealing(ref, line, line, jump);
             }
 
             why.append(' ', ref);
@@ -341,7 +378,7 @@ function renderVerdict(review: Review): HTMLElement {
     return ul;
 }
 
-function renderReview(state: PanelState & {review: Review}, collapsed: Set<string>, onReveal?: Reveal): HTMLElement {
+function renderReview(state: PanelState & {review: Review}, collapsed: Set<string>, jump?: Jump): HTMLElement {
     const {review} = state;
     const isDimmed = state.stale || state.status === 'analyzing' || state.error !== null;
     const wrap = element('div', isDimmed ? 'review dimmed' : 'review');
@@ -360,13 +397,13 @@ function renderReview(state: PanelState & {review: Review}, collapsed: Set<strin
     meta.title = `${review.servedBy} · reviewed version v${review.reviewedVersionId}`;
     wrap.append(meta);
     // A review persisted before highlights existed has no reviewedCode: nothing to map its lines onto.
-    const reveal = typeof review.reviewedCode === 'string' ? onReveal : undefined;
-    const issues = renderIssues(review.issues, collapsed, reveal);
+    const lines = typeof review.reviewedCode === 'string' ? jump : undefined;
+    const issues = renderIssues(review.issues, collapsed, lines);
     if (issues) {
         wrap.append(issues);
     }
 
-    wrap.append(...renderQuestions(review, reveal));
+    wrap.append(...renderQuestions(review, lines));
     return wrap;
 }
 
@@ -423,7 +460,14 @@ function renderStale(state: PanelState, options: RenderOptions): HTMLElement {
 }
 
 type Reveal = (start: number, end: number) => void;
-export type RenderOptions = {onReveal?: Reveal; onAnalyze?: () => void; onOpenOptions?: () => void};
+type Hover = (source: 'pointer' | 'focus', lines: {start: number; end: number} | null) => void;
+type Jump = {onReveal: Reveal; onHover?: Hover};
+export type RenderOptions = {
+    onReveal?: Reveal;
+    onHover?: Hover;
+    onAnalyze?: () => void;
+    onOpenOptions?: () => void;
+};
 
 const lineCount = (code: string) => code.split('\n').length;
 
@@ -462,7 +506,8 @@ export function render(root: HTMLElement, state: PanelState, options: RenderOpti
     }
 
     if (state.review) {
-        nodes.push(renderReview({...state, review: state.review}, collapsed, options.onReveal));
+        const jump = options.onReveal ? {onReveal: options.onReveal, onHover: options.onHover} : undefined;
+        nodes.push(renderReview({...state, review: state.review}, collapsed, jump));
     }
 
     root.replaceChildren(...nodes);

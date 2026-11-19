@@ -1,5 +1,6 @@
 import type {PanelState} from '../shared/types.js';
 import {PanelConnection, pinnedTabId} from './connection.js';
+import {HoverSender} from './hover.js';
 import {
     announcement,
     render,
@@ -36,9 +37,23 @@ const openOptions = () => {
     void chrome.runtime.openOptionsPage();
 };
 
+// Highlights the hovered/focused row's lines in the editor; the worker clears it if this panel goes away.
+const hover = new HoverSender(lines => {
+    conn.send(lines ? {kind: 'hover', start: lines.start, end: lines.end} : {kind: 'hover', start: null});
+}, {
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout(id) {
+        clearTimeout(id as ReturnType<typeof setTimeout>);
+    },
+});
+let shownReview: number | null = null;
+
 const renderOptions = () => ({
     onReveal(start: number, end: number) {
         conn.send({kind: 'reveal', start, end});
+    },
+    onHover(source: 'pointer' | 'focus', lines: {start: number; end: number} | null) {
+        hover.set(source, lines);
     },
     onAnalyze: analyze,
     onOpenOptions: openOptions,
@@ -46,6 +61,13 @@ const renderOptions = () => ({
 
 function show(state: PanelState): void {
     latest = state;
+    // Another review (or none): its rows are gone, so is any row the pointer was over.
+    const reviewedAt = state.review?.reviewedAt ?? null;
+    if (reviewedAt !== shownReview) {
+        shownReview = reviewedAt;
+        hover.reset();
+    }
+
     render(result, state, renderOptions());
     renderStepper(stepper, state);
     syncControls(controls, state);
