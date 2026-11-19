@@ -68,9 +68,6 @@ function setup(settings: Partial<Settings> = {}, rc = vi.fn(async (s: Snapshot) 
     const bg = createBackground({
         store,
         getSettings: async () => cfg,
-        saveSettings: vi.fn(async (p: Partial<Settings>) => {
-            Object.assign(cfg, p);
-        }),
         reviewCode: rc,
         sendToTab,
         setTimeout(cb, ms) {
@@ -82,8 +79,15 @@ function setup(settings: Partial<Settings> = {}, rc = vi.fn(async (s: Snapshot) 
         },
     });
     const live = () => timers.filter(t => !t.cleared);
+    // What the options page does: write the settings; the worker hears it through storage.onChanged.
+    const change = async (patch: Partial<Settings>) => {
+        const before = {...cfg};
+        Object.assign(cfg, patch);
+        await bg.onSettingsChanged(before, {...cfg});
+    };
+
     return {
-        bg, store, rc, timers, live, cfg, sendToTab,
+        bg, store, rc, timers, live, cfg, sendToTab, change,
     };
 }
 
@@ -147,7 +151,7 @@ describe('service worker', () => {
     it('restores problem from session storage on subscribe', async () => {
         const store = new TabStore();
         const bg = createBackground({
-            store, getSettings: async () => DEFAULT_SETTINGS, async saveSettings() {}, reviewCode: vi.fn() as never,
+            store, getSettings: async () => DEFAULT_SETTINGS, reviewCode: vi.fn() as never,
             loadProblem: async () => 'saved',
         });
         const p = fakePort();
@@ -163,7 +167,7 @@ describe('service worker', () => {
             createBackground({
                 store: new TabStore(),
                 getSettings: async () => ({...DEFAULT_SETTINGS, apiKeys: {'https://api.openai.com': 'k'}}),
-                async saveSettings() {},
+
                 reviewCode: rc,
                 loadTab: async id => data.get(`tab:${id}`) as never,
                 async saveTab(id, rec) {
@@ -275,17 +279,36 @@ describe('service worker', () => {
             expect(live()).toHaveLength(1);
         });
 
-        it('set-auto saves the setting; tab removal clears timer', async () => {
-            const {bg, live, cfg} = setup({autoAnalyze: true});
+        it('tab removal clears timer', async () => {
+            const {bg, live} = setup({autoAnalyze: true});
             await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
             bg.onTabRemoved(1);
             expect(live()).toHaveLength(0);
+        });
+
+        it('turning auto-analyze on in the settings schedules tabs whose code is not reviewed yet', async () => {
+            const {
+                bg, live, change, rc, timers,
+            } = setup({autoAnalyze: false, autoIdleMs: 5000});
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 2);
             const p = fakePort();
             bg.onPanelConnect(p.port);
-            p.send({kind: 'subscribe', tabId: 1});
-            p.send({kind: 'set-auto', enabled: false});
+            p.send({kind: 'subscribe', tabId: 2});
+            p.send({kind: 'analyze'});
             await flush();
-            expect(cfg.autoAnalyze).toBe(false);
+            expect(live()).toHaveLength(0);
+            await change({autoAnalyze: true});
+            expect(live()).toHaveLength(1);
+            expect(live()[0].ms).toBe(5000);
+            live()[0].cb();
+            await flush();
+            expect(rc).toHaveBeenCalledTimes(2);
+            expect(rc.mock.calls[1][0]).toEqual(snap(1));
+            // Unrelated changes and a repeated "on" schedule nothing more
+            await change({model: 'other'});
+            await change({autoAnalyze: true});
+            expect(timers).toHaveLength(1);
         });
     });
 
@@ -326,7 +349,7 @@ describe('service worker', () => {
                 async getSettings() {
                     throw new Error('storage');
                 },
-                async saveSettings() {},
+
                 reviewCode: vi.fn() as never,
             });
             store.onSnapshot(1, snap(1));
@@ -340,7 +363,7 @@ describe('service worker', () => {
 
         it('loadProblem rejecting still posts the initial state', async () => {
             const bg = createBackground({
-                store: new TabStore(), getSettings: async () => DEFAULT_SETTINGS, async saveSettings() {},
+                store: new TabStore(), getSettings: async () => DEFAULT_SETTINGS,
                 reviewCode: vi.fn() as never,
                 async loadProblem() {
                     throw new Error('x');
@@ -353,16 +376,12 @@ describe('service worker', () => {
             expect(p.sent).toHaveLength(1);
         });
 
-        it('auto off cancels every tab\'s timer', async () => {
+        it('auto off in the settings cancels every tab\'s timer', async () => {
             const {bg, live} = setup({autoAnalyze: true});
             await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1);
             await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 2);
             expect(live()).toHaveLength(2);
-            const p = fakePort();
-            bg.onPanelConnect(p.port);
-            p.send({kind: 'subscribe', tabId: 1});
-            p.send({kind: 'set-auto', enabled: false});
-            await flush();
+            await bg.onSettingsChanged({...DEFAULT_SETTINGS, autoAnalyze: true}, {...DEFAULT_SETTINGS, autoAnalyze: false});
             expect(live()).toHaveLength(0);
         });
 
@@ -513,7 +532,6 @@ describe('service worker', () => {
             const bg = createBackground({
                 store,
                 getSettings: async () => ({...DEFAULT_SETTINGS}),
-                saveSettings: vi.fn(async () => {}),
                 reviewCode: vi.fn(),
                 sendToTab,
                 loadTab: async () => ({
@@ -526,15 +544,15 @@ describe('service worker', () => {
             });
         });
 
-        it('set-highlights saves the setting and sends to every tab', async () => {
+        it('turning highlights off in the settings sends to every tab; unrelated changes send nothing', async () => {
             const t = await analyzeTab(ok());
             await t.bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 6);
             t.p.send({kind: 'analyze'});
             await flush();
             t.sendToTab.mockClear();
-            t.p.send({kind: 'set-highlights', enabled: false});
-            await flush();
-            expect(t.cfg.highlightInEditor).toBe(false);
+            await t.change({model: 'other', reasoningEffort: 'high'});
+            expect(t.sendToTab).not.toHaveBeenCalled();
+            await t.change({highlightInEditor: false});
             const targets = t.sendToTab.mock.calls.map(c => c[0]).sort((a, b) => a - b);
             expect(targets).toEqual([5, 6]);
             for (const c of t.sendToTab.mock.calls) {
@@ -542,7 +560,7 @@ describe('service worker', () => {
             }
         });
 
-        it('set-highlights also reaches open pad tabs the worker does not know (after a restart)', async () => {
+        it('a highlights change also reaches open pad tabs the worker does not know (after a restart)', async () => {
             const store = new TabStore();
             const cfg: Settings = {...DEFAULT_SETTINGS};
             const sendToTab = vi.fn(async (tabId: number, _m: WorkerToTab) => {
@@ -556,9 +574,6 @@ describe('service worker', () => {
             const bg = createBackground({
                 store,
                 getSettings: async () => cfg,
-                saveSettings: vi.fn(async (p: Partial<Settings>) => {
-                    Object.assign(cfg, p);
-                }),
                 reviewCode: vi.fn(),
                 sendToTab,
                 loadTab: async tabId => (tabId === 11 ? persisted : undefined),
@@ -569,8 +584,8 @@ describe('service worker', () => {
             p.send({kind: 'subscribe', tabId: 5});
             await flush();
             sendToTab.mockClear();
-            p.send({kind: 'set-highlights', enabled: false});
-            await flush();
+            cfg.highlightInEditor = false;
+            await bg.onSettingsChanged({...cfg, highlightInEditor: true}, {...cfg});
             const byTab = new Map(sendToTab.mock.calls.map(([id, m]) => [id, m]));
             expect([...byTab.keys()].sort((a, b) => a - b)).toEqual([5, 11, 12]);
             expect(sendToTab).toHaveBeenCalledTimes(3);
@@ -578,19 +593,18 @@ describe('service worker', () => {
                 kind: 'highlights', reviewedCode: 'code', reviewedAt: 42, items: [],
             });
             sendToTab.mockClear();
-            p.send({kind: 'set-highlights', enabled: true});
-            await flush();
+            cfg.highlightInEditor = true;
+            await bg.onSettingsChanged({...cfg, highlightInEditor: false}, {...cfg});
             expect(sendToTab).toHaveBeenCalledWith(11, {
                 kind: 'highlights', reviewedCode: 'code', reviewedAt: 42, items,
             });
         });
 
-        it('set-highlights still reaches known tabs when querying open tabs fails', async () => {
+        it('a highlights change still reaches known tabs when querying open tabs fails', async () => {
             const t = await analyzeTab(ok());
             const bg = createBackground({
                 store: t.store,
                 getSettings: async () => t.cfg,
-                saveSettings: vi.fn(async () => {}),
                 reviewCode: vi.fn(),
                 sendToTab: t.sendToTab,
                 async queryPadTabs() {
@@ -602,9 +616,19 @@ describe('service worker', () => {
             p.send({kind: 'subscribe', tabId: 5});
             await flush();
             t.sendToTab.mockClear();
-            p.send({kind: 'set-highlights', enabled: false});
-            await flush();
+            await bg.onSettingsChanged({highlightInEditor: true}, {highlightInEditor: false});
             expect(t.sendToTab.mock.calls.map(c => c[0])).toEqual([5]);
+        });
+
+        it('a first settings save (no old value) is compared against the defaults', async () => {
+            const t = await analyzeTab(ok());
+            t.sendToTab.mockClear();
+            t.cfg.highlightInEditor = false;
+            await t.bg.onSettingsChanged(undefined, {...t.cfg});
+            expect(t.sendToTab).toHaveBeenCalledWith(5, expect.objectContaining({kind: 'highlights', items: []}));
+            t.sendToTab.mockClear();
+            await t.bg.onSettingsChanged(undefined, {highlightInEditor: true});
+            expect(t.sendToTab).not.toHaveBeenCalled();
         });
 
         it('forwards reveal to the subscribed tab, tagged with the review the worker holds', async () => {

@@ -59,8 +59,6 @@ export type PanelToWorker =
     | {kind: 'subscribe'; tabId: number}
     | {kind: 'analyze'}
     | {kind: 'set-problem'; text: string}
-    | {kind: 'set-auto'; enabled: boolean}
     | {kind: 'reveal'; start: number; end: number}
-    | {kind: 'set-highlights'; enabled: boolean}
     | {kind: 'ping'};
 export type WorkerToPanel = {kind: 'state'; state: PanelState};

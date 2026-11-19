@@ -1,7 +1,7 @@
 import {
+    DEFAULT_SETTINGS,
     activeApiKey,
     getSettings,
-    saveSettings,
     type Settings,
 } from '../settings.js';
 import {reviewCode} from '../review/client.js';
@@ -25,7 +25,6 @@ export type PortLike = {
 export type Deps = {
     store: TabStore;
     getSettings: () => Promise<Settings>;
-    saveSettings: (p: Partial<Settings>) => Promise<void>;
     reviewCode: typeof reviewCode;
     sendToTab?: (tabId: number, m: WorkerToTab) => Promise<void>;
     // Open Rustpad tabs (rustpad.io + granted custom origins), including ones this worker has not seen since it started.
@@ -281,17 +280,19 @@ export function createBackground(deps: Deps) {
         await sendHighlights(id);
     }
 
-    async function setAuto(isEnabled: boolean): Promise<void> {
-        await deps.saveSettings({autoAnalyze: isEnabled});
-        if (!isEnabled) {
-            for (const id of timers.keys()) {
-                cancelTimer(id);
+    /**
+  Auto-analyze turned on: tabs whose current code has no review yet get the usual idle timer.
+  */
+    function scheduleUnreviewed(idleMs: number): void {
+        for (const id of store.ids()) {
+            const st = store.state(id);
+            if (!timers.has(id) && st.snapshot && st.status !== 'analyzing' && st.review?.reviewedVersionId !== st.snapshot.versionId) {
+                schedule(id, idleMs);
             }
         }
     }
 
-    async function setHighlights(isEnabled: boolean): Promise<void> {
-        await deps.saveSettings({highlightInEditor: isEnabled});
+    async function resendHighlights(): Promise<void> {
         // After a worker restart the store only knows tabs touched since; open pads may still show markings.
         const open = await deps.queryPadTabs?.().catch(() => []) ?? [];
         const ids = new Set([...store.ids(), ...open]);
@@ -299,6 +300,28 @@ export function createBackground(deps: Deps) {
             await ensureLoaded(id);
             await sendHighlights(id);
         }));
+    }
+
+    /**
+  The options page saves settings straight to storage; the worker reacts to the stored change.
+  Values missing on either side (first save, older records) count as their defaults.
+  */
+    async function onSettingsChanged(previous: Partial<Settings> | undefined, next: Partial<Settings> | undefined): Promise<void> {
+        const before = {...DEFAULT_SETTINGS, ...previous};
+        const after = {...DEFAULT_SETTINGS, ...next};
+        if (before.autoAnalyze !== after.autoAnalyze) {
+            if (after.autoAnalyze) {
+                scheduleUnreviewed(after.autoIdleMs);
+            } else {
+                for (const id of timers.keys()) {
+                    cancelTimer(id);
+                }
+            }
+        }
+
+        if (before.highlightInEditor !== after.highlightInEditor) {
+            await resendHighlights();
+        }
     }
 
     function setProblem(tabId: number, text: string): void {
@@ -319,18 +342,8 @@ export function createBackground(deps: Deps) {
                 break;
             }
 
-            case 'set-auto': {
-                await setAuto(m.enabled);
-                break;
-            }
-
             case 'reveal': {
                 sendReveal(tabId, m.start, m.end);
-                break;
-            }
-
-            case 'set-highlights': {
-                await setHighlights(m.enabled);
                 break;
             }
         }
@@ -373,7 +386,9 @@ export function createBackground(deps: Deps) {
         void deps.removeTab?.(tabId)?.catch(noop);
     }
 
-    return {onRelayMessage, onPanelConnect, onTabRemoved};
+    return {
+        onRelayMessage, onPanelConnect, onTabRemoved, onSettingsChanged,
+    };
 }
 
 // eslint-disable-next-line unicorn/no-optional-chaining-on-undeclared-variable -- the typeof check guards the bare `chrome` reference
@@ -383,7 +398,6 @@ if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
     const bg = createBackground({
         store: new TabStore(),
         getSettings,
-        saveSettings,
         reviewCode,
         async sendToTab(tabId, m) {
             await chrome.tabs.sendMessage(tabId, m).catch(noop);
@@ -432,10 +446,19 @@ if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
     chrome.runtime.onStartup.addListener(() => {
         void sync();
     });
-    chrome.storage.onChanged.addListener((_c, area) => {
-        if (area === 'local') {
-            void sync();
+    chrome.storage.onChanged.addListener((changes, area) => {
+        if (area !== 'local') {
+            return;
         }
+
+        void sync();
+        if (!('settings' in changes)) {
+            return;
+        }
+
+        // Auto-analyze and highlight toggles are saved by the options page; react here.
+        const {oldValue, newValue} = changes.settings;
+        void bg.onSettingsChanged(oldValue as Partial<Settings> | undefined, newValue as Partial<Settings> | undefined).catch(noop);
     });
     chrome.permissions.onRemoved.addListener(() => {
         void sync();

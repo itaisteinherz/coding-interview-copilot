@@ -9,6 +9,7 @@ import {
     REASONING_EFFORTS,
     type ReasoningEffort,
 } from '../settings.js';
+import {bindSettingCheckbox} from './checkboxes.js';
 import {OTHER_MODEL, buildModelOptions} from './models.js';
 
 const $ = <T extends HTMLElement>(id: string) => document.querySelector<T>(`#${id}`)!;
@@ -221,6 +222,8 @@ async function init(): Promise<void> {
     $<HTMLInputElement>('baseUrl').value = s.baseUrl;
     $<HTMLSelectElement>('provider').value = presetFor(s.baseUrl);
     $<HTMLSelectElement>('reasoningEffort').value = s.reasoningEffort;
+    bindSettingCheckbox($<HTMLInputElement>('autoAnalyze'), 'autoAnalyze', s, saveSettings);
+    bindSettingCheckbox($<HTMLInputElement>('highlightInEditor'), 'highlightInEditor', s, saveSettings);
     $('reasoningEffort').addEventListener('change', () => {
         const v = $<HTMLSelectElement>('reasoningEffort').value as ReasoningEffort;
         if (REASONING_EFFORTS.includes(v)) {

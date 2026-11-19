@@ -187,7 +187,7 @@ try {
                 root.dataset.sawProgress = 'yes';
             }
 
-            const current = ol?.querySelector('li.current')?.firstChild?.textContent;
+            const current = ol?.querySelector('li.current')?.title; // Full step name; the visible label is the short one
             const phases = JSON.parse(root.dataset.phases);
             if (!current || phases.at(-1) === current) {
                 return;

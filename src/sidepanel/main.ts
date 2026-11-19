@@ -1,14 +1,16 @@
-import {getSettings} from '../settings.js';
 import type {PanelState} from '../shared/types.js';
 import {PanelConnection, pinnedTabId} from './connection.js';
-import {render, syncControls, tickElapsed} from './render.js';
-import {bindToggles} from './toggles.js';
+import {
+    render,
+    renderStepper,
+    syncControls,
+    tickElapsed,
+} from './render.js';
 
 const $ = <T extends HTMLElement>(id: string) => document.querySelector<T>(`#${id}`)!;
 const controls = {analyze: $<HTMLButtonElement>('analyze'), problem: $<HTMLTextAreaElement>('problem')};
-const auto = $<HTMLInputElement>('auto');
-const highlight = $<HTMLInputElement>('highlight');
 const result = $('result');
+const stepper = $('progress');
 
 const pinned = pinnedTabId(location.search);
 
@@ -28,11 +30,12 @@ const renderOptions = () => ({
 function show(state: PanelState): void {
     latest = state;
     render(result, state, renderOptions());
+    renderStepper(stepper, state);
     syncControls(controls, state);
     if (state.status === 'analyzing') {
         // Ticks touch only the elapsed text; full renders happen on state pushes.
         ticker ??= setInterval(() => {
-            tickElapsed(result, latest);
+            tickElapsed(stepper, latest);
         }, 1000);
     } else if (ticker !== undefined) {
         clearInterval(ticker);
@@ -70,6 +73,9 @@ controls.analyze.addEventListener('click', () => {
 controls.problem.addEventListener('input', () => {
     conn.setProblem(controls.problem.value);
 });
+$('options').addEventListener('click', () => {
+    void chrome.runtime.openOptionsPage();
+});
 
 if (pinned === undefined) {
     chrome.tabs.onActivated.addListener(info => {
@@ -92,17 +98,4 @@ if (pinned === undefined) {
     });
 }
 
-void bindToggles({
-    auto,
-    highlight,
-    load: getSettings,
-    send: m => conn.send(m),
-    onSettingsChanged(cb) {
-        chrome.storage.onChanged.addListener((changes, area) => {
-            if (area === 'local' && 'settings' in changes) {
-                cb();
-            }
-        });
-    },
-});
 void conn.connect();

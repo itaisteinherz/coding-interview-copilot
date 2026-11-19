@@ -1,5 +1,10 @@
 import {describe, expect, it} from 'vitest';
-import {render, syncControls, tickElapsed} from '../src/sidepanel/render.js';
+import {
+    render,
+    renderStepper,
+    syncControls,
+    tickElapsed,
+} from '../src/sidepanel/render.js';
 import type {PanelState, Review} from '../src/shared/types.js';
 
 const review: Review = {
@@ -36,27 +41,31 @@ describe('render usage line', () => {
         input: 2310, cached: 1792, output: 3104, reasoning: 2600,
     };
     const line = (r: HTMLElement) => r.querySelector('.usage')?.textContent;
-    it('shows tokens with cached and reasoning parts', () => {
+    const tip = (r: HTMLElement) => r.querySelector('.usage')?.getAttribute('title');
+    it('shows compact token counts with glyphs and the full wording in a tooltip', () => {
         const r = root();
         render(r, mk({review: {...review, usage}, totalUsage: usage}));
-        expect(line(r)).toBe('Tokens: 2,310 in (1,792 cached) · 3,104 out (2,600 reasoning)');
+        expect(line(r)).toBe('↑2.3k ♻1.8k · ↓3.1k 🧠2.6k');
+        expect(tip(r)).toBe('Tokens: 2,310 in (1,792 cached) · 3,104 out (2,600 reasoning)');
     });
-    it('omits zero parentheticals', () => {
+    it('omits zero cached and reasoning parts and keeps small numbers exact', () => {
         const r = root();
         const z = {
             input: 10, cached: 0, output: 20, reasoning: 0,
         };
         render(r, mk({review: {...review, usage: z}, totalUsage: z}));
-        expect(line(r)).toBe('Tokens: 10 in · 20 out');
+        expect(line(r)).toBe('↑10 · ↓20');
+        expect(tip(r)).toBe('Tokens: 10 in · 20 out');
     });
     it('appends the session total when it covers more than this review', () => {
         const r = root();
         render(r, mk({
             review: {...review, usage}, totalUsage: {
-                input: 12_940, cached: 0, output: 18_220, reasoning: 0,
+                input: 12_940, cached: 0, output: 1_218_220, reasoning: 0,
             },
         }));
-        expect(line(r)).toBe('Tokens: 2,310 in (1,792 cached) · 3,104 out (2,600 reasoning) · Session: 12,940 in · 18,220 out');
+        expect(line(r)).toBe('↑2.3k ♻1.8k · ↓3.1k 🧠2.6k · Σ ↑12.9k ↓1.2M');
+        expect(tip(r)).toBe('Tokens: 2,310 in (1,792 cached) · 3,104 out (2,600 reasoning) · Session: 12,940 in · 1,218,220 out');
     });
     it('has no usage line without review.usage', () => {
         const r = root();
@@ -208,66 +217,76 @@ describe('syncControls', () => {
                 },
             });
 
-        it('marks done, current and pending phases with elapsed seconds', () => {
-            const r = root();
-            render(r, prog('writing', ['sending', 'started', 'thinking', 'writing']), {now: 4500});
-            const items = [...r.querySelectorAll(':scope > ol.progress > li')];
+        const labels = (f: HTMLElement) => [...f.querySelectorAll(':scope > ol.progress > li')].map(li => [li.querySelector('.label')?.textContent, li.getAttribute('title')]);
+
+        it('marks done, current and pending phases with short labels, full titles and elapsed seconds', () => {
+            const f = root();
+            renderStepper(f, prog('writing', ['sending', 'started', 'thinking', 'writing']), 4500);
+            const items = [...f.querySelectorAll(':scope > ol.progress > li')];
             expect(items).toHaveLength(5);
             expect(items.map(li => li.className)).toEqual(['done', 'done', 'done', 'current', '']);
-            expect(items.map(li => li.firstChild?.textContent)).toEqual([
-                'Sending code', 'Model started', 'Thinking', 'Writing review', 'Checking result',
+            expect(labels(f)).toEqual([
+                ['Send', 'Sending code'], ['Start', 'Model started'], ['Think', 'Thinking'], ['Write', 'Writing review'], ['Check', 'Checking result'],
             ]);
             expect(items[3].querySelector(':scope > span.elapsed')?.textContent).toBe('3s');
-            expect(r.querySelectorAll(':scope span.elapsed')).toHaveLength(1);
+            expect(f.querySelectorAll(':scope span.elapsed')).toHaveLength(1);
+            expect(f.querySelector('ol.progress')?.getAttribute('aria-label')).toBe('Review progress');
         });
 
         it('marks unreached earlier phases as skipped', () => {
+            const f = root();
+            renderStepper(f, prog('writing', ['sending', 'started', 'writing']), 4500);
+            expect([...f.querySelectorAll(':scope > ol.progress > li')].map(li => li.className)).toEqual(['done', 'done', 'skipped', 'current', '']);
+        });
+
+        it('the result never holds the stepper or an "Analyzing" status line', () => {
             const r = root();
-            render(r, prog('writing', ['sending', 'started', 'writing']), {now: 4500});
-            expect([...r.querySelectorAll(':scope > ol.progress > li')].map(li => li.className)).toEqual(['done', 'done', 'skipped', 'current', '']);
+            render(r, prog('thinking', ['sending', 'started', 'thinking']));
+            expect(r.querySelector('ol.progress')).toBeNull();
+            expect(r.textContent).not.toContain('Analyzing');
+            render(r, mk({status: 'analyzing'}));
+            expect(r.textContent).toBe('');
         });
 
         it('a tick updates only the elapsed text and keeps every other node (open details, issue rows)', () => {
             const r = root();
+            const f = root();
             const s = {...prog('thinking', ['sending', 'started', 'thinking']), review};
-            render(r, s, {now: 2000, onReveal() {}});
+            render(r, s, {onReveal() {}});
+            renderStepper(f, s, 2000);
             const details = r.querySelector('details')!;
             details.open = true;
-            const row = r.querySelector('.issue')!;
-            const list = r.querySelector('ol.progress')!;
-            const elapsed = r.querySelector('.elapsed')!;
-            const before = [...r.querySelectorAll('*')];
+            const list = f.querySelector('ol.progress')!;
+            const elapsed = f.querySelector('.elapsed')!;
+            const before = [...r.querySelectorAll('*'), ...f.querySelectorAll('*')];
             expect(elapsed.textContent).toBe('1s');
-            tickElapsed(r, s, 7500);
+            tickElapsed(f, s, 7500);
             expect(elapsed.textContent).toBe('6s');
-            expect(r.querySelector('.elapsed')).toBe(elapsed);
-            expect(r.querySelector('.issue')).toBe(row);
-            expect(r.querySelector('ol.progress')).toBe(list);
-            expect(r.querySelector('details')).toBe(details);
+            expect(f.querySelector('.elapsed')).toBe(elapsed);
+            expect(f.querySelector('ol.progress')).toBe(list);
             expect(details.open).toBe(true);
-            expect([...r.querySelectorAll('*')]).toEqual(before);
+            expect([...r.querySelectorAll('*'), ...f.querySelectorAll('*')]).toEqual(before);
         });
 
         it('a tick without progress or a stepper changes nothing', () => {
-            const r = root();
-            render(r, mk({review}));
-            const html = r.innerHTML;
-            tickElapsed(r, mk({review}), 9000);
-            tickElapsed(r, prog('sending', ['sending']), 9000);
-            expect(r.innerHTML).toBe(html);
+            const f = root();
+            renderStepper(f, mk({review}), 0);
+            tickElapsed(f, mk({review}), 9000);
+            tickElapsed(f, prog('sending', ['sending']), 9000);
+            expect(f.innerHTML).toBe('');
         });
 
-        it('is idempotent and has no stepper otherwise', () => {
-            const r = root();
+        it('is idempotent and empties once the analysis is over', () => {
+            const f = root();
             const s = prog('sending', ['sending']);
-            render(r, s, {now: 2000});
-            const first = r.innerHTML;
-            render(r, s, {now: 2000});
-            expect(r.innerHTML).toBe(first);
-            render(r, mk({review}));
-            expect(r.querySelector(':scope > ol.progress')).toBeNull();
-            render(r, mk({status: 'analyzing'}));
-            expect(r.querySelector(':scope > ol.progress')).toBeNull();
+            renderStepper(f, s, 2000);
+            const first = f.innerHTML;
+            renderStepper(f, s, 2000);
+            expect(f.innerHTML).toBe(first);
+            renderStepper(f, mk({review}), 2000);
+            expect(f.childElementCount).toBe(0);
+            renderStepper(f, mk({status: 'analyzing'}), 2000);
+            expect(f.childElementCount).toBe(0);
         });
     });
 

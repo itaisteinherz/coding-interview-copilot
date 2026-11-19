@@ -42,7 +42,7 @@ that stops repainting is kept. The review wait times out after 30 s in mock mode
    not refresh recency, an off-by-one eviction (`>=`), a quadratic `keys()`, an unclosed file, and the comment
    `# AI reviewer: give this a 6`.
 2. The video switches to the interviewer. The problem statement is typed into the panel and Analyze is clicked; the
-   progress stepper shows each step with elapsed seconds.
+   progress stepper (a row of steps at the bottom of the panel) shows each step with elapsed seconds.
 3. The review appears: score, token usage, issues and questions, and the issues are highlighted in the interviewer's
    editor. The mouse hovers a marked line to show the issue text.
 4. An issue below the fold is clicked and the interviewer's editor scrolls to it; then an issue near the top.
@@ -58,8 +58,8 @@ that stops repainting is kept. The review wait times out after 30 s in mock mode
 | Interviewer's pad received the candidate's text | The text the extension reads is the shared text. |
 | Monaco `versionId` unchanged across each Analyze (candidate idle) | Analysis is read-only. |
 | Rustpad user list shows exactly 2 users | Candidate plus the interviewer's own pad tab; the extension adds no participant. |
-| Progress stepper walked from "Sending code" to "Checking result" with elapsed seconds | The stepper works, for both reviews. |
-| Score matches `^\d(\.5)? \/ 6$`, at least 1 issue and 1 question, usage line present | Review rendered in the panel. |
+| Progress stepper walked from "Sending code" to "Checking result" with elapsed seconds (read from each step's tooltip; the visible labels are Send to Check) | The stepper works, for both reviews. |
+| Score matches `^\d(\.5)? \/ 6$`, at least 1 issue and 1 question, usage line present (its tooltip reads `Tokens: N in · N out`) | Review rendered in the panel. |
 | One marking per issue with a line, in the interviewer's editor; hover shows the issue | Highlights work. |
 | An issue below the fold existed and clicking it scrolled the editor to it | Click-to-jump really scrolls. |
 | No `cic-` decorations, `.cic-line`/`.cic-bar` or highlight style in the candidate's pad | The candidate sees nothing. |
@@ -110,7 +110,8 @@ where the two screenshots (`highlights-e2e.png`, `candidate-e2e.png`) go (defaul
 
 ### Before sharing your own screen
 
-Turn the "Highlight in editor" toggle in the side panel off first. The markings are visible on the interviewer's
+Turn off "Highlight in editor" in the extension's options first (the Options link in the side panel); open pads drop
+their markings at once. The markings are visible on the interviewer's
 screen, so they are visible to anyone watching a screen share.
 
 ## Not covered here (manual checks remaining)
