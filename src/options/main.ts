@@ -11,6 +11,7 @@ import {
 } from '../settings.js';
 import {bindSettingCheckbox} from './checkboxes.js';
 import {OTHER_MODEL, buildModelOptions} from './models.js';
+import {syncBaseUrlField} from './provider.js';
 
 const $ = <T extends HTMLElement>(id: string) => document.querySelector<T>(`#${id}`)!;
 const setMessage = (id: string, text: string, cls = '') => {
@@ -121,7 +122,12 @@ async function saveBaseUrl(): Promise<boolean> {
 
     setMessage('baseUrlMsg', '');
     await applyBaseUrl(url);
-    $<HTMLSelectElement>('provider').value = presetFor(url);
+    // A typed URL that matches a preset switches to that provider; Custom stays editable until then.
+    if (presetFor(url) !== 'custom') {
+        $<HTMLSelectElement>('provider').value = presetFor(url);
+        syncBaseUrlField($<HTMLInputElement>('baseUrl'), presetFor(url));
+    }
+
     void refreshModels();
     return true;
 }
@@ -221,6 +227,7 @@ async function init(): Promise<void> {
     $<HTMLInputElement>('apiKey').value = activeApiKey(s);
     $<HTMLInputElement>('baseUrl').value = s.baseUrl;
     $<HTMLSelectElement>('provider').value = presetFor(s.baseUrl);
+    syncBaseUrlField($<HTMLInputElement>('baseUrl'), presetFor(s.baseUrl));
     $<HTMLSelectElement>('reasoningEffort').value = s.reasoningEffort;
     bindSettingCheckbox($<HTMLInputElement>('autoAnalyze'), 'autoAnalyze', s, saveSettings);
     bindSettingCheckbox($<HTMLInputElement>('highlightInEditor'), 'highlightInEditor', s, saveSettings);
@@ -257,7 +264,9 @@ async function init(): Promise<void> {
     });
     $('provider').addEventListener('change', () => {
         const k = $<HTMLSelectElement>('provider').value;
+        syncBaseUrlField($<HTMLInputElement>('baseUrl'), k);
         if (k === 'custom') {
+            $('baseUrl').focus();
             return;
         }
 
