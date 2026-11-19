@@ -146,6 +146,7 @@ export class TabStore {
             error: t.error,
             stale: t.review !== null && t.snapshot !== null && t.snapshot.versionId !== t.review.reviewedVersionId,
             problem: t.problem,
+            progress: null,
         };
     }
 }

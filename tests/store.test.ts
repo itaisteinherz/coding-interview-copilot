@@ -6,7 +6,7 @@ const snap = (versionId: number, code = 'x = 1'): Snapshot => ({
     code, language: 'python', versionId, capturedAt: 0,
 });
 const review = (v: number, qs: string[] = ['why?']): Review => ({
-    score: 4, scoreRationale: '', issues: [], reviewedVersionId: v, reviewedAt: 0, servedBy: 'm',
+    score: 4, scoreRationale: '', issues: [], reviewedCode: '', reviewedVersionId: v, reviewedAt: 0, servedBy: 'm',
     questions: qs.map(question => ({question, why: '', lines: []})),
 });
 

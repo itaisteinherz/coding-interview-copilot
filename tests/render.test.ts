@@ -7,25 +7,26 @@ const review: Review = {
     scoreRationale: 'Solid but untested.',
     issues: [
         {
-            line: 3, severity: 'info', category: 'style', message: 'naming',
+            line: 3, endLine: null, severity: 'info', category: 'style', message: 'naming',
         },
         {
-            line: null, severity: 'error', category: 'bug', message: 'off by one',
+            line: null, endLine: null, severity: 'error', category: 'bug', message: 'off by one',
         },
         {
-            line: 7, severity: 'warning', category: 'smell', message: 'long fn',
+            line: 7, endLine: null, severity: 'warning', category: 'smell', message: 'long fn',
         },
         {
-            line: 9, severity: 'info', category: 'integrity', message: 'looks pasted',
+            line: 9, endLine: null, severity: 'info', category: 'integrity', message: 'looks pasted',
         },
     ],
     questions: [{question: 'Why a map?', why: 'Probes data structure choice', lines: [2]}],
+    reviewedCode: 'x',
     reviewedVersionId: 3,
     reviewedAt: 1_700_000_000_000,
     servedBy: 'gpt-test',
 };
 const base: PanelState = {
-    status: 'ready', snapshot: null, review: null, error: null, stale: false, problem: '',
+    status: 'ready', snapshot: null, review: null, error: null, stale: false, problem: '', progress: null,
 };
 const mk = (p: Partial<PanelState> = {}): PanelState => ({...base, ...p});
 const root = () => document.createElement('div');
@@ -148,5 +149,20 @@ describe('syncControls', () => {
         c.problem.focus();
         syncControls(c, mk({problem: 'other'}));
         expect(c.problem.value).toBe('two sum');
+    });
+    it('labels issue ranges', () => {
+        const r = root();
+        const issue = (endLine: number | null) => ({
+            line: 9, endLine, severity: 'info' as const, category: 'style' as const, message: 'm',
+        });
+        render(r, mk({review: {...review, issues: [issue(11)]}}));
+        expect(r.querySelector('.line')?.textContent).toBe('L9–11');
+        render(r, mk({review: {...review, issues: [issue(null)]}}));
+        expect(r.querySelector('.line')?.textContent).toBe('L9');
+        const legacy = {
+            line: 9, severity: 'info', category: 'style', message: 'm',
+        } as any;
+        render(r, mk({review: {...review, issues: [legacy]}}));
+        expect(r.querySelector('.line')?.textContent).toBe('L9');
     });
 });

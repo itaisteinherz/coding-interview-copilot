@@ -46,7 +46,8 @@ function renderIssues(issues: Issue[]): HTMLElement | null {
         for (const i of list) {
             const row = element('div', `issue ${i.severity}`);
             if (i.line !== null) {
-                row.append(element('span', 'line', `L${i.line}`));
+                const end = i.endLine ?? null;
+                row.append(element('span', 'line', end !== null && end > i.line ? `L${i.line}–${end}` : `L${i.line}`));
             }
 
             row.append(element('span', 'chip', i.category), element('span', 'msg', i.message));

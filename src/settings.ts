@@ -8,6 +8,7 @@ export type Settings = {
     autoIdleMs: number;
     customOrigins: string[];
     baseUrl: string;
+    highlightInEditor: boolean;
 };
 
 // Any OpenAI-compatible Responses API works; these presets just fill baseUrl + model in the options page.
@@ -23,6 +24,7 @@ export const DEFAULT_SETTINGS: Settings = {
     autoIdleMs: 20_000,
     customOrigins: [],
     baseUrl: PROVIDER_PRESETS.openai.baseUrl,
+    highlightInEditor: true,
 };
 
 const KEY = 'settings';

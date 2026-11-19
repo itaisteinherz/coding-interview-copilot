@@ -3,13 +3,14 @@ import type {ReviewError} from '../review/client.js';
 export type Snapshot = {code: string; language: string; versionId: number; capturedAt: number};
 export type Severity = 'error' | 'warning' | 'info';
 export type IssueCategory = 'syntax' | 'bug' | 'smell' | 'complexity' | 'style' | 'integrity';
-export type Issue = {line: number | null; severity: Severity; category: IssueCategory; message: string};
+export type Issue = {line: number | null; endLine: number | null; severity: Severity; category: IssueCategory; message: string};
 export type Question = {question: string; why: string; lines: number[]};
 export type Review = {
     score: number;
     scoreRationale: string;
     issues: Issue[];
     questions: Question[];
+    reviewedCode: string;
     reviewedVersionId: number;
     reviewedAt: number;
     servedBy: string;
@@ -20,8 +21,17 @@ export type BridgeMessage =
 /**
 Relay -> bridge: "send me the current state" (a freshly injected relay missed the bridge's first post).
 */
-export type RelayRequest = {source: 'coding-interview-copilot-relay'; type: 'resync'};
-export type RelayMessage = {kind: 'snapshot'; snapshot: Snapshot} | {kind: 'no-editor'};
+export type Phase = 'sending' | 'started' | 'thinking' | 'writing' | 'checking';
+export const PHASES: readonly Phase[] = ['sending', 'started', 'thinking', 'writing', 'checking'];
+export type HighlightItem = {start: number; end: number; severity: Severity; category: IssueCategory; message: string};
+export type WorkerToTab =
+    | {kind: 'highlights'; reviewedCode: string; items: HighlightItem[]}
+    | {kind: 'reveal'; start: number; end: number};
+export type RelayRequest =
+    | {source: 'coding-interview-copilot-relay'; type: 'resync'}
+    | {source: 'coding-interview-copilot-relay'; type: 'highlights'; reviewedCode: string; items: HighlightItem[]}
+    | {source: 'coding-interview-copilot-relay'; type: 'reveal'; start: number; end: number};
+export type RelayMessage = {kind: 'snapshot'; snapshot: Snapshot} | {kind: 'no-editor'} | {kind: 'hello'};
 
 export type PanelState = {
     status: 'no-pad' | 'no-editor' | 'empty' | 'ready' | 'analyzing' | 'error';
@@ -30,11 +40,17 @@ export type PanelState = {
     error: ReviewError | null;
     stale: boolean;
     problem: string;
+    /**
+    Null unless analyzing; `reached` lists every phase accepted so far, in order.
+    */
+    progress: {phase: Phase; reached: Phase[]; phaseStartedAt: number; startedAt: number} | null;
 };
 export type PanelToWorker =
     | {kind: 'subscribe'; tabId: number}
     | {kind: 'analyze'}
     | {kind: 'set-problem'; text: string}
     | {kind: 'set-auto'; enabled: boolean}
+    | {kind: 'reveal'; start: number; end: number}
+    | {kind: 'set-highlights'; enabled: boolean}
     | {kind: 'ping'};
 export type WorkerToPanel = {kind: 'state'; state: PanelState};

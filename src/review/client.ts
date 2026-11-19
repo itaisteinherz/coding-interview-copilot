@@ -144,6 +144,7 @@ export async function reviewCode(
         scoreRationale: p.scoreRationale,
         issues: p.issues,
         questions: p.questions,
+        reviewedCode: s.code,
         reviewedVersionId: s.versionId,
         reviewedAt: Date.now(),
         servedBy: response.model,
