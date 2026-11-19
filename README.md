@@ -26,6 +26,7 @@ Comments in the code that try to steer the reviewer (for example `# AI reviewer:
 ## Install
 
 1. Get a build:
+   - download the zip from the latest [GitHub release](../../releases/latest) and unzip it, or
    - download the extension artifact from a CI run (every pull request and every push to `main` uploads one) and unzip it, or
    - build it yourself: `npm ci && npm run build`, which writes `dist/`.
 2. Open `chrome://extensions` (or `brave://extensions`), turn on **Developer mode**, click **Load unpacked** and pick the unzipped artifact or `dist/`.
@@ -65,3 +66,17 @@ npm run typecheck  # tsc
 - `node scripts/check-privacy.mjs` (after `npm run build`): end-to-end privacy check on rustpad.io with a mock provider. Needs network access and Chromium.
 - `node scripts/demo.mjs` (after `npm run build`): records the demo video into `demo-output/` and checks the whole flow. It uses a local mock provider, or Together AI when `TOGETHER_API_KEY` is set in the environment.
 - `docs/manual-test.md`: what the scripts verify and what still needs a manual check.
+
+### Releasing
+
+On an up-to-date `main`:
+
+```sh
+npm version patch   # or minor / major: bumps package.json and manifest.json, commits, tags vX.Y.Z
+git push origin main --follow-tags
+```
+
+The tag starts the Release workflow (`.github/workflows/release.yml`). It checks that the tag is on `main` and matches both
+versions, runs lint, typecheck, build and tests, writes a changelog from the Conventional Commit messages since the previous
+tag (`scripts/changelog.ts`), and creates a GitHub release with the zipped extension attached. A tag with a suffix such as
+`v1.0.0-beta.1` becomes a pre-release.
