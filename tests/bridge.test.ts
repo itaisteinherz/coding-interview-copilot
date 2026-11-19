@@ -455,36 +455,61 @@ describe('bridge highlights', () => {
         expect(m.editor.revealLinesInCenterIfOutsideViewport).not.toHaveBeenCalled();
     });
 
-    it('reveal calls revealLinesInCenterIfOutsideViewport (clamped) and nothing else on the editor', () => {
+    const reveal = (start: unknown, end: unknown) => ({
+        source: relay, type: 'reveal', start, end,
+    });
+
+    it('reveal calls revealLinesInCenterIfOutsideViewport and nothing else on the editor', () => {
+        const {m, deliver} = setup();
+        deliver(highlights(CODE, []));
+        m.editorCalls.length = 0;
+        deliver(reveal(2, 3));
+        expect(m.editor.revealLinesInCenterIfOutsideViewport.mock.calls).toEqual([[2, 3]]);
+        expect(new Set(m.editorCalls)).toEqual(new Set(['getModel', 'revealLinesInCenterIfOutsideViewport']));
+    });
+
+    it('reveal maps its range onto the live text: 2 lines inserted above moves 3-4 to 5-6', () => {
+        const {a, m, deliver} = setup();
+        deliver(highlights(CODE, []));
+        a._edit('x\ny\n' + CODE);
+        deliver(reveal(3, 4));
+        expect(m.editor.revealLinesInCenterIfOutsideViewport.mock.calls).toEqual([[5, 6]]);
+    });
+
+    it('reveal of an edited range calls nothing on the editor', () => {
+        const {a, m, deliver} = setup();
+        deliver(highlights(CODE, []));
+        a._edit('a\nb\nC\nd\ne');
+        m.editorCalls.length = 0;
+        deliver(reveal(2, 3));
+        deliver(reveal(4, 99)); // Past the reviewed code's end: unmappable
+        expect(m.editorCalls).toEqual([]);
+    });
+
+    it('reveal before any highlights calls nothing on the editor', () => {
         const {m, deliver} = setup();
         m.editorCalls.length = 0;
-        deliver({
-            source: relay, type: 'reveal', start: 2, end: 3,
-        });
-        deliver({
-            source: relay, type: 'reveal', start: 4, end: 99,
-        });
-        deliver({
-            source: relay, type: 'reveal', start: 50, end: 60,
-        });
-        expect(m.editor.revealLinesInCenterIfOutsideViewport.mock.calls).toEqual([[2, 3], [4, 5], [5, 5]]);
-        expect(new Set(m.editorCalls)).toEqual(new Set(['getModel', 'revealLinesInCenterIfOutsideViewport']));
+        deliver(reveal(2, 3));
+        expect(m.editorCalls).toEqual([]);
+    });
+
+    it('reveal clamps the mapped range to the model line count (defensive)', () => {
+        const {a, m, deliver} = setup();
+        deliver(highlights(CODE, []));
+        // The mapper never yields lines past the end; force a disagreement to exercise the clamp.
+        a.getLineCount = () => 3;
+        deliver(reveal(2, 5));
+        deliver(reveal(4, 5));
+        expect(m.editor.revealLinesInCenterIfOutsideViewport.mock.calls).toEqual([[2, 3], [3, 3]]);
     });
 
     it('rejects a reveal with non-integer or invalid lines', () => {
         const {m, deliver} = setup();
-        deliver({
-            source: relay, type: 'reveal', start: 1.5, end: 2,
-        });
-        deliver({
-            source: relay, type: 'reveal', start: 0, end: 2,
-        });
-        deliver({
-            source: relay, type: 'reveal', start: 3, end: 2,
-        });
-        deliver({
-            source: relay, type: 'reveal', start: '1', end: 2,
-        });
+        deliver(highlights(CODE, []));
+        deliver(reveal(1.5, 2));
+        deliver(reveal(0, 2));
+        deliver(reveal(3, 2));
+        deliver(reveal('1', 2));
         expect(m.editor.revealLinesInCenterIfOutsideViewport).not.toHaveBeenCalled();
     });
 

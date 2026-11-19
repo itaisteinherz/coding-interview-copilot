@@ -226,14 +226,21 @@ export function startBridge(
         applyHighlights();
     };
 
-    // Scrolls the interviewer's view only (no cursor, selection or focus change).
+    // Scrolls the interviewer's view only (no cursor, selection or focus change). Lines refer to the
+    // last highlights' reviewed code and are mapped onto the live text; no highlights or an edited
+    // range means no reveal.
     const onReveal = ({start, end}: Record<string, unknown>) => {
-        if (!model || model.isDisposed() || !isLineNumber(start) || !isLineNumber(end) || end < start) {
+        if (!lastHighlights || !model || model.isDisposed() || !isLineNumber(start) || !isLineNumber(end) || end < start) {
+            return;
+        }
+
+        const range = makeLineMapper(lastHighlights.reviewedCode, model.getValue())(start, end);
+        if (!range) {
             return;
         }
 
         const lineCount = model.getLineCount();
-        shownIn(model)?.revealLinesInCenterIfOutsideViewport(Math.min(start, lineCount), Math.min(end, lineCount));
+        shownIn(model)?.revealLinesInCenterIfOutsideViewport(Math.min(range.start, lineCount), Math.min(range.end, lineCount));
     };
 
     const onMessage = (event: MessageEvent) => {
