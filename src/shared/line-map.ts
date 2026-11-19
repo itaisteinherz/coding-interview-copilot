@@ -1,6 +1,6 @@
 export type LineRange = {start: number; end: number};
 
-// Upper bound on LCS table cells (4 bytes each) after prefix/suffix stripping.
+// Cap on LCS table cells (Uint32, 4 bytes each: ~16 MB worst case).
 const maxTableCells = 4_000_000;
 
 /**
@@ -62,6 +62,9 @@ function fillMapping(oldLines: string[], newLines: string[], oldToNew: Int32Arra
     const newEnd = newLines.length - suffix;
     const rows = oldEnd - prefix;
     const cols = newEnd - prefix;
+    // The spec's "reviewed x current > 4,000,000" limit is applied to the middle
+    // left after stripping the common prefix/suffix, since that is what the DP
+    // allocates. Prefix and suffix lines are always mapped.
     if (rows === 0 || cols === 0 || (rows + 1) * (cols + 1) > maxTableCells) {
         return;
     }
