@@ -1,7 +1,7 @@
 // End-to-end privacy check against the real rustpad.io (needs network; not a CI step).
 // One headless Chromium with the extension, two tabs on one fresh pad: the candidate types, the interviewer's tab is
 // the one the extension marks. Proves: markings exist only in the interviewer's editor, and applying + revealing them
-// sends nothing to Rustpad (no frames, no CursorData), leaves the selection alone and never changes the pad text.
+// sends nothing to Rustpad (no frames, no CursorData), leaves the selection and focus alone and never changes the pad text.
 // Prereqs: `npm run build`. Usage: node scripts/check-privacy.mjs. Exit code 1 on any failed assertion.
 import {existsSync, mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -81,6 +81,8 @@ const decorationsOf = page => page.evaluate(() => {
         .map(d => [d.range.startLineNumber, d.range.endLineNumber]);
 });
 const textOf = page => page.evaluate(() => window.monaco.editor.getModels()[0].getValue());
+const hasTextFocus = page => page.evaluate(() => window.monaco.editor.getEditors()[0].hasTextFocus());
+const hasHighlightStyle = page => page.evaluate(() => Boolean(document.querySelector('#cic-highlight-style')));
 const selectionOf = page => page.evaluate(() => {
     const s = window.monaco.editor.getEditors()[0].getSelection();
     return [s.selectionStartLineNumber, s.selectionStartColumn, s.positionLineNumber, s.positionColumn];
@@ -200,9 +202,16 @@ try {
     await panel.type('#problem', 'Return indices of two numbers adding to target.');
     await sleep(1500);
 
-    const selBefore = await selectionOf(interviewer);
+    // A non-default interviewer selection ("seen" on line 2) that apply + reveal must leave alone. Setting it sends
+    // CursorData, so it happens before the settle period and the frame window.
+    await interviewer.evaluate(() => window.monaco.editor.getEditors()[0].setSelection({
+        startLineNumber: 2, startColumn: 5, endLineNumber: 2, endColumn: 9,
+    }));
     await interviewer.evaluate(() => window.monaco.editor.getEditors()[0].setScrollTop(0)); // Local, before the frame window.
     await sleep(2000); // Let any Rustpad-own traffic settle before the window starts.
+    const selBefore = await selectionOf(interviewer);
+    const focusBefore = await hasTextFocus(interviewer);
+    check('interviewer starts with a non-default selection', JSON.stringify(selBefore) === JSON.stringify([2, 5, 2, 9]), JSON.stringify(selBefore));
     const framesBeforeAnalyze = frames.length;
     await panel.click('#analyze');
     await panel.waitForSelector('ol.progress', {timeout: 10_000});
@@ -282,11 +291,16 @@ try {
     }));
     check('(b) candidate model has no cic- decorations', candDecos.length === 0, JSON.stringify(candDecos));
     check('(b) candidate DOM has no .cic-line/.cic-bar', candDom.marks === 0, JSON.stringify(candDom));
+    check('(b) candidate has no #cic-highlight-style', !candDom.style);
+    const interviewerStyle = await hasHighlightStyle(interviewer);
+    check('interviewer has the #cic-highlight-style element', interviewerStyle);
 
     check('(c) no frames at all sent between highlights applied and after reveal', inWindow.length === 0, `${inWindow.length} frames in ${windowEnd - windowStart} ms`);
     check('(c) no CursorData frame in the window', inWindow.every(f => !f.data.includes('CursorData')));
     const selAfter = await selectionOf(interviewer);
     check('(d) interviewer selection unchanged by apply + reveal', JSON.stringify(selBefore) === JSON.stringify(selAfter), `${JSON.stringify(selBefore)} -> ${JSON.stringify(selAfter)}`);
+    const focusAfter = await hasTextFocus(interviewer);
+    check('(d) interviewer editor focus unchanged and not focused by apply + reveal', !focusAfter && focusAfter === focusBefore, `${focusBefore} -> ${focusAfter}`);
     const scrollAfter = await viewState();
     check('reveal scrolled the interviewer to the issue', scrollAfter.top !== scrollBefore.top && scrollAfter.visible.some(([a, b]) => a <= 28 && b >= 29), JSON.stringify(scrollAfter));
     const textA = await textOf(interviewer);
@@ -311,6 +325,7 @@ try {
         interviewerDecorations: sorted,
         candidateDecorations: candDecos,
         candidateDom: candDom,
+        interviewerHasStyle: interviewerStyle,
         controlFrames: control.length,
         framesTotal: frames.length,
         framesSinceAnalyzeStarted: frames.length - framesBeforeAnalyze,
@@ -318,6 +333,7 @@ try {
         windowMs: windowEnd - windowStart,
         sampleFrames: frames.slice(-5).map(f => f.data.slice(0, 80)),
         selection: {before: selBefore, after: selAfter},
+        textFocus: {before: focusBefore, after: focusAfter},
         scrollTop: {before: scrollBefore, after: scrollAfter},
     });
 } catch (error) {
