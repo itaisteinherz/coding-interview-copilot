@@ -371,6 +371,7 @@ describe('provider error pages', () => {
         try {
             const r = (await reviewCode(snap, ctx, together)) as ReviewError;
             expect(r.kind).toBe('bad-model');
+            expect(f.calls).toHaveLength(1); // Together's HTML 404 page means an unknown model: no retry.
             expect(r.message).toContain('404');
             expect(r.message).not.toMatch(/<|ses_SECRET|someone@example\.com/u);
             expect(r.message.length).toBeLessThan(300);
@@ -405,6 +406,58 @@ describe('provider error pages', () => {
         } finally {
             f.restore();
         }
+    });
+
+    describe('bare 404 from /responses', () => {
+        // Together intermittently answers a valid model with this (about 1 call in 8); a moment later it works.
+        const bare404 = () => new Response('Not Found (POST /v1/responses)', {status: 404, headers: {'content-type': 'text/plain'}});
+        const completed = () => {
+            const response = {
+                id: 'r1', object: 'response', created_at: 0, status: 'completed', model: 'm-served', parallel_tool_calls: false, tools: [],
+                output: [{
+                    type: 'message', id: 'm1', status: 'completed', role: 'assistant', content: [{type: 'output_text', text: JSON.stringify(parsed), annotations: []}],
+                }],
+            };
+            return sse([
+                {type: 'response.created', sequence_number: 0, response: {...response, status: 'in_progress', output: []}},
+                {type: 'response.completed', sequence_number: 1, response},
+            ]);
+        };
+
+        it('retries once after a short pause and succeeds', async () => {
+            let n = 0;
+            const f = stubFetch(() => (++n === 1 ? bare404() : completed()));
+            try {
+                const started = Date.now();
+                const r = await reviewCode(snap, ctx, together);
+                expect(isError(r)).toBe(false);
+                expect(f.calls).toHaveLength(2);
+                expect(Date.now() - started).toBeGreaterThanOrEqual(400);
+            } finally {
+                f.restore();
+            }
+        });
+
+        it('maps a repeated 404 to bad-model after one retry', async () => {
+            const f = stubFetch(bare404);
+            try {
+                const r = (await reviewCode(snap, ctx, together)) as ReviewError;
+                expect(r.kind).toBe('bad-model');
+                expect(f.calls).toHaveLength(2);
+            } finally {
+                f.restore();
+            }
+        });
+
+        it('does not retry a model-not-found answer', async () => {
+            const f = stubFetch(() => Response.json({error: {message: 'Unable to access model nope/nope.', type: 'invalid_request_error', code: 'model_not_found'}}, {status: 404}));
+            try {
+                expect(await reviewCode(snap, ctx, together)).toMatchObject({kind: 'bad-model'});
+                expect(f.calls).toHaveLength(1);
+            } finally {
+                f.restore();
+            }
+        });
     });
 
     it('never sends browser cookies to the provider', async () => {

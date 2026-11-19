@@ -150,6 +150,17 @@ function clampIssueLines(issues: Issue[], lineCount: number): Issue[] {
     });
 }
 
+const NOT_FOUND_RETRY_MS = 500;
+
+/**
+ Together intermittently answers a valid model with a bare "404 Not Found (POST /v1/responses)"
+ (about 1 call in 8); a moment later the same call works. Its answers for a really unknown model are
+ its HTML 404 page or a JSON model-not-found error, which are not retried.
+ */
+function isTransientNotFound(error: unknown): boolean {
+    return error instanceof OpenAI.NotFoundError && error.code !== 'model_not_found' && !/<html|model/iu.test(error.message);
+}
+
 const MIN_RATIONALE_CHARS = 15;
 const hasNoWords = (t: string): boolean => !/[\p{Letter}\p{Number}]/u.test(t);
 
@@ -193,27 +204,40 @@ export async function reviewCode(
     // and a reasoning model can think that long before the first byte of a non-streamed reply.
         options.onPhase?.('sending');
         const cacheKey = openAiCacheKey(options);
-        const stream = c.responses.stream({
-            model: options.model,
-            instructions: SYSTEM_PROMPT,
-            input: buildUserMessage(s, ctx),
-            text: {format: REVIEW_FORMAT},
-            reasoning: {effort: options.reasoningEffort},
-            // Valid reviews use under 1k tokens; the cap bounds a runaway (it then ends as 'incomplete').
-            // eslint-disable-next-line @typescript-eslint/naming-convention -- OpenAI Responses API field name
-            max_output_tokens: 4000,
-            store: false,
-            // Only OpenAI takes this; other providers may reject unknown fields.
-            // eslint-disable-next-line @typescript-eslint/naming-convention -- OpenAI Responses API field name
-            ...(cacheKey !== undefined && {prompt_cache_key: cacheKey}),
-        });
-        stream.on('event', event => {
-            const phase = phaseOf(event);
-            if (phase !== undefined) {
-                options.onPhase?.(phase);
+        const request = async () => {
+            const stream = c.responses.stream({
+                model: options.model,
+                instructions: SYSTEM_PROMPT,
+                input: buildUserMessage(s, ctx),
+                text: {format: REVIEW_FORMAT},
+                reasoning: {effort: options.reasoningEffort},
+                // Valid reviews use under 1k tokens; the cap bounds a runaway (it then ends as 'incomplete').
+                // eslint-disable-next-line @typescript-eslint/naming-convention -- OpenAI Responses API field name
+                max_output_tokens: 4000,
+                store: false,
+                // Only OpenAI takes this; other providers may reject unknown fields.
+                // eslint-disable-next-line @typescript-eslint/naming-convention -- OpenAI Responses API field name
+                ...(cacheKey !== undefined && {prompt_cache_key: cacheKey}),
+            });
+            stream.on('event', event => {
+                const phase = phaseOf(event);
+                if (phase !== undefined) {
+                    options.onPhase?.(phase);
+                }
+            });
+            return stream.finalResponse();
+        };
+
+        response = await request().catch(async (error: unknown) => {
+            if (!isTransientNotFound(error)) {
+                throw error;
             }
+
+            await new Promise(resolve => {
+                setTimeout(resolve, NOT_FOUND_RETRY_MS);
+            });
+            return request();
         });
-        response = await stream.finalResponse();
         options.onPhase?.('checking');
     } catch (error) {
         return mapError(error);
