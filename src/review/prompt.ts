@@ -26,14 +26,16 @@ const esc = (s: string) => s.replaceAll('<', '&lt;');
 export function buildUserMessage(s: Snapshot, ctx: ReviewContext): string {
     const problem = ctx.problem.trim() === '' ? 'Not provided' : esc(ctx.problem.trim());
     const suggested = ctx.previousQuestions.map(q => esc(q)).join('\n');
-    const code = s.code
-        .split('\n')
+    const lines = s.code.split('\n');
+    const code = lines
         .map((line, i) => `${i + 1}| ${esc(line)}`)
         .join('\n');
+    // Without the count, GLM-5.3 often put the last line one past the end (so it could not be highlighted).
+    const count = `The candidate's code has ${lines.length} ${lines.length === 1 ? 'line' : 'lines'}, numbered 1 to ${lines.length}; each line starts with its number and "| ".`;
     return [
         `<problem>\n${problem}\n</problem>`,
         `<language>${esc(s.language)}</language>`,
-        `<candidate_code>\n${code}\n</candidate_code>`,
+        `${count}\n<candidate_code>\n${code}\n</candidate_code>`,
         `<already_suggested>\n${suggested}\n</already_suggested>`,
     ].join('\n');
 }
