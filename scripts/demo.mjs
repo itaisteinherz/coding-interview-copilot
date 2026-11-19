@@ -370,7 +370,7 @@ async function analyze(panel, n) {
     await sleep(2500);
     const waitFrom = now();
     await panel.waitForFunction(
-        () => !document.querySelector('ol.progress') && (document.querySelector('p.error') || (document.querySelector('.score') && !document.querySelector('.stale'))),
+        () => !document.querySelector('ol.progress') && (document.querySelector('.alert') || (document.querySelector('.score') && !document.querySelector('.stale'))),
         {timeout: REVIEW_TIMEOUT, polling: 100},
     );
     const waitTo = now() - 0.6;
@@ -378,7 +378,7 @@ async function analyze(panel, n) {
         speedups.push([waitFrom, waitTo]);
     }
 
-    const error = await panel.$eval('p.error', element => element.textContent).catch(() => null);
+    const error = await panel.$eval('.alert', element => element.textContent).catch(() => null);
     if (error) {
         throw new Error(`review ${n} failed: ${redact(error)}`);
     }

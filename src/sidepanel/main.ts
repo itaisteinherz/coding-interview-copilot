@@ -1,6 +1,7 @@
 import type {PanelState} from '../shared/types.js';
 import {PanelConnection, pinnedTabId} from './connection.js';
 import {
+    announcement,
     render,
     renderStepper,
     syncControls,
@@ -8,8 +9,14 @@ import {
 } from './render.js';
 
 const $ = <T extends HTMLElement>(id: string) => document.querySelector<T>(`#${id}`)!;
-const controls = {analyze: $<HTMLButtonElement>('analyze'), problem: $<HTMLTextAreaElement>('problem')};
+const controls = {
+    analyze: $<HTMLButtonElement>('analyze'),
+    problem: $<HTMLTextAreaElement>('problem'),
+    problemBox: $<HTMLDetailsElement>('problemBox'),
+    problemLabel: $('problemLabel'),
+};
 const result = $('result');
+const live = $('live');
 const stepper = $('progress');
 
 const pinned = pinnedTabId(location.search);
@@ -21,10 +28,20 @@ const NO_PAD: PanelState = {
 let latest: PanelState = NO_PAD;
 let ticker: ReturnType<typeof setInterval> | undefined;
 
+const analyze = () => {
+    conn.send({kind: 'analyze'});
+};
+
+const openOptions = () => {
+    void chrome.runtime.openOptionsPage();
+};
+
 const renderOptions = () => ({
     onReveal(start: number, end: number) {
         conn.send({kind: 'reveal', start, end});
     },
+    onAnalyze: analyze,
+    onOpenOptions: openOptions,
 });
 
 function show(state: PanelState): void {
@@ -32,10 +49,15 @@ function show(state: PanelState): void {
     render(result, state, renderOptions());
     renderStepper(stepper, state);
     syncControls(controls, state);
+    const said = announcement(state);
+    if (live.textContent !== said) {
+        live.textContent = said;
+    }
+
     if (state.status === 'analyzing') {
-        // Ticks touch only the elapsed text; full renders happen on state pushes.
+        // Ticks touch only the elapsed texts (stepper, Analyze button); full renders happen on state pushes.
         ticker ??= setInterval(() => {
-            tickElapsed(stepper, latest);
+            tickElapsed(stepper, latest, Date.now(), controls.analyze);
         }, 1000);
     } else if (ticker !== undefined) {
         clearInterval(ticker);
@@ -67,15 +89,11 @@ const conn = new PanelConnection({
     },
 });
 
-controls.analyze.addEventListener('click', () => {
-    conn.send({kind: 'analyze'});
-});
+controls.analyze.addEventListener('click', analyze);
 controls.problem.addEventListener('input', () => {
     conn.setProblem(controls.problem.value);
 });
-$('options').addEventListener('click', () => {
-    void chrome.runtime.openOptionsPage();
-});
+$('options').addEventListener('click', openOptions);
 
 if (pinned === undefined) {
     chrome.tabs.onActivated.addListener(info => {

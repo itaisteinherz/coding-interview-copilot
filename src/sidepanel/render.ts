@@ -7,6 +7,7 @@ import {
     type Severity,
     type Usage,
 } from '../shared/types.js';
+import type {ReviewError} from '../review/client.js';
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
     const node = document.createElement(tag);
@@ -21,10 +22,39 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, te
     return node;
 }
 
-const STATUS_TEXT: Partial<Record<PanelState['status'], string>> = {
-    empty: 'Nothing to review yet',
-    'no-pad': 'No Rustpad pad detected in this tab. Open one on rustpad.io (or an origin added in the options); if it is already open, reload the tab.',
-    'no-editor': 'Couldn\'t find the Rustpad editor on this page',
+/**
+Model text with `backtick` spans as <code>; built with DOM nodes only, never parsed as HTML.
+*/
+function richText<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string | undefined, text: string): HTMLElementTagNameMap[K] {
+    const node = element(tag, cls);
+    for (const [index, part] of text.split(/`(?<code>[^`]+)`/u).entries()) {
+        if (index % 2 === 1) {
+            node.append(element('code', undefined, part));
+        } else if (part !== '') {
+            node.append(part);
+        }
+    }
+
+    return node;
+}
+
+const STATUS_TEXT: Partial<Record<PanelState['status'], [text: string, hint?: string]>> = {
+    empty: ['The pad is empty. Analyze becomes available once the candidate writes code.'],
+    'no-pad': ['Open a Rustpad pad in this tab to start.', 'Pad already open? Reload the tab. Self-hosted Rustpad? Add its origin in Options.'],
+    'no-editor': ['Couldn\'t find the Rustpad editor on this page.', 'Reload the tab once the pad has loaded.'],
+};
+
+type Action = 'options' | 'retry';
+const ERROR_TEXT: Record<ReviewError['kind'], [headline: string, action?: Action]> = {
+    'no-key': ['No API key set', 'options'],
+    auth: ['API key rejected', 'options'],
+    'bad-model': ['Model settings not accepted', 'options'],
+    'rate-limit': ['Provider rate limit reached', 'retry'],
+    network: ['Couldn\'t reach the provider', 'retry'],
+    incomplete: ['The review was cut off', 'retry'],
+    'bad-output': ['The model returned an unusable review', 'retry'],
+    refusal: ['The model declined to review'],
+    'too-large': ['Code too long to review'],
 };
 
 // Short labels so five steps fit side by side in a narrow panel; the full label is the step's tooltip.
@@ -65,54 +95,76 @@ function renderProgress(progress: NonNullable<PanelState['progress']>, now: numb
     return ol;
 }
 
-function renderIssues(issues: Issue[], onReveal?: RenderOptions['onReveal']): HTMLElement | null {
+type Kind = Severity | 'integrity';
+const kindOf = (i: Issue): Kind => (i.category === 'integrity' ? 'integrity' : i.severity);
+const KIND_LABEL: Record<Kind, string> = {
+    integrity: 'Integrity', error: 'Error', warning: 'Warning', info: 'Info',
+};
+// Sections in the panel: integrity first. The summary line counts severities first.
+const SECTION_ORDER: Kind[] = ['integrity', 'error', 'warning', 'info'];
+const SUMMARY_ORDER: Kind[] = ['error', 'warning', 'info', 'integrity'];
+
+const rangeText = (start: number, end: number) => (end > start ? `L${start}–${end}` : `L${start}`);
+const revealTitle = (start: number, end: number) => `Show ${rangeText(start, end)} in editor`;
+
+/**
+Makes `node` reveal `start..end` in the editor on click, Enter or Space (Space doesn't scroll the panel).
+*/
+function makeRevealing(node: HTMLElement, start: number, end: number, onReveal: Reveal): void {
+    const reveal = () => {
+        onReveal(start, end);
+    };
+
+    node.title = revealTitle(start, end);
+    node.addEventListener('click', reveal);
+    node.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' && event.key !== ' ') {
+            return;
+        }
+
+        event.preventDefault();
+        reveal();
+    });
+}
+
+function renderIssueRow(i: Issue, kind: Kind, onReveal?: Reveal): HTMLElement {
+    const row = element('div', `issue sev-${kind}`);
+    const end = i.line === null ? null : Math.max(i.endLine ?? i.line, i.line);
+    row.append(element('span', 'line', i.line === null ? '—' : rangeText(i.line, end!)));
+    const message = richText('span', 'msg', i.message);
+    // The chip adds nothing under a heading that already names it ("integrity" under "Integrity").
+    if (i.category !== kind) {
+        message.append(' ', element('span', 'chip', i.category));
+    }
+
+    row.append(message);
+    if (onReveal && i.line !== null) {
+        row.setAttribute('role', 'button');
+        row.tabIndex = 0;
+        makeRevealing(row, i.line, end!, onReveal);
+    }
+
+    return row;
+}
+
+function renderIssues(issues: Issue[], collapsed: Set<string>, onReveal?: Reveal): HTMLElement | null {
     if (issues.length === 0) {
         return null;
     }
 
     const wrap = element('div', 'issues');
-    const groups: Array<[string, Issue[]]> = [['Integrity', issues.filter(i => i.category === 'integrity')]];
-    for (const sev of ['error', 'warning', 'info'] as Severity[]) {
-        groups.push([sev, issues.filter(i => i.category !== 'integrity' && i.severity === sev)]);
-    }
-
-    for (const [label, list] of groups) {
+    for (const kind of SECTION_ORDER) {
+        const list = issues.filter(i => kindOf(i) === kind);
         if (list.length === 0) {
             continue;
         }
 
-        const g = element('section', `issue-group ${label === 'Integrity' ? 'integrity' : label}`);
-        g.append(element('h3', undefined, label));
-        for (const i of list) {
-            const row = element('div', `issue ${i.severity}`);
-            if (i.line !== null) {
-                const end = i.endLine ?? null;
-                row.append(element('span', 'line', end !== null && end > i.line ? `L${i.line}–${end}` : `L${i.line}`));
-            }
-
-            const {line} = i;
-            if (line !== null && onReveal) {
-                const reveal = () => {
-                    onReveal(line, i.endLine ?? line);
-                };
-
-                row.setAttribute('role', 'button');
-                row.tabIndex = 0;
-                row.addEventListener('click', reveal);
-                row.addEventListener('keydown', event => {
-                    if (event.key !== 'Enter' && event.key !== ' ') {
-                        return;
-                    }
-
-                    event.preventDefault();
-                    reveal();
-                });
-            }
-
-            row.append(element('span', 'chip', i.category), element('span', 'msg', i.message));
-            g.append(row);
-        }
-
+        const g = element('details', `issue-group ${kind}`);
+        g.dataset.group = kind;
+        g.open = !collapsed.has(kind);
+        const summary = element('summary');
+        summary.append(element('h3', undefined, `${KIND_LABEL[kind]} (${list.length})`));
+        g.append(summary, ...list.map(i => renderIssueRow(i, kind, onReveal)));
         wrap.append(g);
     }
 
@@ -141,12 +193,13 @@ function usageTitle(usage: Usage, total: Usage | null): string {
 }
 
 /**
-One short line: ↑ input ♻ cached · ↓ output 🧠 reasoning · Σ session totals.
+One short line: ↑ input ↺ cached · ↓ output ∴ reasoning · Σ session totals.
+Plain symbols, not emoji, so it renders in any font and in screen recordings.
 */
 function usageText(usage: Usage, total: Usage | null): string {
     const part = (glyph: string, n: number, extraGlyph: string, extra: number) =>
         `${glyph}${compact(n)}${extra > 0 ? ` ${extraGlyph}${compact(extra)}` : ''}`;
-    let text = `${part('↑', usage.input, '♻', usage.cached)} · ${part('↓', usage.output, '🧠', usage.reasoning)}`;
+    let text = `${part('↑', usage.input, '↺', usage.cached)} · ${part('↓', usage.output, '∴', usage.reasoning)}`;
     if (hasMoreThanReview(usage, total)) {
         text += ` · Σ ↑${compact(total.input)} ↓${compact(total.output)}`;
     }
@@ -154,66 +207,253 @@ function usageText(usage: Usage, total: Usage | null): string {
     return text;
 }
 
-function renderReview(review: Review, totalUsage: Usage | null, onReveal?: RenderOptions['onReveal']): HTMLElement {
-    const wrap = element('div', 'review');
-    wrap.append(element('div', 'score', `${review.score} / 6`));
+type Band = 'weak' | 'mixed' | 'solid' | 'strong';
+const bandOf = (score: number): Band => {
+    if (score <= 2) {
+        return 'weak';
+    }
+
+    if (score <= 3.5) {
+        return 'mixed';
+    }
+
+    return score <= 4.5 ? 'solid' : 'strong';
+};
+
+const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const plural = (n: number, word: string, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
+const KIND_COUNT: Record<Kind, (n: number) => string> = {
+    error: n => plural(n, 'error'),
+    warning: n => plural(n, 'warning'),
+    info: n => `${n} info`,
+    integrity: n => `${n} integrity`,
+};
+
+/**
+The summary's parts in order: [section key, text]. Zero counts are left out.
+*/
+function summaryParts(review: Review): Array<[string, string]> {
+    const parts: Array<[string, string]> = [];
+    for (const kind of SUMMARY_ORDER) {
+        const n = review.issues.filter(i => kindOf(i) === kind).length;
+        if (n > 0) {
+            parts.push([kind, KIND_COUNT[kind](n)]);
+        }
+    }
+
+    if (review.questions.length > 0) {
+        parts.push(['questions', plural(review.questions.length, 'question')]);
+    }
+
+    return parts;
+}
+
+const summaryText = (review: Review) => {
+    const text = summaryParts(review).map(([, part]) => part).join(' · ');
+    return text === '' ? 'No issues found' : text;
+};
+
+/**
+"3 errors · 4 warnings · … · 4 questions": each count scrolls the panel (never the editor) to its section.
+*/
+function renderSummary(review: Review, wrap: HTMLElement): HTMLElement {
+    const line = element('p', 'summary');
+    const parts = summaryParts(review);
+    if (parts.length === 0) {
+        line.textContent = 'No issues found';
+        return line;
+    }
+
+    for (const [index, [key, text]] of parts.entries()) {
+        if (index > 0) {
+            line.append(' · ');
+        }
+
+        const jump = element('button', 'jump', text);
+        jump.type = 'button';
+        jump.addEventListener('click', () => {
+            const target = [...wrap.querySelectorAll<HTMLElement>('[data-group]')].find(n => n.dataset.group === key);
+            if (target instanceof HTMLDetailsElement) {
+                target.open = true;
+            }
+
+            target?.scrollIntoView({block: 'start', behavior: 'smooth'});
+        });
+        line.append(jump);
+    }
+
+    return line;
+}
+
+const shortTime = (at: number) => new Date(at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+
+function renderQuestions(review: Review, onReveal?: Reveal): HTMLElement[] {
+    if (review.questions.length === 0) {
+        return [];
+    }
+
+    const title = element('h2', 'questions-title', `Questions to ask (${review.questions.length})`);
+    title.dataset.group = 'questions';
+    const ul = element('ul', 'questions');
+    for (const q of review.questions) {
+        const li = element('li');
+        const why = richText('p', 'why', q.why);
+        const valid = (q.lines ?? []).filter(n => Number.isSafeInteger(n) && n >= 1);
+        const lines = [...new Set(valid)].sort((a, b) => a - b);
+        for (const line of lines) {
+            const tag = onReveal ? 'button' : 'span';
+            const ref = element(tag, 'ref', `L${line}`);
+            if (onReveal && ref instanceof HTMLButtonElement) {
+                ref.type = 'button';
+                makeRevealing(ref, line, line, onReveal);
+            }
+
+            why.append(' ', ref);
+        }
+
+        li.append(richText('div', 'q', q.question), why);
+        ul.append(li);
+    }
+
+    return [title, ul];
+}
+
+function renderReview(state: PanelState & {review: Review}, collapsed: Set<string>, onReveal?: Reveal): HTMLElement {
+    const {review} = state;
+    const isDimmed = state.stale || state.status === 'analyzing' || state.error !== null;
+    const wrap = element('div', isDimmed ? 'review dimmed' : 'review');
+    wrap.dataset.reviewedAt = String(review.reviewedAt);
+    const band = bandOf(review.score);
+    const scoreLine = element('div', 'score-line');
+    scoreLine.append(element('span', 'score', `${review.score} / 6`), element('span', `band ${band}`, capitalize(band)));
+    wrap.append(scoreLine, renderSummary(review, wrap), richText('p', 'rationale', review.scoreRationale));
     if (review.usage) {
-        const line = element('div', 'meta usage', usageText(review.usage, totalUsage));
-        line.title = usageTitle(review.usage, totalUsage);
+        const line = element('div', 'meta usage', usageText(review.usage, state.totalUsage));
+        line.title = usageTitle(review.usage, state.totalUsage);
         wrap.append(line);
     }
 
-    wrap.append(element('p', 'rationale', review.scoreRationale));
-    wrap.append(
-        element('div', 'meta', `${review.servedBy} · v${review.reviewedVersionId} · ${new Date(review.reviewedAt).toLocaleTimeString()}`),
-    );
+    const meta = element('div', 'meta', `${review.servedBy.split('/').at(-1)} · ${shortTime(review.reviewedAt)}`);
+    meta.title = `${review.servedBy} · reviewed version v${review.reviewedVersionId}`;
+    wrap.append(meta);
     // A review persisted before highlights existed has no reviewedCode: nothing to map its lines onto.
-    const issues = renderIssues(review.issues, typeof review.reviewedCode === 'string' ? onReveal : undefined);
+    const reveal = typeof review.reviewedCode === 'string' ? onReveal : undefined;
+    const issues = renderIssues(review.issues, collapsed, reveal);
     if (issues) {
         wrap.append(issues);
     }
 
-    if (review.questions.length > 0) {
-        wrap.append(element('h2', undefined, 'Questions to ask'));
-        const ul = element('ul', 'questions');
-        for (const q of review.questions) {
-            const li = element('li');
-            const d = element('details');
-            d.append(element('summary', undefined, 'Why ask this?'), element('p', undefined, q.why));
-            li.append(element('div', 'q', q.question), d);
-            ul.append(li);
-        }
-
-        wrap.append(ul);
-    }
-
+    wrap.append(...renderQuestions(review, reveal));
     return wrap;
 }
 
-export type RenderOptions = {onReveal?: (start: number, end: number) => void};
-
-export function render(root: HTMLElement, state: PanelState, options: RenderOptions = {}): void {
-    const nodes: HTMLElement[] = [];
-    const message = STATUS_TEXT[state.status];
-    if (message !== undefined && message !== '') {
-        nodes.push(element('p', 'status', message));
+function renderAlert(state: PanelState & {error: ReviewError}, options: RenderOptions): HTMLElement {
+    const [headline, action] = ERROR_TEXT[state.error.kind] ?? ['Review failed'];
+    const box = element('div', 'alert');
+    box.append(element('p', 'alert-title', headline));
+    // The provider's text adds detail, unless it only repeats the headline ("No API key set. …").
+    if (!state.error.message.startsWith(headline)) {
+        box.append(element('p', 'alert-detail', state.error.message));
     }
 
-    if (state.error) {
-        nodes.push(element('p', 'error', state.error.message));
-    }
-
-    if (state.stale && state.review && state.snapshot) {
-        nodes.push(
-            element('p', 'stale', `Code changed since this review (v${state.review.reviewedVersionId} → v${state.snapshot.versionId})`),
-        );
+    if (action !== undefined) {
+        const button = element('button', undefined, action === 'options' ? 'Open options' : 'Retry');
+        button.type = 'button';
+        button.addEventListener('click', () => {
+            if (action === 'options') {
+                options.onOpenOptions?.();
+            } else {
+                options.onAnalyze?.();
+            }
+        });
+        box.append(button);
     }
 
     if (state.review) {
-        nodes.push(renderReview(state.review, state.totalUsage, options.onReveal));
+        box.append(element('p', 'alert-note', `Showing the previous review (from ${shortTime(state.review.reviewedAt)}).`));
+    }
+
+    return box;
+}
+
+function renderStale(state: PanelState, options: RenderOptions): HTMLElement {
+    const banner = element('div', 'stale');
+    banner.append(element('span', undefined, 'Code changed since this review.'));
+    if (state.status === 'analyzing') {
+        banner.append(element('span', 'muted', 'Updating…'));
+    } else if (state.status === 'ready') {
+        const button = element('button', 'link', 'Re-analyze');
+        button.type = 'button';
+        button.addEventListener('click', () => {
+            options.onAnalyze?.();
+        });
+        banner.append(button);
+    }
+
+    return banner;
+}
+
+type Reveal = (start: number, end: number) => void;
+export type RenderOptions = {onReveal?: Reveal; onAnalyze?: () => void; onOpenOptions?: () => void};
+
+const lineCount = (code: string) => code.split('\n').length;
+
+export function render(root: HTMLElement, state: PanelState, options: RenderOptions = {}): void {
+    // Groups the user collapsed stay collapsed while the same review is shown.
+    const previous = root.querySelector<HTMLElement>(':scope > .review');
+    const collapsed = new Set<string>();
+    if (state.review && previous?.dataset.reviewedAt === String(state.review.reviewedAt)) {
+        for (const g of previous.querySelectorAll<HTMLDetailsElement>('details.issue-group')) {
+            if (!g.open) {
+                collapsed.add(g.dataset.group ?? '');
+            }
+        }
+    }
+
+    const nodes: HTMLElement[] = [];
+    const message = STATUS_TEXT[state.status];
+    if (message !== undefined) {
+        nodes.push(element('p', 'status', message[0]));
+        if (message[1] !== undefined) {
+            nodes.push(element('p', 'hint', message[1]));
+        }
+    }
+
+    if (state.status === 'analyzing' && !state.review && state.snapshot) {
+        const lines = plural(lineCount(state.snapshot.code), 'line');
+        nodes.push(element('p', 'status first-run', `Reviewing ${lines}…`));
+    }
+
+    if (state.error) {
+        nodes.push(renderAlert({...state, error: state.error}, options));
+    }
+
+    if (state.stale && state.review && state.snapshot) {
+        nodes.push(renderStale(state, options));
+    }
+
+    if (state.review) {
+        nodes.push(renderReview({...state, review: state.review}, collapsed, options.onReveal));
     }
 
     root.replaceChildren(...nodes);
+}
+
+/**
+Text for the panel's polite live region: set when a review finishes or fails, empty otherwise,
+so re-renders (e.g. on every snapshot) don't repeat it.
+*/
+export function announcement(state: PanelState): string {
+    if (state.error) {
+        return `Review failed: ${(ERROR_TEXT[state.error.kind] ?? ['Review failed'])[0]}`;
+    }
+
+    if (state.status === 'ready' && state.review && !state.stale) {
+        const {review} = state;
+        return `Review ready: ${review.score} / 6, ${capitalize(bandOf(review.score))}. ${summaryText(review)}`;
+    }
+
+    return '';
 }
 
 /**
@@ -227,27 +467,72 @@ export function renderStepper(root: HTMLElement, state: PanelState, now = Date.n
     }
 }
 
+const analyzeLabel = (state: PanelState, now: number) => {
+    if (state.status !== 'analyzing') {
+        return 'Analyze';
+    }
+
+    return state.progress ? `Analyzing… ${Math.max(0, Math.floor((now - state.progress.startedAt) / 1000))}s` : 'Analyzing…';
+};
+
 /**
-The 1 s tick while analyzing: updates only the current step's elapsed text in the stepper container,
-so the spinner and everything in the result survive (a full render replaces every node).
+The 1 s tick while analyzing: updates only the current step's elapsed text in the stepper container
+and the Analyze button's seconds, so the spinner and everything in the result survive (a full render
+replaces every node).
 */
-export function tickElapsed(root: HTMLElement, state: PanelState, now = Date.now()): void {
-    const span = root.querySelector(':scope > ol.progress > li.current > span.elapsed');
-    if (!span || !state.progress || state.status !== 'analyzing') {
+export function tickElapsed(root: HTMLElement, state: PanelState, now = Date.now(), analyze?: HTMLButtonElement): void {
+    if (!state.progress || state.status !== 'analyzing') {
         return;
     }
 
+    if (analyze) {
+        const label = analyzeLabel(state, now);
+        if (analyze.textContent !== label) {
+            analyze.textContent = label;
+        }
+    }
+
+    const span = root.querySelector(':scope > ol.progress > li.current > span.elapsed');
     const text = elapsedText(state.progress, now);
-    if (span.textContent !== text) {
+    if (span && span.textContent !== text) {
         span.textContent = text;
     }
 }
 
-export type Controls = {analyze: HTMLButtonElement; problem: HTMLTextAreaElement};
+export type Controls = {
+    analyze: HTMLButtonElement;
+    problem: HTMLTextAreaElement;
+    problemBox: HTMLDetailsElement;
+    problemLabel: HTMLElement;
+};
 
-export function syncControls(c: Controls, state: PanelState): void {
-    c.analyze.disabled = ['analyzing', 'no-pad', 'no-editor'].includes(state.status);
-    if (c.problem.ownerDocument.activeElement !== c.problem && c.problem.value !== state.problem) {
+const ANALYZE_DISABLED: Partial<Record<PanelState['status'], string>> = {
+    analyzing: 'A review is running',
+    'no-pad': 'Open a Rustpad pad in this tab first',
+    'no-editor': 'The Rustpad editor wasn\'t found on this page',
+    empty: 'The pad is empty: nothing to review yet',
+};
+
+export function syncControls(c: Controls, state: PanelState, now = Date.now()): void {
+    const why = ANALYZE_DISABLED[state.status];
+    c.analyze.disabled = why !== undefined;
+    c.analyze.title = why ?? '';
+    c.analyze.textContent = analyzeLabel(state, now);
+    c.analyze.setAttribute('aria-busy', String(state.status === 'analyzing'));
+    const isFocused = c.problem.ownerDocument.activeElement === c.problem;
+    if (!isFocused && c.problem.value !== state.problem) {
         c.problem.value = state.problem;
     }
+
+    const problem = state.problem.trim();
+    c.problemLabel.textContent = problem === '' ? 'Problem statement (optional)' : `Problem: ${problem.replaceAll(/\s+/gu, ' ')}`;
+    c.problemBox.hidden = state.status === 'no-pad' || state.status === 'no-editor';
+    // Collapsed when a review arrives (once per review) and it holds text; the user can open it again.
+    const reviewed = state.review ? String(state.review.reviewedAt) : '';
+    if (isFocused || problem === '' || reviewed === '' || reviewed === c.problemBox.dataset.collapsedFor) {
+        return;
+    }
+
+    c.problemBox.open = false;
+    c.problemBox.dataset.collapsedFor = reviewed;
 }
