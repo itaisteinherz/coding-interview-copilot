@@ -41,10 +41,12 @@ jobs:
       - name: Test
         run: npm test
 
+      # Attach the built extension to every PR run (so reviewers can load it
+      # unpacked) and to every push to main.
       - name: Upload extension artifact
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
         uses: actions/upload-artifact@v4
         with:
-          name: rustpad-interview-copilot-${{ github.sha }}
+          name: ${{ github.event_name == 'pull_request' && format('rustpad-interview-copilot-pr{0}-{1}', github.event.number, github.event.pull_request.head.sha) || format('rustpad-interview-copilot-{0}', github.sha) }}
           path: dist/
           if-no-files-found: error
