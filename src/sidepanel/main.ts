@@ -14,9 +14,21 @@ const NO_PAD: PanelState = {
     status: 'no-pad', snapshot: null, review: null, error: null, stale: false, problem: '', progress: null,
 };
 
+let latest: PanelState = NO_PAD;
+let ticker: ReturnType<typeof setInterval> | undefined;
+
 function show(state: PanelState): void {
+    latest = state;
     render(result, state);
     syncControls(controls, state);
+    if (state.status === 'analyzing') {
+        ticker ??= setInterval(() => {
+            render(result, latest);
+        }, 1000);
+    } else if (ticker !== undefined) {
+        clearInterval(ticker);
+        ticker = undefined;
+    }
 }
 
 const conn = new PanelConnection({

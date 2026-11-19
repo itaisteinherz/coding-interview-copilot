@@ -1,8 +1,10 @@
-import type {
-    Issue,
-    PanelState,
-    Review,
-    Severity,
+import {
+    PHASES,
+    type Issue,
+    type PanelState,
+    type Phase,
+    type Review,
+    type Severity,
 } from '../shared/types.js';
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -24,6 +26,37 @@ const STATUS_TEXT: Partial<Record<PanelState['status'], string>> = {
     'no-editor': 'Couldn\'t find the Rustpad editor on this page',
     analyzing: 'Analyzing…',
 };
+
+const PHASE_LABEL: Record<Phase, string> = {
+    sending: 'Sending code',
+    started: 'Model started',
+    thinking: 'Thinking',
+    writing: 'Writing review',
+    checking: 'Checking result',
+};
+
+function renderProgress(progress: NonNullable<PanelState['progress']>, now: number): HTMLElement {
+    const ol = element('ol', 'progress');
+    const currentIndex = PHASES.indexOf(progress.phase);
+    for (const [index, phase] of PHASES.entries()) {
+        let cls = '';
+        if (index === currentIndex) {
+            cls = 'current';
+        } else if (index < currentIndex) {
+            cls = progress.reached.includes(phase) ? 'done' : 'skipped';
+        }
+
+        const li = element('li', cls, PHASE_LABEL[phase]);
+        if (cls === 'current') {
+            const seconds = Math.max(0, Math.floor((now - progress.phaseStartedAt) / 1000));
+            li.append(element('span', 'elapsed', `${seconds}s`));
+        }
+
+        ol.append(li);
+    }
+
+    return ol;
+}
 
 function renderIssues(issues: Issue[]): HTMLElement | null {
     if (issues.length === 0) {
@@ -88,10 +121,14 @@ function renderReview(review: Review): HTMLElement {
     return wrap;
 }
 
-export function render(root: HTMLElement, state: PanelState): void {
+export type RenderOptions = {now?: number; onReveal?: (start: number, end: number) => void};
+
+export function render(root: HTMLElement, state: PanelState, options: RenderOptions = {}): void {
     const nodes: HTMLElement[] = [];
     const message = STATUS_TEXT[state.status];
-    if (message !== undefined && message !== '') {
+    if (state.status === 'analyzing' && state.progress) {
+        nodes.push(renderProgress(state.progress, options.now ?? Date.now()));
+    } else if (message !== undefined && message !== '') {
         nodes.push(element('p', 'status', message));
     }
 
