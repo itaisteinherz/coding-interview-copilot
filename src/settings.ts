@@ -29,7 +29,7 @@ export const DEFAULT_SETTINGS: Settings = {
     customOrigins: [],
     baseUrl: PROVIDER_PRESETS.openai.baseUrl,
     highlightInEditor: true,
-    reasoningEffort: 'medium',
+    reasoningEffort: 'low',
 };
 
 const KEY = 'settings';
@@ -51,7 +51,7 @@ export async function getSettings(): Promise<Settings> {
     const {apiKey: legacy, ...stored} = (got[KEY] as (Partial<Settings> & {apiKey?: string}) | undefined) ?? {};
     const s: Settings = {...DEFAULT_SETTINGS, ...stored, apiKeys: {...stored.apiKeys}};
     if (!REASONING_EFFORTS.includes(s.reasoningEffort)) {
-        s.reasoningEffort = 'medium';
+        s.reasoningEffort = DEFAULT_SETTINGS.reasoningEffort;
     }
 
     // Legacy single key: it was entered for whichever provider was stored, so bind it to that origin.

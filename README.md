@@ -38,7 +38,7 @@ Open the extension's options page (the **Options** link in the side panel, or ri
 - **Provider**: OpenAI, Together AI, or Custom (any OpenAI-compatible provider that supports the Responses API; enter its base URL).
 - **API key**: stored only in this browser, one key per provider. **Test key** checks the key and the model.
 - **Model**: pick one from the list (**Refresh** loads the provider's models) or type a model id.
-- **Reasoning effort**: low, medium or high. Lower is faster and cheaper; higher may catch subtler issues.
+- **Reasoning effort**: low (the default), medium or high. Lower is faster and cheaper; higher may catch subtler issues.
 - **Auto-analyze**: review the pad automatically once the candidate stops typing for 20 seconds. Off by default.
 - **Highlight in editor**: mark the issue lines in your own editor. On by default.
 - **Self-hosted Rustpad origins** (optional): rustpad.io is built in; add your own Rustpad servers here. The browser asks for permission for each one.
