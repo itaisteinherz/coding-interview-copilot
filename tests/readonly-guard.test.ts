@@ -8,14 +8,21 @@ import {join} from 'node:path';
 import {describe, expect, it} from 'vitest';
 
 // The safety rule: never change the pad's text, the cursor, selection or focus, or the editor's
-// options; only add decorations (decorations API) and one <style> (src/page/style.ts).
-const NAMES = 'setValue|applyEdits|pushEditOperations|executeEdits|pushUndoStop|setModel|trigger|setSelections?|setPosition|focus|updateOptions|send';
+// options, and never cause traffic to Rustpad; only add decorations (decorations API) and one
+// <style> (src/page/style.ts).
+const NAMES = [
+    'setValue|applyEdits|pushEditOperations|executeEdits|pushUndoStop|pushStackElement|setModel|setModelLanguage|setEOL|pushEOL',
+    'undo|redo|trigger|executeCommand|getAction|run|setSelections?|setPosition|focus|updateOptions|send|click',
+].join('|');
+// Network: anything that could talk to Rustpad (or anywhere) from the page or content script.
+const NETWORK = String.raw`(?<![\w$])fetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon`;
 const APPEND = /\.append\(/u;
 const FORBIDDEN: RegExp[] = [
     new RegExp(String.raw`\.(?:${NAMES})\s*\(`, 'u'),
     /dispatchEvent|execCommand|appendChild|insertBefore|innerHTML\s*=|\.prepend\(/u,
-    // Bracket access, e.g. m["setValue"](...)
-    new RegExp(`\\[\\s*["'\`](?:${NAMES})["'\`]\\s*\\]`, 'u'),
+    new RegExp(NETWORK, 'u'),
+    // Bracket access, e.g. m["setValue"](...) or window["fetch"](...)
+    new RegExp(`\\[\\s*["'\`](?:${NAMES}|fetch)["'\`]\\s*\\]`, 'u'),
 ];
 // The one file allowed to call `.append(` (one <style> on document.head).
 const STYLE_FILE = join('src', 'page', 'style.ts');
@@ -118,6 +125,15 @@ describe('read-only guard', () => {
             'trigger',
             'updateOptions',
             'setModel',
+            'executeCommand',
+            'getAction',
+            'run',
+            'setModelLanguage',
+            'setEOL',
+            'pushEOL',
+            'undo',
+            'redo',
+            'pushStackElement',
         ];
         for (const name of names) {
             expect(scan(`ed.${name}(x)`), name).toHaveLength(1);
@@ -127,6 +143,29 @@ describe('read-only guard', () => {
         for (const code of ['el.dispatchEvent(e)', 'document.execCommand("x")', 'el.innerHTML = s', 'p.insertBefore(a, b)', 'p.appendChild(a)', 'p.prepend(a)', 'p.append(a)']) {
             expect(scan(code), code).toHaveLength(1);
         }
+    });
+
+    it('forbids chained editor actions', () => {
+        expect(scan('ed.getAction("editor.action.formatDocument")?.run()')).toHaveLength(2);
+        expect(scan('ed.getAction(id).run()')).toHaveLength(2);
+    });
+
+    it('forbids network traffic and synthetic clicks', () => {
+        for (const code of [
+            'fetch(url)',
+            'await fetch (url)',
+            'window.fetch(url)',
+            'new XMLHttpRequest()',
+            'new WebSocket(u)',
+            'navigator.sendBeacon(u, d)',
+            'button.click()',
+            'el["click"]()',
+        ]) {
+            expect(scan(code), code).toHaveLength(1);
+        }
+
+        // Not network: names that merely contain the words.
+        expect(scan('const prefetch = 1; refetchCount++; onClick(x); el.addEventListener("click", f);')).toEqual([]);
     });
 
     it('allows the decoration and reveal calls', () => {
