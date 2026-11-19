@@ -20,7 +20,7 @@ export function startBridge(
     win: Window & {monaco?: MonacoLike},
     options: {debounceMs?: number} = {},
 ): () => void {
-    const release = claimOnce(win, '__rustpadCopilotBridge');
+    const release = claimOnce(win, '__codingInterviewCopilotBridge');
     if (!release) {
         return noop;
     }
@@ -47,7 +47,7 @@ export function startBridge(
         }
 
         post({
-            source: 'rustpad-copilot-bridge',
+            source: 'coding-interview-copilot-bridge',
             type: 'snapshot',
             snapshot: {
                 code: model.getValue(),
@@ -153,7 +153,7 @@ export function startBridge(
             }
 
             clearInterval(pollTimer);
-            post({source: 'rustpad-copilot-bridge', type: 'no-editor'});
+            post({source: 'coding-interview-copilot-bridge', type: 'no-editor'});
         }, POLL_MS);
     }
 

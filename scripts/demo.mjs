@@ -2,7 +2,7 @@
 //   A "interviewer": has the extension; its side panel is opened as a normal page pinned to the pad tab (?tab=<id>).
 //   B "candidate":   no extension; the only browser that ever types into the pad.
 // Mock mode (no TOGETHER_API_KEY) uses scripts/mock-llm.mjs; live mode uses Together AI with the key from the env.
-// Prereqs: `npm run build`. Output: demo-output/{rustpad-copilot-demo.mp4,result.json,still-*.png}.
+// Prereqs: `npm run build`. Output: demo-output/{coding-interview-copilot-demo.mp4,result.json,still-*.png}.
 import {spawnSync} from 'node:child_process';
 import {
     existsSync,
@@ -37,7 +37,7 @@ const REVIEW_TIMEOUT = isLive ? 120_000 : 30_000;
 mkdirSync(out, {recursive: true});
 // Start clean: stale recordings or results from an earlier run must not be mistaken for this run's output.
 for (const f of readdirSync(out)) {
-    if (/^(?:raw-.*\.mp4|still-.*\.png|captions\.ass|rustpad-copilot-demo\.mp4|result\.json)$/u.test(f)) {
+    if (/^(?:raw-.*\.mp4|still-.*\.png|captions\.ass|coding-interview-copilot-demo\.mp4|result\.json)$/u.test(f)) {
         rmSync(path.join(out, f), {force: true});
     }
 }
@@ -365,7 +365,7 @@ try {
 }
 
 // Compose side by side (both scaled to 900 px high), with short captions in a strip above when a font exists.
-const video = path.join(out, 'rustpad-copilot-demo.mp4');
+const video = path.join(out, 'coding-interview-copilot-demo.mp4');
 if (existsSync(path.join(out, 'raw-candidate.mp4')) && existsSync(path.join(out, 'raw-panel.mp4')) && marks.end) {
     const caps = [
         ['start', 'language', 'Candidate (left) and interviewer\'s Copilot panel (right) on one live Rustpad pad'],

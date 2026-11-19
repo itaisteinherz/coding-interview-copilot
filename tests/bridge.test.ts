@@ -30,7 +30,7 @@ describe('startBridge', () => {
         startBridge(win);
         expect(postMessage).toHaveBeenCalledTimes(1);
         expect(postMessage.mock.calls[0][0]).toEqual({
-            source: 'rustpad-copilot-bridge',
+            source: 'coding-interview-copilot-bridge',
             type: 'snapshot',
             snapshot: {
                 code: 'let x', language: 'typescript', versionId: 1, capturedAt: 1000,
@@ -206,7 +206,7 @@ describe('startBridge', () => {
         vi.advanceTimersByTime(29_999);
         expect(postMessage).not.toHaveBeenCalled();
         vi.advanceTimersByTime(1);
-        expect(msgs(postMessage)).toEqual([{source: 'rustpad-copilot-bridge', type: 'no-editor'}]);
+        expect(msgs(postMessage)).toEqual([{source: 'coding-interview-copilot-bridge', type: 'no-editor'}]);
         expect(postMessage.mock.calls[0][1]).toBe('https://rustpad.io');
         vi.advanceTimersByTime(60_000);
         expect(postMessage).toHaveBeenCalledTimes(1);
