@@ -5,14 +5,44 @@ import {SYSTEM_PROMPT, buildUserMessage, type ReviewContext} from './prompt.js';
 import {REVIEW_FORMAT} from './schema.js';
 
 export type ReviewError = {
-    kind: 'no-key' | 'auth' | 'rate-limit' | 'network' | 'refusal' | 'incomplete' | 'bad-output' | 'too-large';
+    kind: 'no-key' | 'auth' | 'rate-limit' | 'network' | 'bad-model' | 'refusal' | 'incomplete' | 'bad-output' | 'too-large';
     message: string;
 };
 
 const MAX_CODE_CHARS = 100_000;
+const MAX_MESSAGE_CHARS = 200;
+
+/**
+ Error text shown in the UI. Some providers (Together) answer unknown routes with their website's
+ HTML page, which can embed the signed-in user's web session, so HTML is never passed through.
+ */
+function safeMessage(error: unknown): string {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/<!doctype html|<html[\s>]/iu.test(message)) {
+        const status = error instanceof OpenAI.APIError && error.status !== undefined ? `${error.status} ` : '';
+        return `${status}The provider returned a web page instead of an API response.`;
+    }
+
+    return message.length > MAX_MESSAGE_CHARS ? `${message.slice(0, MAX_MESSAGE_CHARS)}…` : message;
+}
+
+/**
+One client per call; `credentials: 'omit'` keeps the user's provider web cookies off API requests.
+*/
+function makeClient(options: {apiKey: string; baseUrl: string}): OpenAI {
+    // DangerouslyAllowBrowser is required in an extension service worker. It is acceptable
+    // because the key is the user's own and never leaves their machine except to the configured OpenAI-compatible provider.
+    return new OpenAI({
+        apiKey: options.apiKey,
+        // eslint-disable-next-line @typescript-eslint/naming-convention -- OpenAI SDK option name
+        baseURL: options.baseUrl,
+        dangerouslyAllowBrowser: true,
+        fetchOptions: {credentials: 'omit'},
+    });
+}
 
 export function mapError(error: unknown): ReviewError {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = safeMessage(error);
     if (error instanceof OpenAI.AuthenticationError) {
         return {kind: 'auth', message};
     }
@@ -26,7 +56,11 @@ export function mapError(error: unknown): ReviewError {
         return {kind: 'network', message};
     }
 
-    // Any other API failure (400, 403, 404, 5xx...) is reported as "network" with the SDK's
+    if (error instanceof OpenAI.NotFoundError) {
+        return {kind: 'bad-model', message: `${message} Check the base URL and the exact model id.`};
+    }
+
+    // Any other API failure (400, 403, 5xx...) is reported as "network" with the SDK's
     // message: the panel only needs a readable one-liner, and the union has no better fit.
     // eslint-disable-next-line unicorn/prefer-ternary -- one `if` per error class reads clearer than a nested ternary
     if (error instanceof OpenAI.APIError) {
@@ -51,10 +85,7 @@ export async function reviewCode(
         return {kind: 'too-large', message: `Code is ${s.code.length} characters; the limit is ${MAX_CODE_CHARS}.`};
     }
 
-    // DangerouslyAllowBrowser is required in an extension service worker. It is acceptable
-    // because the key is the user's own and never leaves their machine except to the configured OpenAI-compatible provider.
-    // eslint-disable-next-line @typescript-eslint/naming-convention -- OpenAI SDK option name
-    const c = client ?? new OpenAI({apiKey: options.apiKey, baseURL: options.baseUrl, dangerouslyAllowBrowser: true});
+    const c = client ?? makeClient(options);
 
     let response;
     try {
@@ -120,8 +151,7 @@ export async function checkKey(
         return {kind: 'no-key', message: 'No API key set.'};
     }
 
-    // eslint-disable-next-line @typescript-eslint/naming-convention -- OpenAI SDK option name
-    const c = client ?? new OpenAI({apiKey: options.apiKey, baseURL: options.baseUrl, dangerouslyAllowBrowser: true});
+    const c = client ?? makeClient(options);
     try {
         await c.models.retrieve(options.model);
         return null;
@@ -131,17 +161,26 @@ export async function checkKey(
             return mapError(error);
         }
 
+        const wanted = options.model.toLowerCase();
+        const similar: string[] = [];
         try {
             for await (const m of c.models.list()) {
                 if (m.id === options.model) {
                     return null;
+                }
+
+                // Catch a missing org prefix ("DeepSeek-V4.1-Flash" vs "deepseek-ai/DeepSeek-V4.1-Flash") or wrong case.
+                const id = m.id.toLowerCase();
+                if (id === wanted || id.endsWith(`/${wanted}`)) {
+                    similar.push(m.id);
                 }
             }
         } catch (listError) {
             return mapError(listError);
         }
 
-        return mapError(error);
+        const hint = similar.length > 0 ? ` Did you mean ${similar.slice(0, 3).map(id => `"${id}"`).join(' or ')}?` : '';
+        return {kind: 'bad-model', message: `Model "${options.model}" isn't offered by this provider.${hint}`};
     }
 }
 

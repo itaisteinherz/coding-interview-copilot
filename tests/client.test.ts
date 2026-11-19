@@ -157,14 +157,91 @@ describe('checkKey', () => {
             yield {id: 'gpt-x'};
         }))).toBeNull();
     });
-    it('reports the retrieve error when the model is not listed', async () => {
+    it('reports bad-model when the model is not listed', async () => {
         expect(await checkKey(options, models(async () => {
             throw nf();
         }, async function * () {
             yield {id: 'other'};
-        }))).toMatchObject({kind: 'network'});
+        }))).toMatchObject({kind: 'bad-model', message: 'Model "gpt-x" isn\'t offered by this provider.'});
     });
     it('no-key', async () => {
         expect(await checkKey({...options, apiKey: ''}, models(async () => ({})))).toMatchObject({kind: 'no-key'});
+    });
+});
+
+describe('provider error pages', () => {
+    // Together answers unknown routes and model ids with its website's HTML 404 page, which embeds the
+    // signed-in user's web session. None of that may reach the UI.
+    const htmlPage = '<!DOCTYPE html><html><head><title>Together</title></head><body>'
+        + '{"session":{"user":{"email":"someone@example.com"},"sessionToken":"ses_SECRET"}}'
+        + `<p>Page not found</p>${'x'.repeat(5000)}</body></html>`;
+    const stubFetch = (handler: (url: string, init: RequestInit) => Response) => {
+        const orig = fetch;
+        const calls: Array<{url: string; init: RequestInit}> = [];
+        globalThis.fetch = (async (u: any, init: any) => {
+            const url = String(u);
+            calls.push({url, init});
+            return handler(url, init);
+        }) as any;
+        return {
+            calls, restore() {
+                globalThis.fetch = orig;
+            },
+        };
+    };
+
+    const together = {...options, baseUrl: 'https://api.together.ai/v1', model: 'DeepSeek-V4.1-Flash'};
+    const listBody = {object: 'list', data: [{id: 'deepseek-ai/DeepSeek-V4.1-Flash', object: 'model'}, {id: 'zai-org/GLM-5.3', object: 'model'}]};
+    const togetherLike = (url: string) => (url.endsWith('/models')
+        ? Response.json(listBody)
+        : new Response(htmlPage, {status: 404, headers: {'content-type': 'text/html; charset=utf-8'}}));
+
+    it('checkKey reports an unknown model as bad-model and suggests the full id', async () => {
+        const f = stubFetch(togetherLike);
+        try {
+            const r = await checkKey(together);
+            expect(r?.kind).toBe('bad-model');
+            expect(r?.message).toContain('DeepSeek-V4.1-Flash');
+            expect(r?.message).toContain('deepseek-ai/DeepSeek-V4.1-Flash');
+            expect(r?.message).not.toContain('<');
+        } finally {
+            f.restore();
+        }
+    });
+
+    it('checkKey accepts the full model id via the list fallback', async () => {
+        const f = stubFetch(togetherLike);
+        try {
+            expect(await checkKey({...together, model: 'deepseek-ai/DeepSeek-V4.1-Flash'})).toBeNull();
+        } finally {
+            f.restore();
+        }
+    });
+
+    it('reviewCode never surfaces an HTML error page', async () => {
+        const f = stubFetch(togetherLike);
+        try {
+            const r = (await reviewCode(snap, ctx, together)) as ReviewError;
+            expect(r.kind).toBe('bad-model');
+            expect(r.message).toContain('404');
+            expect(r.message).not.toMatch(/<|ses_SECRET|someone@example\.com/u);
+            expect(r.message.length).toBeLessThan(300);
+        } finally {
+            f.restore();
+        }
+    });
+
+    it('never sends browser cookies to the provider', async () => {
+        const f = stubFetch(togetherLike);
+        try {
+            await checkKey(together);
+            await reviewCode(snap, ctx, together);
+            expect(f.calls.length).toBeGreaterThan(0);
+            for (const c of f.calls) {
+                expect(c.init.credentials).toBe('omit');
+            }
+        } finally {
+            f.restore();
+        }
     });
 });
