@@ -62,11 +62,19 @@ export class PanelConnection {
         this.pingTimer = undefined;
     }
 
-    send(m: PanelToWorker): void {
+    /**
+  True when the message was handed to a live port; false while disconnected (it is dropped, not queued).
+  */
+    send(m: PanelToWorker): boolean {
+        if (!this.port) {
+            return false;
+        }
+
         try {
-            this.port?.postMessage(m);
+            this.port.postMessage(m);
+            return true;
         } catch {
-            // Port is gone; the reconnect logic will re-subscribe
+            return false; // Port is gone; the reconnect logic will re-subscribe
         }
     }
 

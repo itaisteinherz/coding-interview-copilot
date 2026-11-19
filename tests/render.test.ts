@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {render, syncControls} from '../src/sidepanel/render.js';
+import {render, syncControls, tickElapsed} from '../src/sidepanel/render.js';
 import type {PanelState, Review} from '../src/shared/types.js';
 
 const review: Review = {
@@ -193,6 +193,36 @@ describe('syncControls', () => {
             expect([...r.querySelectorAll(':scope > ol.progress > li')].map(li => li.className)).toEqual(['done', 'done', 'skipped', 'current', '']);
         });
 
+        it('a tick updates only the elapsed text and keeps every other node (open details, issue rows)', () => {
+            const r = root();
+            const s = {...prog('thinking', ['sending', 'started', 'thinking']), review};
+            render(r, s, {now: 2000, onReveal() {}});
+            const details = r.querySelector('details')!;
+            details.open = true;
+            const row = r.querySelector('.issue')!;
+            const list = r.querySelector('ol.progress')!;
+            const elapsed = r.querySelector('.elapsed')!;
+            const before = [...r.querySelectorAll('*')];
+            expect(elapsed.textContent).toBe('1s');
+            tickElapsed(r, s, 7500);
+            expect(elapsed.textContent).toBe('6s');
+            expect(r.querySelector('.elapsed')).toBe(elapsed);
+            expect(r.querySelector('.issue')).toBe(row);
+            expect(r.querySelector('ol.progress')).toBe(list);
+            expect(r.querySelector('details')).toBe(details);
+            expect(details.open).toBe(true);
+            expect([...r.querySelectorAll('*')]).toEqual(before);
+        });
+
+        it('a tick without progress or a stepper changes nothing', () => {
+            const r = root();
+            render(r, mk({review}));
+            const html = r.innerHTML;
+            tickElapsed(r, mk({review}), 9000);
+            tickElapsed(r, prog('sending', ['sending']), 9000);
+            expect(r.innerHTML).toBe(html);
+        });
+
         it('is idempotent and has no stepper otherwise', () => {
             const r = root();
             const s = prog('sending', ['sending']);
@@ -238,6 +268,41 @@ describe('syncControls', () => {
             });
             r.querySelector('.issue')!.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
             expect(calls).toEqual([[9, 9]]);
+        });
+
+        it('Space works too and does not scroll the panel', () => {
+            const r = root();
+            const calls: Array<[number, number]> = [];
+            render(r, withIssues(issue({})), {
+                onReveal(a, b) {
+                    calls.push([a, b]);
+                },
+            });
+            const event = new KeyboardEvent('keydown', {key: ' ', bubbles: true, cancelable: true});
+            r.querySelector('.issue')!.dispatchEvent(event);
+            expect(calls).toEqual([[9, 11]]);
+            expect(event.defaultPrevented).toBe(true);
+            const other = new KeyboardEvent('keydown', {key: 'a', bubbles: true, cancelable: true});
+            r.querySelector('.issue')!.dispatchEvent(other);
+            expect(calls).toHaveLength(1);
+            expect(other.defaultPrevented).toBe(false);
+        });
+
+        it('rows of a review without reviewedCode (persisted before highlights) are not clickable', () => {
+            const r = root();
+            const calls: Array<[number, number]> = [];
+            const {reviewedCode: _dropped, ...legacy} = {...review, issues: [issue({})]};
+            render(r, mk({review: legacy as unknown as Review}), {
+                onReveal(a, b) {
+                    calls.push([a, b]);
+                },
+            });
+            const row = r.querySelector<HTMLElement>('.issue')!;
+            expect(row.getAttribute('role')).toBeNull();
+            expect(row.hasAttribute('tabindex')).toBe(false);
+            row.click();
+            row.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+            expect(calls).toEqual([]);
         });
 
         it('rows without a line are not clickable', () => {

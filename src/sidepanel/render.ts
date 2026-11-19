@@ -35,6 +35,9 @@ const PHASE_LABEL: Record<Phase, string> = {
     checking: 'Checking result',
 };
 
+const elapsedText = (progress: NonNullable<PanelState['progress']>, now: number) =>
+    `${Math.max(0, Math.floor((now - progress.phaseStartedAt) / 1000))}s`;
+
 function renderProgress(progress: NonNullable<PanelState['progress']>, now: number): HTMLElement {
     const ol = element('ol', 'progress');
     const currentIndex = PHASES.indexOf(progress.phase);
@@ -48,8 +51,7 @@ function renderProgress(progress: NonNullable<PanelState['progress']>, now: numb
 
         const li = element('li', cls, PHASE_LABEL[phase]);
         if (cls === 'current') {
-            const seconds = Math.max(0, Math.floor((now - progress.phaseStartedAt) / 1000));
-            li.append(element('span', 'elapsed', `${seconds}s`));
+            li.append(element('span', 'elapsed', elapsedText(progress, now)));
         }
 
         ol.append(li);
@@ -93,7 +95,7 @@ function renderIssues(issues: Issue[], onReveal?: RenderOptions['onReveal']): HT
                 row.tabIndex = 0;
                 row.addEventListener('click', reveal);
                 row.addEventListener('keydown', event => {
-                    if (event.key !== 'Enter') {
+                    if (event.key !== 'Enter' && event.key !== ' ') {
                         return;
                     }
 
@@ -118,7 +120,8 @@ function renderReview(review: Review, onReveal?: RenderOptions['onReveal']): HTM
     wrap.append(
         element('div', 'meta', `${review.servedBy} · v${review.reviewedVersionId} · ${new Date(review.reviewedAt).toLocaleTimeString()}`),
     );
-    const issues = renderIssues(review.issues, onReveal);
+    // A review persisted before highlights existed has no reviewedCode: nothing to map its lines onto.
+    const issues = renderIssues(review.issues, typeof review.reviewedCode === 'string' ? onReveal : undefined);
     if (issues) {
         wrap.append(issues);
     }
@@ -166,6 +169,22 @@ export function render(root: HTMLElement, state: PanelState, options: RenderOpti
     }
 
     root.replaceChildren(...nodes);
+}
+
+/**
+The 1 s tick while analyzing: updates only the current step's elapsed text, so open details,
+focus, selection, the spinner and clicks in progress survive (a full render replaces every node).
+*/
+export function tickElapsed(root: HTMLElement, state: PanelState, now = Date.now()): void {
+    const span = root.querySelector(':scope > ol.progress > li.current > span.elapsed');
+    if (!span || !state.progress || state.status !== 'analyzing') {
+        return;
+    }
+
+    const text = elapsedText(state.progress, now);
+    if (span.textContent !== text) {
+        span.textContent = text;
+    }
 }
 
 export type Controls = {analyze: HTMLButtonElement; problem: HTMLTextAreaElement};

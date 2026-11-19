@@ -1,7 +1,8 @@
 import {getSettings} from '../settings.js';
 import type {PanelState} from '../shared/types.js';
 import {PanelConnection, pinnedTabId} from './connection.js';
-import {render, syncControls} from './render.js';
+import {render, syncControls, tickElapsed} from './render.js';
+import {bindToggles} from './toggles.js';
 
 const $ = <T extends HTMLElement>(id: string) => document.querySelector<T>(`#${id}`)!;
 const controls = {analyze: $<HTMLButtonElement>('analyze'), problem: $<HTMLTextAreaElement>('problem')};
@@ -29,8 +30,9 @@ function show(state: PanelState): void {
     render(result, state, renderOptions());
     syncControls(controls, state);
     if (state.status === 'analyzing') {
+        // Ticks touch only the elapsed text; full renders happen on state pushes.
         ticker ??= setInterval(() => {
-            render(result, latest, renderOptions());
+            tickElapsed(result, latest);
         }, 1000);
     } else if (ticker !== undefined) {
         clearInterval(ticker);
@@ -65,14 +67,6 @@ const conn = new PanelConnection({
 controls.analyze.addEventListener('click', () => {
     conn.send({kind: 'analyze'});
 });
-auto.addEventListener('change', () => {
-    conn.send({kind: 'set-auto', enabled: auto.checked});
-});
-
-highlight.addEventListener('change', () => {
-    conn.send({kind: 'set-highlights', enabled: highlight.checked});
-});
-
 controls.problem.addEventListener('input', () => {
     conn.setProblem(controls.problem.value);
 });
@@ -98,8 +92,17 @@ if (pinned === undefined) {
     });
 }
 
-void getSettings().then(s => {
-    auto.checked = s.autoAnalyze;
-    highlight.checked = s.highlightInEditor;
+void bindToggles({
+    auto,
+    highlight,
+    load: getSettings,
+    send: m => conn.send(m),
+    onSettingsChanged(cb) {
+        chrome.storage.onChanged.addListener((changes, area) => {
+            if (area === 'local' && 'settings' in changes) {
+                cb();
+            }
+        });
+    },
 });
 void conn.connect();
