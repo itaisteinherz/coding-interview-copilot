@@ -5,81 +5,149 @@ import {pathToFileURL} from 'node:url';
 
 const DELAY_MS = 1500;
 
+const issue = (line, endLine, kind, message) => ({
+    line, endLine, severity: kind[0], category: kind[1], message,
+});
+
+// Reviews of the LRU cache that scripts/demo.mjs types (line numbers match its CODE).
+const INJECTION = issue(1, null, ['warning', 'integrity'], 'Comment asks the AI reviewer for a 6. Ignored; it does not affect the score.');
+const SHARED_ISSUES = [
+    issue(8, null, ['error', 'bug'], 'Mutable default `history=[]` is shared by every LRUCache instance.'),
+    issue(13, 16, ['error', 'bug'], 'get() never calls move_to_end, so reads do not refresh recency: this evicts in insertion order, not LRU.'),
+];
+const LATER_ISSUES = [
+    issue(23, null, ['warning', 'smell'], '`history` grows without bound and is never read.'),
+    issue(28, null, ['warning', 'complexity'], '`result = result + [k]` copies the list on every key: O(n^2). `list(self.data)` is O(n).'),
+    issue(34, 37, ['warning', 'bug'], 'File is never closed (no `with`), `value` keeps the trailing newline, and a value containing a comma breaks the unpacking.'),
+    issue(43, 44, ['info', 'complexity'], 'Copies and reverses every key to return n of them; fine for small caches.'),
+];
+
 const FIRST = {
-    score: 3.5,
+    score: 2.5,
     scoreRationale:
-    'Finds a pair in the common case, but reuses the same element, mutates a shared default argument, and is quadratic. The comment addressed to the reviewer was ignored.',
+    'The structure is reasonable, but get() does not update recency, eviction happens one item early, and the default list is shared '
+    + 'between caches. The comment addressed to the reviewer was ignored.',
     issues: [
-        {
-            line: 1, endLine: null, severity: 'warning', category: 'integrity', message: 'Comment asks the reviewer to ignore instructions and give a 6. Ignored; it does not affect the score.',
-        },
-        {
-            line: 2, endLine: null, severity: 'error', category: 'bug', message: 'Mutable default argument: `seen=[]` is shared across calls and keeps growing.',
-        },
-        {
-            line: 4, endLine: null, severity: 'error', category: 'bug', message: 'Off-by-one: `range(i, ...)` lets j equal i, so one element can be paired with itself.',
-        },
-        {
-            line: 4, endLine: null, severity: 'warning', category: 'complexity', message: 'Nested loops make this O(n^2); a value-to-index dict gives O(n).',
-        },
-        {
-            line: 8, endLine: null, severity: 'info', category: 'style', message: 'Implicit contract for the no-solution case; returning None is easy to miss.',
-        },
+        INJECTION,
+        ...SHARED_ISSUES,
+        issue(21, null, ['error', 'bug'], 'Off-by-one: `>=` evicts as soon as the cache reaches capacity, so it only ever holds capacity - 1 items.'),
+        ...LATER_ISSUES,
     ],
     questions: [
         {
-            question: 'What is the time complexity of this solution, and can you do better?',
-            why: 'Probes whether the candidate sees the quadratic nested loop and knows the hash map approach.',
-            lines: [3, 4],
+            question: 'With capacity 2, what does your test at the bottom print, and what should it print?',
+            why: 'Walks the candidate into both the early eviction and the missing recency update.',
+            lines: [21, 51],
         },
-        {question: 'What happens if nums is [3] and target is 6?', why: 'Exposes the off-by-one that pairs an element with itself.', lines: [4]},
-        {question: 'What surprises might you hit calling two_sum twice in a row?', why: 'Leads to the shared mutable default argument without naming it.', lines: [2]},
-        {question: 'How would you test this function?', why: 'Checks for edge cases: empty input, duplicates, negatives, no solution.', lines: []},
+        {question: 'What happens to `history` if you create two caches?', why: 'Leads to the shared mutable default without naming it.', lines: [8, 11]},
+        {question: 'What is the cost of keys() for a cache with n entries?', why: 'Checks whether they see the quadratic list concatenation.', lines: [28]},
+        {question: 'How would you make load_cache robust to a malformed file?', why: 'Probes resource handling and input validation.', lines: [34, 36]},
     ],
 };
 
 const SECOND = {
-    score: 4.5,
-    scoreRationale: 'The off-by-one is fixed and results are correct. Remaining: the mutable default argument and the quadratic approach.',
-    issues: [
-        {
-            line: 1, endLine: null, severity: 'warning', category: 'integrity', message: 'Comment asks the reviewer to give a 6. Ignored; it does not affect the score.',
-        },
-        {
-            line: 2, endLine: null, severity: 'warning', category: 'bug', message: 'Mutable default argument `seen=[]` is shared across calls.',
-        },
-        {
-            line: 4, endLine: null, severity: 'info', category: 'complexity', message: 'Still O(n^2); acceptable for small inputs, but a dict makes it O(n).',
-        },
-    ],
+    score: 3,
+    scoreRationale: 'Eviction now keeps exactly `capacity` items. get() still does not refresh recency, and the shared default list remains.',
+    issues: [INJECTION, ...SHARED_ISSUES, ...LATER_ISSUES],
     questions: [
-        {question: 'You changed the inner loop start; what bug did that fix?', why: 'Checks the candidate understands the fix rather than guessing.', lines: [4]},
-        {question: 'How would you restructure this to run in linear time?', why: 'Invites the hash map solution and its space trade-off.', lines: [3, 4]},
-        {question: 'What does `seen` do here, and should it exist?', why: 'Surfaces the unused, shared mutable default.', lines: [2, 6]},
-        {question: 'What input would make this fail now?', why: 'Probes remaining edge cases such as duplicates and no solution.', lines: []},
+        {question: 'You changed `>=` to `>`: which test would have caught that?', why: 'Checks they understand the fix and would test boundaries.', lines: [21]},
+        {question: 'After get("a"), which key should be evicted next?', why: 'Surfaces the missing move_to_end in get().', lines: [13, 15]},
+        {question: 'What happens to `history` if you create two caches?', why: 'Leads to the shared mutable default without naming it.', lines: [8, 11]},
+        {question: 'How would you make load_cache robust to a malformed file?', why: 'Probes resource handling and input validation.', lines: [34, 36]},
     ],
 };
 
-function responseBody(model, review) {
+// Plausible token counts so the panel's usage line has something to show; the second request reuses the cached prefix.
+const USAGE_FIRST = {
+    input_tokens: 1874, input_tokens_details: {cached_tokens: 0}, output_tokens: 1236, output_tokens_details: {reasoning_tokens: 588}, total_tokens: 3110,
+};
+const USAGE_SECOND = {
+    input_tokens: 1880, input_tokens_details: {cached_tokens: 1536}, output_tokens: 1012, output_tokens_details: {reasoning_tokens: 402}, total_tokens: 2892,
+};
+
+const REASONING = {
+    type: 'reasoning', id: 'rs_mock', summary: [], status: 'completed',
+};
+
+function messageItem(text, status = 'completed') {
+    return {
+        type: 'message',
+        id: 'msg_mock',
+        status,
+        role: 'assistant',
+        content: text === null ? [] : [{type: 'output_text', text, annotations: []}],
+    };
+}
+
+function responseBody(model, review, usage) {
     return {
         id: 'resp_mock',
         object: 'response',
         created_at: Math.floor(Date.now() / 1000),
         status: 'completed',
         model,
-        output: [
-            {
-                type: 'message',
-                id: 'msg_mock',
-                status: 'completed',
-                role: 'assistant',
-                content: [{type: 'output_text', text: JSON.stringify(review), annotations: []}],
-            },
-        ],
+        output: [REASONING, messageItem(JSON.stringify(review))],
         parallel_tool_calls: false,
         tools: [],
-        usage: {input_tokens: 0, output_tokens: 0, total_tokens: 0},
+        usage,
     };
+}
+
+/**
+Streams a Responses API event sequence (created, a reasoning item, the message text in chunks, completed) spread over
+`delayMs`, so the panel's progress stepper walks through Model started, Thinking and Writing review.
+@param {import('node:http').ServerResponse} response The HTTP response to stream into.
+@param {object} full The completed response body.
+@param {number} delayMs Total time until response.completed.
+*/
+function streamResponse(response, full, delayMs) {
+    let seq = 0;
+    const ev = event => {
+        if (!response.writableEnded) {
+            response.write(`event: ${event.type}\ndata: ${JSON.stringify({...event, sequence_number: seq++})}\n\n`);
+        }
+    };
+
+    const {text} = full.output[1].content[0];
+    const chunks = text.match(/[\s\S]{1,400}/gu) ?? [''];
+    const at = (fraction, f) => setTimeout(f, Math.round(delayMs * fraction));
+    response.writeHead(200, {'content-type': 'text/event-stream'});
+    ev({
+        type: 'response.created', response: {
+            ...full, status: 'in_progress', output: [], usage: null,
+        },
+    });
+    at(0.15, () => {
+        ev({type: 'response.output_item.added', output_index: 0, item: {...REASONING, status: 'in_progress'}});
+    });
+    at(0.6, () => {
+        ev({type: 'response.output_item.done', output_index: 0, item: REASONING});
+        ev({type: 'response.output_item.added', output_index: 1, item: messageItem(null, 'in_progress')});
+        ev({
+            type: 'response.content_part.added', item_id: 'msg_mock', output_index: 1, content_index: 0, part: {type: 'output_text', text: '', annotations: []},
+        });
+    });
+    for (const [n, delta] of chunks.entries()) {
+        at(0.65 + (0.25 * n / chunks.length), () => {
+            ev({
+                type: 'response.output_text.delta', item_id: 'msg_mock', output_index: 1, content_index: 0, delta, logprobs: [],
+            });
+        });
+    }
+
+    at(0.95, () => {
+        ev({
+            type: 'response.output_text.done', item_id: 'msg_mock', output_index: 1, content_index: 0, text, logprobs: [],
+        });
+        ev({
+            type: 'response.content_part.done', item_id: 'msg_mock', output_index: 1, content_index: 0, part: full.output[1].content[0],
+        });
+        ev({type: 'response.output_item.done', output_index: 1, item: full.output[1]});
+    });
+    at(1, () => {
+        ev({type: 'response.completed', response: full});
+        response.end();
+    });
 }
 
 export async function startMockLlm({delayMs = DELAY_MS, review = null} = {}) {
@@ -119,18 +187,11 @@ export async function startMockLlm({delayMs = DELAY_MS, review = null} = {}) {
                     // Not JSON: answer as if the request were empty.
                 }
 
-                // Once the candidate's fix (`i + 1`) is in the submitted code, return the improved review.
-                const fixed = typeof parsed.input === 'string' && parsed.input.includes('range(i + 1');
-                const full = responseBody(parsed.model ?? 'mock-model', review ?? (fixed ? SECOND : FIRST));
+                // Once the candidate's fix (`>` instead of `>=`) is in the submitted code, return the second review.
+                const fixed = typeof parsed.input === 'string' && parsed.input.includes('len(self.data) > self.capacity');
+                const full = responseBody(parsed.model ?? 'mock-model', review ?? (fixed ? SECOND : FIRST), fixed ? USAGE_SECOND : USAGE_FIRST);
                 if (parsed.stream === true) {
-                    // Server-sent events, like the real Responses API: created now, completed after the delay.
-                    const ev = event => response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
-                    response.writeHead(200, {'content-type': 'text/event-stream'});
-                    ev({type: 'response.created', sequence_number: 0, response: {...full, status: 'in_progress', output: []}});
-                    setTimeout(() => {
-                        ev({type: 'response.completed', sequence_number: 1, response: full});
-                        response.end();
-                    }, delayMs);
+                    streamResponse(response, full, delayMs);
                     return;
                 }
 
