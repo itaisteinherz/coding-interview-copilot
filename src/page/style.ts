@@ -3,20 +3,29 @@
 
 export const styleId = 'cic-highlight-style';
 
-// Light tints keep code readable on Rustpad's light and dark themes; the bar in the
-// line-number strip (Rustpad disables the glyph margin) uses the solid colour.
-const colours: Array<[name: string, solid: string, tint: string]> = [
-    ['error', 'rgb(220, 38, 38)', 'rgba(220, 38, 38, 0.14)'],
-    ['warning', 'rgb(217, 119, 6)', 'rgba(245, 158, 11, 0.16)'],
-    ['info', 'rgb(37, 99, 235)', 'rgba(59, 130, 246, 0.14)'],
-    ['integrity', 'rgb(147, 51, 234)', 'rgba(168, 85, 247, 0.16)'],
+type Kind = 'error' | 'warning' | 'info' | 'integrity';
+
+// Tints keep code readable; the bar in the line-number strip (Rustpad disables the glyph margin) and
+// the overview-ruler mark use the solid colour. Severity reads red > amber > slate (a neutral info
+// tint, so it isn't mistaken for a selection); purple is integrity.
+const colours: Array<[name: Kind, rgb: string, tintRgb: string, alpha: number]> = [
+    ['error', '220, 38, 38', '220, 38, 38', 0.14],
+    ['warning', '217, 119, 6', '245, 158, 11', 0.16],
+    ['info', '100, 116, 139', '100, 116, 139', 0.14],
+    ['integrity', '147, 51, 234', '168, 85, 247', 0.16],
 ];
+// On a dark editor the light tints all but vanish (about 1.1:1), so they get a stronger alpha.
+const darkAlpha = 0.24;
+
+export const solidColour = Object.fromEntries(colours.map(([name, rgb]) => [name, `rgb(${rgb})`])) as Record<Kind, string>;
 
 const css = [
-    '.cic-bar { width: 4px !important; margin-left: 3px; }',
-    ...colours.flatMap(([name, solid, tint]) => [
-        `.cic-line.cic-${name} { background-color: ${tint}; }`,
-        `.cic-bar.cic-${name} { background-color: ${solid}; }`,
+    // 1px apart, so the bars of adjacent issues don't merge into one strip.
+    '.cic-bar { width: 4px !important; margin-left: 3px; height: calc(100% - 2px) !important; margin-top: 1px; }',
+    ...colours.flatMap(([name, rgb, tintRgb, alpha]) => [
+        `.cic-line.cic-${name} { background-color: rgba(${tintRgb}, ${alpha}); }`,
+        `.monaco-editor.vs-dark .cic-line.cic-${name} { background-color: rgba(${tintRgb}, ${darkAlpha}); }`,
+        `.cic-bar.cic-${name} { background-color: rgb(${rgb}); }`,
     ]),
 ].join('\n');
 

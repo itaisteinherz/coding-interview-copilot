@@ -26,6 +26,8 @@ export type DecorationLike = {
         className: string;
         linesDecorationsClassName: string;
         hoverMessage: {value: string; isTrusted: false};
+        // A mark on the scrollbar; position 4 is monaco.editor.OverviewRulerLane.Right.
+        overviewRuler: {color: string; position: 4};
     };
 };
 
