@@ -64,4 +64,16 @@ describe('mapRange', () => {
         expect(map(2000, 2005)).toEqual({start: 2001, end: 2006});
         expect(map(1050, 1052)).toBeNull();
     });
+
+    it('leaves an oversized middle unmapped but still maps prefix and suffix', () => {
+        const size = 2100;
+        const reviewed = Array.from({length: size}, (_, i) => `line ${i + 1}`);
+        const current = [...reviewed];
+        current[10] = 'changed top';
+        current[size - 11] = 'changed bottom';
+        const map = makeLineMapper(reviewed.join('\n'), current.join('\n'));
+        expect(map(1, 5)).toEqual({start: 1, end: 5});
+        expect(map(size - 4, size)).toEqual({start: size - 4, end: size});
+        expect(map(1000, 1005)).toBeNull();
+    });
 });
