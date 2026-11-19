@@ -105,6 +105,24 @@ describe('reviewCode', () => {
         expect(typeof r.reviewedAt).toBe('number');
         expect(r.issues).toHaveLength(1);
     });
+    it('keeps issue lines inside the reviewed code (models report lines past the end)', async () => {
+        // Seen live (GLM-5.3 on a 12-line file): "line 12, endLine 13", "line 13". A range past the end
+        // can't be mapped onto the editor, so the issue was never highlighted.
+        const issue = (line: number | null, endLine: number | null) => ({
+            line, endLine, severity: 'warning', category: 'bug', message: 'm',
+        });
+        const twelve = {...snap, code: Array.from({length: 12}, (_, i) => `x${i}`).join('\n')};
+        const parse = vi.fn().mockResolvedValue(ok({
+            output_parsed: {
+                ...parsed,
+                issues: [issue(12, 13), issue(4, 13), issue(13, null), issue(14, 15), issue(0, 2), issue(5, 3), issue(null, 4), issue(3, 12), issue(7, null)],
+            },
+        }));
+        const r = (await reviewCode(twelve, ctx, options, mk(parse))) as Review;
+        expect(r.issues.map(i => [i.line, i.endLine])).toEqual([
+            [12, 12], [4, 12], [null, null], [null, null], [null, null], [5, null], [null, null], [3, 12], [7, null],
+        ]);
+    });
     it('sends the chosen reasoning effort', async () => {
         const parse = vi.fn().mockResolvedValue(ok());
         await reviewCode(snap, ctx, {...options, reasoningEffort: 'low'}, mk(parse));

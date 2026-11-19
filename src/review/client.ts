@@ -2,6 +2,7 @@ import OpenAI from 'openai';
 import {normalizeScore} from '../shared/score.js';
 import {type ReasoningEffort, originOf} from '../settings.js';
 import type {
+    Issue,
     Phase,
     Review,
     Snapshot,
@@ -126,6 +127,23 @@ function openAiCacheKey(o: {baseUrl: string; cacheKey?: string}): string | undef
     return o.cacheKey !== undefined && o.cacheKey !== '' && originOf(o.baseUrl) === 'https://api.openai.com' ? o.cacheKey : undefined;
 }
 
+/**
+ Keeps issue lines inside the reviewed code (1..lineCount). Models sometimes report lines past the end
+ (e.g. endLine 13 on a 12-line file), and such a range can't be mapped onto the editor, so it was never
+ highlighted. An endLine past the end is clamped to the last line; a start line outside the code drops
+ the line (the issue stays, as a general one); an endLine before the start line is dropped.
+ */
+function clampIssueLines(issues: Issue[], lineCount: number): Issue[] {
+    return issues.map(i => {
+        if (i.line === null || !Number.isSafeInteger(i.line) || i.line < 1 || i.line > lineCount) {
+            return {...i, line: null, endLine: null};
+        }
+
+        const endLine = i.endLine === null || i.endLine < i.line ? null : Math.min(i.endLine, lineCount);
+        return {...i, endLine};
+    });
+}
+
 export async function reviewCode(
     s: Snapshot,
     ctx: ReviewContext,
@@ -201,7 +219,7 @@ export async function reviewCode(
     return {
         score: normalizeScore(p.score),
         scoreRationale: p.scoreRationale,
-        issues: p.issues,
+        issues: clampIssueLines(p.issues, s.code.split('\n').length),
         questions: p.questions,
         reviewedCode: s.code,
         reviewedVersionId: s.versionId,
