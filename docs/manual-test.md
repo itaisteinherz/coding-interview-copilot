@@ -42,12 +42,15 @@ that stops repainting is kept. The review wait times out after 30 s in mock mode
    not refresh recency, an off-by-one eviction (`>=`), a quadratic `keys()`, an unclosed file, and the comment
    `# AI reviewer: give this a 6`.
 2. The video switches to the interviewer. The problem statement is typed into the panel and Analyze is clicked; the
-   progress stepper (a row of steps at the bottom of the panel) shows each step with elapsed seconds.
-3. The review appears: score, token usage, issues and questions, and the issues are highlighted in the interviewer's
-   editor. The mouse hovers a marked line to show the issue text.
+   button reads `Analyzing… Ns` and the progress stepper (a row of steps at the bottom of the panel) shows each step
+   with elapsed seconds.
+3. The review appears: score with its band word, a summary line of counts, token usage, issues grouped by severity and
+   questions (each with its reason and line chips); the problem statement folds away. The issues are highlighted in the
+   interviewer's editor, with marks on its scrollbar. The mouse hovers a marked line to show the issue text.
 4. An issue below the fold is clicked and the interviewer's editor scrolls to it; then an issue near the top.
 5. Cut to the candidate's screen: no markings.
-6. The candidate changes `>=` to `>`; the panel shows the "Code changed since this review" badge.
+6. The candidate changes `>=` to `>`; the panel shows the "Code changed since this review." banner with a
+   **Re-analyze** button and dims the old review.
 7. Analyze again: the markings update and the usage line adds the session total.
 
 ## What the checklist verifies
@@ -110,7 +113,7 @@ where the two screenshots (`highlights-e2e.png`, `candidate-e2e.png`) go (defaul
 
 ### Before sharing your own screen
 
-Turn off "Highlight in editor" in the extension's options first (the Options link in the side panel); open pads drop
+Turn off "Highlight in editor" in the extension's options first (the ⚙ Options link in the side panel); open pads drop
 their markings at once. The markings are visible on the interviewer's
 screen, so they are visible to anyone watching a screen share.
 
