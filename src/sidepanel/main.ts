@@ -116,6 +116,9 @@ controls.problem.addEventListener('input', () => {
     conn.setProblem(controls.problem.value);
 });
 $('options').addEventListener('click', openOptions);
+$('history').addEventListener('click', () => {
+    void chrome.tabs.create({url: chrome.runtime.getURL('history.html')});
+});
 
 if (pinned === undefined) {
     chrome.tabs.onActivated.addListener(info => {

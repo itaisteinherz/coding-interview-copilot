@@ -1,0 +1,148 @@
+import type {Issue} from '../shared/types.js';
+import {unifiedDiff} from './diff.js';
+import {
+    clock,
+    day,
+    duration,
+    formatScore,
+    padName,
+} from './format.js';
+import {timeline} from './session.js';
+import type {HistoryReview, HistorySnapshot, Session} from './types.js';
+
+/**
+A backtick fence longer than any backtick run in the text, so code containing ``` cannot close it.
+*/
+export function fence(text: string, info = ''): string {
+    const longest = Math.max(0, ...[...text.matchAll(/`+/gu)].map(m => m[0].length));
+    const ticks = '`'.repeat(Math.max(3, longest + 1));
+    const body = text === '' || text.endsWith('\n') ? text : `${text}\n`;
+    return `${ticks}${info}\n${body}${ticks}`;
+}
+
+// Info strings may not contain backticks; keep language ids like python, cpp, csharp, c#.
+const infoOf = (language: string) => language.replaceAll(/[^\w#+\-.]/gu, '');
+// Model text goes on one bullet line.
+const inline = (text: string) => text.split('\n').map(l => l.trim()).filter(l => l !== '').join(' ');
+const hasText = (text: string | undefined): text is string => text !== undefined && text.trim() !== '';
+
+export function exportFileName(s: Session): string {
+    const slug = padName(s.padUrl).split(/[^\w-]/u).filter(part => part !== '').join('-');
+    const d = new Date(s.startedAt);
+    const hm = `${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
+    return `interview-${slug === '' ? 'pad' : slug}-${day(s.startedAt)}-${hm}.md`;
+}
+
+function lines(issue: Issue): string {
+    if (issue.line === null) {
+        return 'general';
+    }
+
+    return issue.endLine !== null && issue.endLine !== issue.line ? `lines ${issue.line}–${issue.endLine}` : `line ${issue.line}`;
+}
+
+function reviewMeta(r: HistoryReview, reviewed: HistorySnapshot | undefined): string {
+    const meta = [
+        reviewed ? `reviewed code v${reviewed.versionId} (${clock(reviewed.at)})` : '',
+        r.model === '' ? '' : `model ${r.model}`,
+        r.usage ? `${r.usage.input.toLocaleString('en-US')} tokens in, ${r.usage.output.toLocaleString('en-US')} out` : '',
+    ];
+    return `_${meta.filter(m => m !== '').join(' · ')}_`;
+}
+
+function questionLines(r: HistoryReview): string[] {
+    if (r.questions.length === 0) {
+        return [];
+    }
+
+    const out = ['**Questions to ask**', ''];
+    for (const [n, q] of r.questions.entries()) {
+        const plural = q.lines.length > 1 ? 's' : '';
+        const where = q.lines.length > 0 ? ` (line${plural} ${q.lines.join(', ')})` : '';
+        out.push(`${n + 1}. ${inline(q.question)}${where}`);
+        if (hasText(q.why)) {
+            out.push(`   _Why:_ ${inline(q.why)}`);
+        }
+    }
+
+    out.push('');
+    return out;
+}
+
+function reviewSection(r: HistoryReview, reviewed: HistorySnapshot | undefined): string[] {
+    const out = [`### ${clock(r.at)} — Review: ${formatScore(r.score)}`, '', reviewMeta(r, reviewed), ''];
+    if (r.summary) {
+        out.push(
+            `- **Overall:** ${inline(r.summary.overall)}`,
+            `- **Strengths:** ${inline(r.summary.strengths)}`,
+            `- **Issues:** ${inline(r.summary.weaknesses)}`,
+            `- **Complexity:** ${inline(r.summary.complexity)}`,
+            '',
+        );
+    } else if (hasText(r.scoreRationale)) {
+        out.push(inline(r.scoreRationale), '');
+    }
+
+    out.push('**Issues**', '');
+    if (r.issues.length === 0) {
+        out.push('None.', '');
+    } else {
+        out.push(...r.issues.map(i => `- **${i.severity}** (${i.category}), ${lines(i)}: ${inline(i.message)}`), '');
+    }
+
+    return [...out, ...questionLines(r)];
+}
+
+function header(s: Session): string[] {
+    const end = s.lastActivityAt;
+    const final = s.reviews.at(-1);
+    const out = [
+        `# Interview: ${padName(s.padUrl)}`,
+        '',
+        `- **Pad:** <${s.padUrl}>`,
+        `- **Started:** ${day(s.startedAt)} ${clock(s.startedAt)}`,
+        `- **Ended:** ${day(end)} ${clock(end)}`,
+        `- **Duration:** ${duration(end - s.startedAt)}`,
+        ...(s.language === '' ? [] : [`- **Language:** ${s.language}`]),
+        `- **Final score:** ${final ? formatScore(final.score) : 'not reviewed'}`,
+        `- **Snapshots:** ${s.snapshots.length} · **Reviews:** ${s.reviews.length}`,
+        '',
+    ];
+    if (hasText(s.problem)) {
+        const quoted = s.problem.trim().split('\n').map(l => (l.trim() === '' ? '>' : `> ${l}`));
+        out.push('## Problem statement', '', ...quoted, '');
+    }
+
+    return out;
+}
+
+/**
+The session as Markdown. Timeline: every snapshot gets a diff against the previous one; the full code is
+shown for the first snapshot, every reviewed snapshot and the final one (the rest would only repeat it).
+*/
+export function sessionMarkdown(s: Session): string {
+    const out = [...header(s), '## Timeline', ''];
+    for (const entry of timeline(s)) {
+        if (entry.kind === 'review') {
+            out.push(...reviewSection(entry.review, entry.reviewed));
+            continue;
+        }
+
+        const {snapshot, index, isReviewed, isFinal} = entry;
+        const tags = [isReviewed ? 'reviewed' : '', isFinal ? 'final' : ''].filter(t => t !== '');
+        const suffix = tags.length > 0 ? ` · ${tags.join(', ')}` : '';
+        out.push(`### ${clock(snapshot.at)} — Code (v${snapshot.versionId})${suffix}`, '');
+        if (index === 0 || isFinal || isReviewed) {
+            out.push(fence(snapshot.code, infoOf(s.language)), '');
+        }
+
+        if (index === 0) {
+            continue;
+        }
+
+        const diff = unifiedDiff(s.snapshots[index - 1].code, snapshot.code);
+        out.push(diff === '' ? '_No line changes._' : fence(diff, 'diff'), '');
+    }
+
+    return `${out.join('\n').trimEnd()}\n`;
+}

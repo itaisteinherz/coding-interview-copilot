@@ -1,0 +1,123 @@
+import {exportFileName, sessionMarkdown} from './markdown.js';
+import {
+    defaultOpen,
+    renderList,
+    renderSession,
+    sortSessions,
+} from './render.js';
+import {
+    deleteAllSessions,
+    deleteSessions,
+    loadIndex,
+    loadSession,
+    type Lock,
+    type StorageLike,
+} from './storage.js';
+import type {Session} from './types.js';
+
+export type PageDeps = {
+    storage: StorageLike;
+    lock: Lock;
+    list: HTMLElement;
+    detail: HTMLElement;
+    deleteAll: HTMLButtonElement;
+    status: HTMLElement;
+    confirm: (message: string) => boolean;
+    download: (fileName: string, text: string) => void;
+    isRecording: () => Promise<boolean>;
+    /**
+    Session to show first (e.g. from ?session=); else the newest.
+    */
+    initialId?: string;
+};
+
+/**
+Offers `text` as a file download: a Blob URL on a temporary link (no "downloads" permission needed).
+*/
+export function downloadText(fileName: string, text: string, doc: Document = document): void {
+    const url = URL.createObjectURL(new Blob([text], {type: 'text/markdown;charset=utf-8'}));
+    const a = doc.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    a.hidden = true;
+    doc.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => {
+        URL.revokeObjectURL(url);
+    }, 10_000);
+}
+
+export function createHistoryPage(deps: PageDeps) {
+    let selected = deps.initialId;
+    let session: Session | undefined;
+    let open = new Set<number>();
+    let renders = 0;
+
+    async function refresh(): Promise<void> {
+        const run = ++renders;
+        const index = await loadIndex(deps.storage);
+        const metas = sortSessions(Object.values(index));
+        if (selected === undefined || !Object.hasOwn(index, selected)) {
+            selected = metas[0]?.id;
+        }
+
+        const loaded = selected === undefined ? undefined : await loadSession(deps.storage, selected);
+        const isRecording = await deps.isRecording().catch(() => true);
+        if (run !== renders) {
+            return; // A newer refresh started while this one loaded
+        }
+
+        if (loaded?.id !== session?.id) {
+            open = loaded ? defaultOpen(loaded) : new Set();
+        }
+
+        session = loaded;
+        renderList(deps.list, metas, selected, id => {
+            selected = id;
+            void refresh();
+        });
+        deps.deleteAll.disabled = metas.length === 0;
+        deps.status.textContent = isRecording ? '' : 'Recording is off (Options → Record code history). Nothing new is recorded.';
+        if (session) {
+            renderSession(deps.detail, session, {onExport: exportSession, onDelete: deleteSession}, open);
+        } else {
+            const empty = document.createElement('p');
+            empty.className = 'empty';
+            empty.textContent = 'No sessions yet. The code and reviews of each pad you open are recorded here.';
+            deps.detail.replaceChildren(empty);
+        }
+    }
+
+    function exportSession(): void {
+        if (session) {
+            deps.download(exportFileName(session), sessionMarkdown(session));
+        }
+    }
+
+    function deleteSession(): void {
+        const id = session?.id;
+        if (id === undefined || !deps.confirm('Delete this session from the history?')) {
+            return;
+        }
+
+        void deps.lock(async () => deleteSessions(deps.storage, [id])).then(async () => refresh());
+    }
+
+    function deleteAll(): void {
+        if (!deps.confirm('Delete the whole history? This cannot be undone.')) {
+            return;
+        }
+
+        void deps.lock(async () => deleteAllSessions(deps.storage)).then(async () => refresh());
+    }
+
+    deps.deleteAll.addEventListener('click', deleteAll);
+    return {
+        refresh,
+        exportSession,
+        get selectedId() {
+            return selected;
+        },
+    };
+}

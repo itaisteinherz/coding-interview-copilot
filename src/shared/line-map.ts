@@ -37,6 +37,17 @@ export function makeLineMapper(reviewed: string, current: string): (start: numbe
     };
 }
 
+/**
+ Line-level LCS match between two line arrays: result[i] is the index in `newLines`
+ of old line i, or -1 when it was deleted/changed. Large middles (over the table cap)
+ match only their common prefix and suffix.
+ */
+export function matchLines(oldLines: string[], newLines: string[]): Int32Array {
+    const oldToNew = new Int32Array(oldLines.length).fill(-1);
+    fillMapping(oldLines, newLines, oldToNew);
+    return oldToNew;
+}
+
 export function mapRange(reviewed: string, current: string, start: number, end: number): LineRange | null {
     return makeLineMapper(reviewed, current)(start, end);
 }

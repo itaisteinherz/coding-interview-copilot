@@ -15,6 +15,10 @@ export type Settings = {
     baseUrl: string;
     highlightInEditor: boolean;
     reasoningEffort: ReasoningEffort;
+    /**
+    Keep a local history of each pad's code and reviews (History page; deleted after 30 days).
+    */
+    recordHistory: boolean;
 };
 
 // Any OpenAI-compatible Responses API works; these presets just fill baseUrl + model in the options page.
@@ -33,6 +37,7 @@ export const DEFAULT_SETTINGS: Settings = {
     baseUrl: PROVIDER_PRESETS.openai.baseUrl,
     highlightInEditor: true,
     reasoningEffort: 'low',
+    recordHistory: true,
 };
 
 const KEY = 'settings';

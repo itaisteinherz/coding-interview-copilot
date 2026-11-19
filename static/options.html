@@ -30,6 +30,8 @@
   label.check { display: flex; gap: 8px; align-items: center; margin: 16px 0 2px; }
   label.check input { width: auto; margin: 0; }
   label.check + .hint { margin: 0 0 0 24px; }
+  a { color: #0969da; }
+  @media (prefers-color-scheme: dark) { a { color: #58a6ff; } }
         </style>
     </head>
     <body>
@@ -103,6 +105,18 @@
             Highlight in editor
         </label>
         <p class="hint">Mark issue lines in your own editor. Only you see them; turn this off before you share your screen.</p>
+
+        <h2>History</h2>
+        <label class="check">
+            <input id="recordHistory" type="checkbox">
+            Record code history
+        </label>
+        <p class="hint">Keep each pad's code snapshots and reviews to look back on and export as Markdown. Stored only in this browser; deleted after 30 days.</p>
+        <p><a
+                id="openHistory"
+                href="history.html"
+                target="_blank"
+            >Open the History page</a></p>
 
         <h2>Self-hosted Rustpad origins</h2>
         <p class="hint">rustpad.io is built in. Add other Rustpad servers here; the browser will ask permission for each.</p>
