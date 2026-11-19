@@ -6,6 +6,7 @@ import type {Issue, Question, Review} from '../shared/types.js';
 // no min/max (score range is enforced afterwards by normalizeScore).
 const issueSchema = z.object({
     line: z.number().int().nullable(),
+    endLine: z.number().int().nullable(),
     severity: z.enum(['error', 'warning', 'info']),
     category: z.enum(['syntax', 'bug', 'smell', 'complexity', 'style', 'integrity']),
     message: z.string(),
@@ -25,7 +26,7 @@ export const reviewSchema = z.object({
 
 // Compile-time check: the schema's inferred type is assignable to the shared types.
 type Parsed = z.infer<typeof reviewSchema>;
-type Expected = Omit<Review, 'reviewedVersionId' | 'reviewedAt' | 'servedBy'>;
+type Expected = Omit<Review, 'reviewedCode' | 'reviewedVersionId' | 'reviewedAt' | 'servedBy'>;
 type AssertAssignable<From extends To, To> = [From, To];
 export type SchemaMatchesSharedTypes = [
     AssertAssignable<Parsed, Expected>,

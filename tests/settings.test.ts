@@ -29,8 +29,13 @@ beforeEach(() => {
 describe('settings', () => {
     it('returns defaults when empty', async () => {
         expect(await getSettings()).toEqual({
-            apiKeys: {}, model: 'gpt-6.2-astra', autoAnalyze: false, autoIdleMs: 20_000, customOrigins: [], baseUrl: 'https://api.openai.com/v1',
+            apiKeys: {}, model: 'gpt-6.2-astra', autoAnalyze: false, autoIdleMs: 20_000, customOrigins: [], baseUrl: 'https://api.openai.com/v1', highlightInEditor: true,
         });
+    });
+    it('defaults highlightInEditor to true for stored settings without it', async () => {
+        await chrome.storage.local.set({settings: {model: 'm'}});
+        const s = await getSettings();
+        expect(s.highlightInEditor).toBe(true);
     });
     it('merges saved partials over defaults', async () => {
         await saveSettings({apiKeys: {'https://api.openai.com': 'sk-1'}});

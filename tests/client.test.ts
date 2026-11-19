@@ -11,7 +11,7 @@ import {
     reviewCode,
     type ReviewError,
 } from '../src/review/client.js';
-import {REVIEW_FORMAT} from '../src/review/schema.js';
+import {REVIEW_FORMAT, reviewSchema} from '../src/review/schema.js';
 import {SYSTEM_PROMPT, buildUserMessage} from '../src/review/prompt.js';
 import type {Review} from '../src/shared/types.js';
 
@@ -22,7 +22,7 @@ const ctx = {problem: 'P', previousQuestions: ['old']};
 const options = {apiKey: 'sk-test', model: 'gpt-x', baseUrl: 'https://api.example.com/v1'};
 const parsed = {
     score: 4.3, scoreRationale: 'ok', issues: [{
-        line: null, severity: 'info', category: 'style', message: 'm',
+        line: null, endLine: null, severity: 'info', category: 'style', message: 'm',
     }], questions: [{question: 'q', why: 'w', lines: [1]}],
 };
 // ReviewCode streams (bytes keep arriving, so MV3 does not kill the worker on a slow reasoning model);
@@ -55,6 +55,7 @@ describe('reviewCode', () => {
         expect(r.score).toBe(4.5);
         expect(r.servedBy).toBe('gpt-x-2026');
         expect(r.reviewedVersionId).toBe(7);
+        expect(r.reviewedCode).toBe(snap.code);
         expect(typeof r.reviewedAt).toBe('number');
         expect(r.issues).toHaveLength(1);
     });
@@ -317,5 +318,19 @@ describe('model list shapes (real client, stubbed fetch)', () => {
     });
     it('treats anything else as an empty list', async () => {
         expect(await run({unexpected: true})).toEqual({models: []});
+    });
+});
+
+describe('reviewSchema issues', () => {
+    const withIssue = (issue: object) => ({
+        score: 1, scoreRationale: 'r', issues: [issue], questions: [],
+    });
+    const base = {severity: 'info', category: 'style', message: 'm'};
+    it('accepts endLine null and an int', () => {
+        expect(reviewSchema.safeParse(withIssue({...base, line: 2, endLine: null})).success).toBe(true);
+        expect(reviewSchema.safeParse(withIssue({...base, line: 2, endLine: 4})).success).toBe(true);
+    });
+    it('requires the endLine key', () => {
+        expect(reviewSchema.safeParse(withIssue({...base, line: 2})).success).toBe(false);
     });
 });

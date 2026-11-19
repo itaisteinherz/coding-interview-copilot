@@ -161,6 +161,10 @@ export function createBackground(deps: Deps) {
             return;
         }
 
+        if (message.kind === 'hello') {
+            return; // Handled when highlights are wired up.
+        }
+
         store.onSnapshot(tabId, message.snapshot);
         persist(tabId);
         cancelTimer(tabId);
@@ -238,6 +242,11 @@ export function createBackground(deps: Deps) {
                     }
 
                     break;
+                }
+
+                case 'reveal':
+                case 'set-highlights': {
+                    break; // Wired up with the highlights feature.
                 }
             }
         };

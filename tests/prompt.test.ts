@@ -33,3 +33,10 @@ describe('buildUserMessage', () => {
         );
     });
 });
+
+describe('SYSTEM_PROMPT', () => {
+    it('states the endLine range rule', () => {
+        expect(SYSTEM_PROMPT).toContain('endLine');
+        expect(SYSTEM_PROMPT).toContain('For an issue spanning several lines, set line to its first line and endLine to its last; otherwise endLine is null.');
+    });
+});

@@ -18,7 +18,7 @@ const snap = (versionId: number): Snapshot => ({
     code: 'x = 1', language: 'python', versionId, capturedAt: 0,
 });
 const review = (v: number): Review => ({
-    score: 4, scoreRationale: '', issues: [], questions: [], reviewedVersionId: v, reviewedAt: 0, servedBy: 'm',
+    score: 4, scoreRationale: '', issues: [], questions: [], reviewedCode: '', reviewedVersionId: v, reviewedAt: 0, servedBy: 'm',
 });
 const flush = () => new Promise(r => {
     setImmediate(r);
