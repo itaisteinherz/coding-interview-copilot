@@ -75,6 +75,11 @@ describe('settings', () => {
     });
     it('exposes provider presets', () => {
         expect(PROVIDER_PRESETS.openai).toMatchObject({baseUrl: 'https://api.openai.com/v1', model: 'gpt-6.2-astra'});
-        expect(PROVIDER_PRESETS.together).toMatchObject({baseUrl: 'https://api.together.ai/v1', model: 'zai-org/GLM-5.3'});
+        expect(PROVIDER_PRESETS.together).toMatchObject({baseUrl: 'https://api.together.ai/v1', model: 'zai-org/GLM-5.3-Flash'});
+    });
+    it('keeps a model the user already saved when the preset default changes', async () => {
+        await chrome.storage.local.set({settings: {baseUrl: 'https://api.together.ai/v1', model: 'zai-org/GLM-5.3'}});
+        const {model} = await getSettings();
+        expect(model).toBe('zai-org/GLM-5.3');
     });
 });
