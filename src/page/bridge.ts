@@ -12,7 +12,7 @@ import {
     type ModelLike,
     type MonacoLike,
 } from './find-model.js';
-import {ensureStyle} from './style.js';
+import {ensureStyle, solidColour} from './style.js';
 
 const POLL_MS = 1000;
 const POLL_LIMIT_MS = 30_000;
@@ -55,6 +55,7 @@ function toDecorations({reviewedCode, items}: Highlights, model: ModelLike): Dec
                 className: `cic-line cic-${kind}`,
                 linesDecorationsClassName: `cic-bar cic-${kind}`,
                 hoverMessage: {value: escapeHover(item.message), isTrusted: false},
+                overviewRuler: {color: solidColour[kind], position: 4},
             },
         });
     }

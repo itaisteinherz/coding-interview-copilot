@@ -343,6 +343,8 @@ describe('bridge highlights', () => {
                     className: 'cic-line cic-warning',
                     linesDecorationsClassName: 'cic-bar cic-warning',
                     hoverMessage: {value: 'm', isTrusted: false},
+                    // OverviewRulerLane.Right: issues below the fold show on the scrollbar.
+                    overviewRuler: {color: 'rgb(217, 119, 6)', position: 4},
                 },
             },
             expect.objectContaining({options: expect.objectContaining({className: 'cic-line cic-error', linesDecorationsClassName: 'cic-bar cic-error'})}),
@@ -569,5 +571,15 @@ describe('ensureStyle', () => {
         expect(styles[0].parentElement).toBe(doc.head);
         expect(styles[0].textContent).toContain('.cic-line.cic-integrity');
         expect(styles[0].textContent).toContain('.cic-bar.cic-error');
+    });
+
+    it('uses a neutral slate for info, stronger tints on a dark editor and a gap between adjacent bars', () => {
+        const doc = document.implementation.createHTMLDocument('pad');
+        ensureStyle(doc);
+        const css = doc.querySelector('style')!.textContent;
+        expect(css).toContain('.cic-line.cic-info { background-color: rgba(100, 116, 139, 0.14); }');
+        expect(css).toContain('.cic-bar.cic-info { background-color: rgb(100, 116, 139); }');
+        expect(css).toContain('.monaco-editor.vs-dark .cic-line.cic-error { background-color: rgba(220, 38, 38, 0.24); }');
+        expect(css).toMatch(/\.cic-bar \{[^}]*height: calc\(100% - 2px\) !important;[^}]*margin-top: 1px/u);
     });
 });
