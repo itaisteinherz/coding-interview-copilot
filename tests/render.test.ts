@@ -26,10 +26,44 @@ const review: Review = {
     servedBy: 'gpt-test',
 };
 const base: PanelState = {
-    status: 'ready', snapshot: null, review: null, error: null, stale: false, problem: '', progress: null,
+    status: 'ready', snapshot: null, review: null, error: null, stale: false, problem: '', progress: null, totalUsage: null,
 };
 const mk = (p: Partial<PanelState> = {}): PanelState => ({...base, ...p});
 const root = () => document.createElement('div');
+
+describe('render usage line', () => {
+    const usage = {
+        input: 2310, cached: 1792, output: 3104, reasoning: 2600,
+    };
+    const line = (r: HTMLElement) => r.querySelector('.usage')?.textContent;
+    it('shows tokens with cached and reasoning parts', () => {
+        const r = root();
+        render(r, mk({review: {...review, usage}, totalUsage: usage}));
+        expect(line(r)).toBe('Tokens: 2,310 in (1,792 cached) · 3,104 out (2,600 reasoning)');
+    });
+    it('omits zero parentheticals', () => {
+        const r = root();
+        const z = {
+            input: 10, cached: 0, output: 20, reasoning: 0,
+        };
+        render(r, mk({review: {...review, usage: z}, totalUsage: z}));
+        expect(line(r)).toBe('Tokens: 10 in · 20 out');
+    });
+    it('appends the session total when it covers more than this review', () => {
+        const r = root();
+        render(r, mk({
+            review: {...review, usage}, totalUsage: {
+                input: 12_940, cached: 0, output: 18_220, reasoning: 0,
+            },
+        }));
+        expect(line(r)).toBe('Tokens: 2,310 in (1,792 cached) · 3,104 out (2,600 reasoning) · Session: 12,940 in · 18,220 out');
+    });
+    it('has no usage line without review.usage', () => {
+        const r = root();
+        render(r, mk({review, totalUsage: usage}));
+        expect(line(r)).toBeUndefined();
+    });
+});
 
 describe('render', () => {
     it('shows score and rationale', () => {

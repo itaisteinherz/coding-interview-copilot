@@ -184,7 +184,11 @@ export function createBackground(deps: Deps) {
             const s = await deps.getSettings();
             auto = s;
             result = await deps.reviewCode(begun.snapshot, begun.ctx, {
-                apiKey: activeApiKey(s), model: s.model, baseUrl: s.baseUrl,
+                apiKey: activeApiKey(s),
+                model: s.model,
+                baseUrl: s.baseUrl,
+                reasoningEffort: s.reasoningEffort,
+                cacheKey: `cic-tab-${tabId}`,
                 onPhase(p) {
                     if (store.setPhase(tabId, begun.requestId, p, now())) {
                         push(tabId);

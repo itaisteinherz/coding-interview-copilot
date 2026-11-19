@@ -1,6 +1,12 @@
 import OpenAI from 'openai';
 import {normalizeScore} from '../shared/score.js';
-import type {Phase, Review, Snapshot} from '../shared/types.js';
+import {type ReasoningEffort, originOf} from '../settings.js';
+import type {
+    Phase,
+    Review,
+    Snapshot,
+    Usage,
+} from '../shared/types.js';
 import {SYSTEM_PROMPT, buildUserMessage, type ReviewContext} from './prompt.js';
 import {REVIEW_FORMAT} from './schema.js';
 
@@ -95,10 +101,37 @@ function phaseOf(event: {type: string; item?: {type?: string}}): Phase | undefin
     return event.type === 'response.output_text.delta' ? 'writing' : undefined;
 }
 
+const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+
+function mapUsage(u: unknown): Usage | undefined {
+    if (typeof u !== 'object' || u === null) {
+        return undefined;
+    }
+
+    const x = u as {
+        input_tokens?: unknown; output_tokens?: unknown; input_tokens_details?: {cached_tokens?: unknown} | null; output_tokens_details?: {reasoning_tokens?: unknown} | null;
+    };
+    return {
+        input: count(x.input_tokens),
+        cached: count(x.input_tokens_details?.cached_tokens),
+        output: count(x.output_tokens),
+        reasoning: count(x.output_tokens_details?.reasoning_tokens),
+    };
+}
+
+/**
+ Only OpenAI takes prompt_cache_key; other OpenAI-compatible providers may reject unknown fields.
+ */
+function openAiCacheKey(o: {baseUrl: string; cacheKey?: string}): string | undefined {
+    return o.cacheKey !== undefined && o.cacheKey !== '' && originOf(o.baseUrl) === 'https://api.openai.com' ? o.cacheKey : undefined;
+}
+
 export async function reviewCode(
     s: Snapshot,
     ctx: ReviewContext,
-    options: {apiKey: string; model: string; baseUrl: string; onPhase?: (p: Phase) => void},
+    options: {
+        apiKey: string; model: string; baseUrl: string; reasoningEffort: ReasoningEffort; cacheKey?: string; onPhase?: (p: Phase) => void;
+    },
     client?: OpenAI,
 ): Promise<Review | ReviewError> {
     if (options.apiKey.trim() === '') {
@@ -116,15 +149,19 @@ export async function reviewCode(
     // Streaming keeps bytes flowing: Chrome kills an MV3 worker whose fetch gets no response for 30 s,
     // and a reasoning model can think that long before the first byte of a non-streamed reply.
         options.onPhase?.('sending');
+        const cacheKey = openAiCacheKey(options);
         const stream = c.responses.stream({
             model: options.model,
             instructions: SYSTEM_PROMPT,
             input: buildUserMessage(s, ctx),
             text: {format: REVIEW_FORMAT},
-            reasoning: {effort: 'medium'},
+            reasoning: {effort: options.reasoningEffort},
             // eslint-disable-next-line @typescript-eslint/naming-convention -- OpenAI Responses API field name
             max_output_tokens: 16_000,
             store: false,
+            // Only OpenAI takes this; other providers may reject unknown fields.
+            // eslint-disable-next-line @typescript-eslint/naming-convention -- OpenAI Responses API field name
+            ...(cacheKey !== undefined && {prompt_cache_key: cacheKey}),
         });
         stream.on('event', event => {
             const phase = phaseOf(event);
@@ -160,6 +197,7 @@ export async function reviewCode(
         return {kind: 'bad-output', message: 'The model returned no structured review.'};
     }
 
+    const usage = mapUsage(response.usage);
     return {
         score: normalizeScore(p.score),
         scoreRationale: p.scoreRationale,
@@ -169,6 +207,7 @@ export async function reviewCode(
         reviewedVersionId: s.versionId,
         reviewedAt: Date.now(),
         servedBy: response.model,
+        ...(usage && {usage}),
     };
 }
 

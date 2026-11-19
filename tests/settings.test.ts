@@ -26,11 +26,24 @@ beforeEach(() => {
     };
 });
 
+const effort = async () => {
+    const {reasoningEffort} = await getSettings();
+    return reasoningEffort;
+};
+
 describe('settings', () => {
     it('returns defaults when empty', async () => {
         expect(await getSettings()).toEqual({
-            apiKeys: {}, model: 'gpt-6.2-astra', autoAnalyze: false, autoIdleMs: 20_000, customOrigins: [], baseUrl: 'https://api.openai.com/v1', highlightInEditor: true,
+            apiKeys: {}, model: 'gpt-6.2-astra', autoAnalyze: false, autoIdleMs: 20_000, customOrigins: [], baseUrl: 'https://api.openai.com/v1', highlightInEditor: true, reasoningEffort: 'medium',
         });
+    });
+    it('defaults reasoningEffort to medium when absent or invalid, keeps valid values', async () => {
+        await chrome.storage.local.set({settings: {model: 'm'}});
+        expect(await effort()).toBe('medium');
+        await chrome.storage.local.set({settings: {reasoningEffort: 'extreme'}});
+        expect(await effort()).toBe('medium');
+        await chrome.storage.local.set({settings: {reasoningEffort: 'low'}});
+        expect(await effort()).toBe('low');
     });
     it('defaults highlightInEditor to true for stored settings without it', async () => {
         await chrome.storage.local.set({settings: {model: 'm'}});
