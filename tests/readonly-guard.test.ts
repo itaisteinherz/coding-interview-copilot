@@ -7,13 +7,18 @@ import {
 import {join} from 'node:path';
 import {describe, expect, it} from 'vitest';
 
-const NAMES = 'setValue|applyEdits|pushEditOperations|executeEdits|setModel|trigger|setSelection|setPosition|focus|send';
+// The safety rule: never change the pad's text, the cursor, selection or focus, or the editor's
+// options; only add decorations (decorations API) and one <style> (src/page/style.ts).
+const NAMES = 'setValue|applyEdits|pushEditOperations|executeEdits|pushUndoStop|setModel|trigger|setSelections?|setPosition|focus|updateOptions|send';
+const APPEND = /\.append\(/u;
 const FORBIDDEN: RegExp[] = [
     new RegExp(String.raw`\.(?:${NAMES})\s*\(`, 'u'),
-    /dispatchEvent|execCommand|appendChild|insertBefore|innerHTML\s*=|\.append\(|\.prepend\(/u,
+    /dispatchEvent|execCommand|appendChild|insertBefore|innerHTML\s*=|\.prepend\(/u,
     // Bracket access, e.g. m["setValue"](...)
     new RegExp(`\\[\\s*["'\`](?:${NAMES})["'\`]\\s*\\]`, 'u'),
 ];
+// The one file allowed to call `.append(` (one <style> on document.head).
+const STYLE_FILE = join('src', 'page', 'style.ts');
 
 /**
  Blank out comments, keeping newlines so line numbers stay correct. String
@@ -64,10 +69,10 @@ function stripComments(src: string): string {
  caught. Remaining limits: computed names (`m[name](...)`, `const f = "setValue";
  m[f]()`), aliasing (`const {setValue} = m`), and anything built dynamically.
  */
-function scan(src: string): Array<{line: number; text: string}> {
+function scan(src: string, {allowAppend = false} = {}): Array<{line: number; text: string}> {
     const code = stripComments(src);
     const hits: Array<{line: number; text: string}> = [];
-    for (const re of FORBIDDEN) {
+    for (const re of allowAppend ? FORBIDDEN : [...FORBIDDEN, APPEND]) {
         const g = new RegExp(re.source, 'gu');
         for (const m of code.matchAll(g)) {
             const line = code.slice(0, m.index).split('\n').length;
@@ -99,11 +104,61 @@ describe('read-only guard', () => {
         expect(scan('const u = "https://x"; // m.setValue(1)').length).toBe(0);
     });
 
+    it('forbids every cursor, selection, focus, option, model and text call', () => {
+        const names = [
+            'setValue',
+            'executeEdits',
+            'pushEditOperations',
+            'applyEdits',
+            'pushUndoStop',
+            'setSelection',
+            'setSelections',
+            'setPosition',
+            'focus',
+            'trigger',
+            'updateOptions',
+            'setModel',
+        ];
+        for (const name of names) {
+            expect(scan(`ed.${name}(x)`), name).toHaveLength(1);
+            expect(scan(`ed["${name}"](x)`), name).toHaveLength(1);
+        }
+
+        for (const code of ['el.dispatchEvent(e)', 'document.execCommand("x")', 'el.innerHTML = s', 'p.insertBefore(a, b)', 'p.appendChild(a)', 'p.prepend(a)', 'p.append(a)']) {
+            expect(scan(code), code).toHaveLength(1);
+        }
+    });
+
+    it('allows the decoration and reveal calls', () => {
+        const code = [
+            'const c = ed.createDecorationsCollection();',
+            'ed.deltaDecorations([], []);',
+            'c.set(decorations);',
+            'c.clear();',
+            'ed.revealLinesInCenterIfOutsideViewport(1, 2);',
+            'ed.revealLinesInCenter(1, 2);',
+        ].join('\n');
+        expect(scan(code)).toEqual([]);
+    });
+
+    it('allows `.append(` only when asked (style.ts)', () => {
+        expect(scan('doc.head.append(style)', {allowAppend: true})).toEqual([]);
+        expect(scan('doc.head.append(style)')).toHaveLength(1);
+    });
+
+    it('src/page/style.ts creates only a <style> and appends it to the head', () => {
+        const code = stripComments(readFileSync(STYLE_FILE, 'utf8'));
+        expect(code.match(/createElement\(/gu)).toEqual(['createElement(']);
+        expect(code).toContain('createElement(\'style\')');
+        expect(code.match(/\.append\(/gu)).toHaveLength(1);
+        expect(code).toMatch(/\.head\.append\(style\)/u);
+    });
+
     for (const dir of ['src/page', 'src/content']) {
         it(`${dir} contains no editor/DOM mutation calls`, () => {
             expect(walk(dir).length).toBeGreaterThan(0);
             const offenders = walk(dir).flatMap(f =>
-                scan(readFileSync(f, 'utf8')).map(h => `${f}:${h.line}: ${h.text}`),
+                scan(readFileSync(f, 'utf8'), {allowAppend: f === STYLE_FILE}).map(h => `${f}:${h.line}: ${h.text}`),
             );
             expect(offenders).toEqual([]);
         });
@@ -117,7 +172,18 @@ describe('read-only guard', () => {
                 return ctx.skip();
             }
 
-            expect(scan(readFileSync(bundle, 'utf8')).map(h => `${bundle}:${h.line}: ${h.text}`)).toEqual([]);
+            const src = readFileSync(bundle, 'utf8');
+            const isBridge = bundle.endsWith('bridge.js');
+            expect(scan(src, {allowAppend: isBridge}).map(h => `${bundle}:${h.line}: ${h.text}`)).toEqual([]);
+            if (!isBridge) {
+                return;
+            }
+
+            // The bridge bundle inlines style.ts: its one `.append(` must put the <style> on the head.
+            const code = stripComments(src);
+            expect(code.match(/\.append\(/gu)).toEqual(['.append(']);
+            expect(code).toContain('.head.append(style)');
+            expect(code.match(/createElement\([^)]*\)/gu)).toEqual(['createElement("style")']);
         });
     }
 });

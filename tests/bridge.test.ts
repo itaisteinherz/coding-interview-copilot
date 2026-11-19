@@ -7,6 +7,7 @@ import {
     vi,
 } from 'vitest';
 import {startBridge} from '../src/page/bridge.js';
+import {ensureStyle} from '../src/page/style.js';
 import {makeModel, makeMonaco} from './fake-monaco.js';
 
 function makeWin(monaco?: unknown) {
@@ -16,6 +17,7 @@ function makeWin(monaco?: unknown) {
         monaco,
         postMessage,
         location: {origin: 'https://rustpad.io'},
+        document: document.implementation.createHTMLDocument('pad'),
         addEventListener: vi.fn((type: string, f: (event: any) => void) => type === 'message' && listeners.add(f)),
         removeEventListener: vi.fn((type: string, f: (event: any) => void) => type === 'message' && listeners.delete(f)),
     } as any;
@@ -291,5 +293,230 @@ describe('startBridge', () => {
             vi.advanceTimersByTime(2000);
             stop();
         }).not.toThrow();
+    });
+});
+
+const relay = 'coding-interview-copilot-relay';
+const item = (start: number, end: number, extra: Record<string, unknown> = {}) => ({
+    start, end, severity: 'warning', category: 'bug', message: 'm', ...extra,
+});
+const highlights = (reviewedCode: string, items: unknown[]) => ({
+    source: relay, type: 'highlights', reviewedCode, items,
+});
+const CODE = 'a\nb\nc\nd\ne';
+
+function setup(code = CODE) {
+    const a = makeModel(code);
+    const m = makeMonaco([a], a);
+    const w = makeWin(m.monaco);
+    startBridge(w.win);
+    return {a, m, ...w};
+}
+
+/**
+The decorations passed to the latest `set` on the only collection.
+*/
+function lastSet(m: ReturnType<typeof makeMonaco>) {
+    expect(m.collections).toHaveLength(1);
+    return m.collections[0].set.mock.calls.at(-1)?.[0];
+}
+
+const lines = (decs: any[]) => decs.map(d => [d.range.startLineNumber, d.range.endLineNumber]);
+
+describe('bridge highlights', () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it('decorates unchanged code on the right lines with the right classes', () => {
+        const {m, deliver, win} = setup();
+        deliver(highlights(CODE, [item(2, 3), item(5, 5, {severity: 'error'}), item(1, 1, {severity: 'info', category: 'integrity'})]));
+        const decs = lastSet(m);
+        expect(decs).toEqual([
+            {
+                range: {
+                    startLineNumber: 2, startColumn: 1, endLineNumber: 3, endColumn: 1,
+                },
+                options: {
+                    isWholeLine: true,
+                    className: 'cic-line cic-warning',
+                    linesDecorationsClassName: 'cic-bar cic-warning',
+                    hoverMessage: {value: 'm', isTrusted: false},
+                },
+            },
+            expect.objectContaining({options: expect.objectContaining({className: 'cic-line cic-error', linesDecorationsClassName: 'cic-bar cic-error'})}),
+            expect.objectContaining({options: expect.objectContaining({className: 'cic-line cic-integrity', linesDecorationsClassName: 'cic-bar cic-integrity'})}),
+        ]);
+        expect(lines(decs)).toEqual([[2, 3], [5, 5], [1, 1]]);
+        expect(win.document.querySelectorAll('style#cic-highlight-style')).toHaveLength(1);
+    });
+
+    it('lands 2 lines lower after 2 lines were added at the top', () => {
+        const {a, m, deliver} = setup();
+        a._edit('x\ny\n' + CODE);
+        deliver(highlights(CODE, [item(2, 3)]));
+        expect(lines(lastSet(m))).toEqual([[4, 5]]);
+    });
+
+    it('drops an item whose line was edited', () => {
+        const {a, m, deliver} = setup();
+        a._edit('a\nB\nc\nd\ne');
+        deliver(highlights(CODE, [item(2, 2), item(1, 3), item(4, 5)]));
+        expect(lines(lastSet(m))).toEqual([[4, 5]]);
+    });
+
+    it('clamps ranges to the model line count and drops ranges past the end (defensive)', () => {
+        const {a, m, deliver} = setup();
+        // The mapper never yields lines past the end; force a disagreement to exercise the clamp.
+        a.getLineCount = () => 3;
+        deliver(highlights(CODE, [item(2, 4), item(4, 5)]));
+        expect(lines(lastSet(m))).toEqual([[2, 3]]);
+    });
+
+    it('caps 150 items at 100', () => {
+        const {m, deliver} = setup();
+        deliver(highlights(CODE, Array.from({length: 150}, () => item(1, 1))));
+        expect(lastSet(m)).toHaveLength(100);
+    });
+
+    it('truncates a 2000-char message to 500', () => {
+        const {m, deliver} = setup();
+        const long = item(1, 1, {message: 'x'.repeat(2000)});
+        deliver(highlights(CODE, [long]));
+        expect(lastSet(m)[0].options.hoverMessage.value).toBe('x'.repeat(500));
+    });
+
+    it('escapes HTML and Markdown in the hover, untrusted', () => {
+        const {m, deliver} = setup();
+        deliver(highlights(CODE, [item(1, 1, {message: '<b>x</b> *y* [l](javascript:1) a&b'})]));
+        const hover = lastSet(m)[0].options.hoverMessage;
+        expect(hover.isTrusted).toBe(false);
+        expect(hover.value).not.toMatch(/[<>]/u);
+        expect(hover.value).toContain('&lt;b&gt;x&lt;');
+        expect(hover.value).toContain(String.raw`\*y\*`);
+        expect(hover.value).toContain(String.raw`\[l\]\(javascript\:1\)`);
+        expect(hover.value).toContain('a&amp;b');
+    });
+
+    it('rejects non-integers and negatives', () => {
+        const {m, deliver} = setup();
+        deliver(highlights(CODE, [item(1.5, 2), item(-1, 2), item(0, 1), item(3, 2), item(NaN, 1), item(2, 2)]));
+        expect(lines(lastSet(m))).toEqual([[2, 2]]);
+    });
+
+    it('ignores a message whose items or reviewedCode have the wrong shape', () => {
+        const {m, deliver} = setup();
+        deliver({
+            source: relay, type: 'highlights', reviewedCode: CODE, items: 'nope',
+        });
+        deliver({
+            source: relay, type: 'highlights', reviewedCode: 5, items: [item(1, 1)],
+        });
+        expect(m.collections).toHaveLength(0);
+    });
+
+    it('an empty items list clears the collection', () => {
+        const {m, deliver} = setup();
+        deliver(highlights(CODE, [item(1, 1)]));
+        deliver(highlights(CODE, []));
+        const c = m.collections[0];
+        expect(m.collections).toHaveLength(1);
+        expect(c.clear.mock.calls.length + c.set.mock.calls.filter(call => call[0].length === 0).length).toBeGreaterThan(0);
+    });
+
+    it('a second highlights replaces the first (one collection, set again)', () => {
+        const {m, deliver} = setup();
+        deliver(highlights(CODE, [item(1, 1)]));
+        deliver(highlights(CODE, [item(3, 4)]));
+        expect(m.collections).toHaveLength(1);
+        expect(m.collections[0].set).toHaveBeenCalledTimes(2);
+        expect(lines(lastSet(m))).toEqual([[3, 4]]);
+    });
+
+    it('re-applies the last highlights, re-mapped, on attach to a new model', () => {
+        const {m, deliver} = setup();
+        deliver(highlights(CODE, [item(2, 2)]));
+        const b = makeModel('new\n' + CODE);
+        m.fireCreate(b);
+        m.setEditorModel(b);
+        expect(lines(lastSet(m))).toEqual([[3, 3]]);
+    });
+
+    it('ignores highlights from another window or origin, or the wrong source', () => {
+        const {m, deliver} = setup();
+        deliver(highlights(CODE, [item(1, 1)]), {source: {}});
+        deliver(highlights(CODE, [item(1, 1)]), {origin: 'https://evil.example'});
+        deliver({...highlights(CODE, [item(1, 1)]), source: 'coding-interview-copilot-bridge'});
+        deliver({
+            source: relay, type: 'reveal', start: 1, end: 1,
+        }, {origin: 'https://evil.example'});
+        expect(m.collections).toHaveLength(0);
+        expect(m.editor.revealLinesInCenterIfOutsideViewport).not.toHaveBeenCalled();
+    });
+
+    it('reveal calls revealLinesInCenterIfOutsideViewport (clamped) and nothing else on the editor', () => {
+        const {m, deliver} = setup();
+        m.editorCalls.length = 0;
+        deliver({
+            source: relay, type: 'reveal', start: 2, end: 3,
+        });
+        deliver({
+            source: relay, type: 'reveal', start: 4, end: 99,
+        });
+        deliver({
+            source: relay, type: 'reveal', start: 50, end: 60,
+        });
+        expect(m.editor.revealLinesInCenterIfOutsideViewport.mock.calls).toEqual([[2, 3], [4, 5], [5, 5]]);
+        expect(new Set(m.editorCalls)).toEqual(new Set(['getModel', 'revealLinesInCenterIfOutsideViewport']));
+    });
+
+    it('rejects a reveal with non-integer or invalid lines', () => {
+        const {m, deliver} = setup();
+        deliver({
+            source: relay, type: 'reveal', start: 1.5, end: 2,
+        });
+        deliver({
+            source: relay, type: 'reveal', start: 0, end: 2,
+        });
+        deliver({
+            source: relay, type: 'reveal', start: 3, end: 2,
+        });
+        deliver({
+            source: relay, type: 'reveal', start: '1', end: 2,
+        });
+        expect(m.editor.revealLinesInCenterIfOutsideViewport).not.toHaveBeenCalled();
+    });
+
+    it('highlight and reveal paths never call a mutator (fake throws MUTATION)', () => {
+        const {a, m, deliver} = setup();
+        expect(() => {
+            deliver(highlights(CODE, [item(1, 2)]));
+            a._edit('z\n' + CODE);
+            deliver(highlights(CODE, [item(1, 2)]));
+            deliver({
+                source: relay, type: 'reveal', start: 1, end: 2,
+            });
+            deliver(highlights(CODE, []));
+            const b = makeModel(CODE);
+            m.fireCreate(b);
+            m.setEditorModel(b);
+            vi.advanceTimersByTime(2000);
+        }).not.toThrow();
+        expect(m.editorCalls.filter(c => !['getModel', 'onDidChangeModel', 'createDecorationsCollection', 'revealLinesInCenterIfOutsideViewport'].includes(c))).toEqual([]);
+    });
+});
+
+describe('ensureStyle', () => {
+    it('adds one <style> to the head, however often it is called', () => {
+        const doc = document.implementation.createHTMLDocument('pad');
+        ensureStyle(doc);
+        ensureStyle(doc);
+        const styles = doc.querySelectorAll('style');
+        expect(styles).toHaveLength(1);
+        expect(styles[0].id).toBe('cic-highlight-style');
+        expect(styles[0].parentElement).toBe(doc.head);
+        expect(styles[0].textContent).toContain('.cic-line.cic-integrity');
+        expect(styles[0].textContent).toContain('.cic-bar.cic-error');
     });
 });

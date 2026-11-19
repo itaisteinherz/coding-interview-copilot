@@ -1,6 +1,22 @@
 import {vi} from 'vitest';
 
-const MUTATORS = ['setValue', 'applyEdits', 'pushEditOperations', 'executeEdits', 'setModel', 'setSelection', 'setPosition', 'focus', 'trigger'];
+// Text, cursor, selection, focus, option and model-swap calls: any call fails the test.
+const MUTATORS = [
+    'setValue',
+    'applyEdits',
+    'pushEditOperations',
+    'executeEdits',
+    'pushUndoStop',
+    'setModel',
+    'setSelection',
+    'setSelections',
+    'setPosition',
+    'focus',
+    'trigger',
+    'updateOptions',
+];
+
+export type FakeCollection = {set: ReturnType<typeof vi.fn>; clear: ReturnType<typeof vi.fn>};
 
 export type FakeModel = ReturnType<typeof makeModel>;
 
@@ -25,6 +41,7 @@ export function makeModel(code: string, language = 'javascript') {
         getValue: () => value,
         getLanguageId: () => language_,
         getVersionId: () => version,
+        getLineCount: () => value.split('\n').length,
         isDisposed: () => isDisposed,
         onDidChangeContent: vi.fn(sub(changeCbs)),
         onDidChangeLanguage: vi.fn(sub(langCbs)),
@@ -64,8 +81,16 @@ export function makeModel(code: string, language = 'javascript') {
 export function makeMonaco(models: FakeModel[], editorModel?: FakeModel | null) {
     const createdCbs: Array<(m: FakeModel) => void> = [];
     const modelCbs: Array<() => void> = [];
-    const editor: Record<string, unknown> = {
+    const collections: FakeCollection[] = [];
+    const editorCalls: string[] = [];
+    const editorTarget: Record<string, unknown> = {
         getModel: () => editorModel ?? null,
+        createDecorationsCollection: vi.fn(() => {
+            const c: FakeCollection = {set: vi.fn(), clear: vi.fn()};
+            collections.push(c);
+            return c;
+        }),
+        revealLinesInCenterIfOutsideViewport: vi.fn(),
         onDidChangeModel(cb: () => void) {
             modelCbs.push(cb);
             return {
@@ -76,10 +101,23 @@ export function makeMonaco(models: FakeModel[], editorModel?: FakeModel | null) 
         },
     };
     for (const m of MUTATORS) {
-        editor[m] = () => {
+        editorTarget[m] = () => {
             throw new Error('MUTATION');
         };
     }
+
+    // Logs every method called on the editor, by name (including the MUTATION ones).
+    const editor = new Proxy(editorTarget, {
+        get(target, key) {
+            const v = target[key as string];
+            return typeof v === 'function' && typeof key === 'string'
+                ? (...args: unknown[]) => {
+                    editorCalls.push(key);
+                    return (v as (...a: unknown[]) => unknown)(...args);
+                }
+                : v;
+        },
+    });
 
     const editorNs: Record<string, unknown> = {
         getEditors: () => (editorModel === undefined ? [] : [editor]),
@@ -101,6 +139,9 @@ export function makeMonaco(models: FakeModel[], editorModel?: FakeModel | null) 
 
     return {
         monaco: {editor: editorNs} as any,
+        editor: editorTarget as any,
+        collections,
+        editorCalls,
         /**
     Like editor.setModel: swaps the model, then fires onDidChangeModel (unless silent).
     */
