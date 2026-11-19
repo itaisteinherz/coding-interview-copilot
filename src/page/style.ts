@@ -4,6 +4,10 @@
 export const styleId = 'cic-highlight-style';
 
 type Kind = 'error' | 'warning' | 'info' | 'integrity';
+/**
+`ref`: a hovered range that is no issue (a question's line chip).
+*/
+export type ActiveKind = Kind | 'ref';
 
 // Tints keep code readable; the bar in the line-number strip (Rustpad disables the glyph margin) and
 // the overview-ruler mark use the solid colour. Severity reads red > amber > slate (a neutral info
@@ -19,6 +23,18 @@ const darkAlpha = 0.24;
 
 export const solidColour = Object.fromEntries(colours.map(([name, rgb]) => [name, `rgb(${rgb})`])) as Record<Kind, string>;
 
+// The line(s) of the panel row under the pointer or keyboard focus: a much stronger tint of the same
+// colour, a solid bar along the code's left edge and a wider bar in the line-number strip. It sits on
+// top of the issue's own tint. `ref` (a question's line chip, no severity) is blue.
+const activeColours: Array<[name: ActiveKind, rgb: string, tintRgb: string]> = [
+    ...colours.map(([name, rgb, tintRgb]) => [name, rgb, tintRgb] as [ActiveKind, string, string]),
+    ['ref', '37, 99, 235', '59, 130, 246'],
+];
+const activeAlpha = 0.34;
+const activeDarkAlpha = 0.5;
+// On a dark editor the solid colours are too dim for the left-edge bar: mix them halfway to white.
+const lighten = (rgb: string) => rgb.split(', ').map(c => Math.round((Number(c) + 255) / 2)).join(', ');
+
 const css = [
     // 1px apart, so the bars of adjacent issues don't merge into one strip.
     '.cic-bar { width: 4px !important; margin-left: 3px; height: calc(100% - 2px) !important; margin-top: 1px; }',
@@ -26,6 +42,12 @@ const css = [
         `.cic-line.cic-${name} { background-color: rgba(${tintRgb}, ${alpha}); }`,
         `.monaco-editor.vs-dark .cic-line.cic-${name} { background-color: rgba(${tintRgb}, ${darkAlpha}); }`,
         `.cic-bar.cic-${name} { background-color: rgb(${rgb}); }`,
+    ]),
+    '.cic-bar-active { width: 7px !important; margin-left: 1px; }',
+    ...activeColours.flatMap(([name, rgb, tintRgb]) => [
+        `.cic-active.cic-${name} { background-color: rgba(${tintRgb}, ${activeAlpha}); box-shadow: inset 3px 0 0 rgb(${rgb}); }`,
+        `.monaco-editor.vs-dark .cic-active.cic-${name} { background-color: rgba(${tintRgb}, ${activeDarkAlpha}); box-shadow: inset 3px 0 0 rgb(${lighten(rgb)}); }`,
+        `.cic-bar-active.cic-${name} { background-color: rgb(${rgb}); }`,
     ]),
 ].join('\n');
 

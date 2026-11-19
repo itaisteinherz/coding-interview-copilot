@@ -13,6 +13,16 @@ function toRequest(m: WorkerToTab): RelayRequest | undefined {
         };
     }
 
+    if (m.kind === 'hover') {
+        return m.start === null
+            ? {
+                source, type: 'hover', reviewedAt: m.reviewedAt, start: null,
+            }
+            : {
+                source, type: 'hover', reviewedAt: m.reviewedAt, start: m.start, end: m.end,
+            };
+    }
+
     const items = sanitizeHighlightItems(m.items);
     return items
         ? {

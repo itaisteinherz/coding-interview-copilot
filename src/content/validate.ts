@@ -53,6 +53,10 @@ export function isWorkerToTab(x: unknown): x is WorkerToTab {
         return isLineNumber(m.start) && isLineNumber(m.end) && m.end >= m.start;
     }
 
+    if (m.kind === 'hover') {
+        return m.start === null || (isLineNumber(m.start) && isLineNumber(m.end) && m.end >= m.start);
+    }
+
     const hasCode = typeof m.reviewedCode === 'string';
     return m.kind === 'highlights' && hasCode && sanitizeHighlightItems(m.items) !== null;
 }

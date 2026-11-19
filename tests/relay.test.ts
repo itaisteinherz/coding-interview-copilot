@@ -192,6 +192,25 @@ describe('relay highlights plumbing', () => {
         }, window.location.origin]]);
     });
 
+    it('posts hover and its clear, rebuilt from validated fields', () => {
+        const w = wire();
+        w.posted.length = 0;
+        w.deliver({
+            kind: 'hover', reviewedAt: 7, start: 2, end: 3, extra: 'dropped',
+        });
+        w.deliver({
+            kind: 'hover', reviewedAt: 7, start: null, end: 3,
+        });
+        expect(w.posted).toEqual([
+            [{
+                source: 'coding-interview-copilot-relay', type: 'hover', reviewedAt: 7, start: 2, end: 3,
+            }, window.location.origin],
+            [{
+                source: 'coding-interview-copilot-relay', type: 'hover', reviewedAt: 7, start: null,
+            }, window.location.origin],
+        ]);
+    });
+
     it.each([
         ['null', null],
         ['unknown kind', {kind: 'x'}],
@@ -216,6 +235,22 @@ describe('relay highlights plumbing', () => {
         ['reveal with string reviewedAt', {
             kind: 'reveal', reviewedAt: '1', start: 1, end: 2,
         }],
+        ['hover 0', {
+            kind: 'hover', reviewedAt: 1, start: 0, end: 1,
+        }],
+        ['hover end<start', {
+            kind: 'hover', reviewedAt: 1, start: 3, end: 2,
+        }],
+        ['hover float', {
+            kind: 'hover', reviewedAt: 1, start: 1.5, end: 2,
+        }],
+        ['hover without end', {kind: 'hover', reviewedAt: 1, start: 1}],
+        ['hover with string start', {
+            kind: 'hover', reviewedAt: 1, start: '1', end: 2,
+        }],
+        ['hover without reviewedAt', {kind: 'hover', start: 1, end: 2}],
+        ['hover clear without reviewedAt', {kind: 'hover', start: null}],
+        ['hover with undefined start', {kind: 'hover', reviewedAt: 1}],
     ])('drops invalid %s', (_n, m) => {
         const w = wire();
         w.posted.length = 0;

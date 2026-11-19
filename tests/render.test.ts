@@ -522,6 +522,80 @@ describe('syncControls', () => {
             expect(r.querySelector(':scope ul.questions .ref')).toBeNull();
         });
 
+        describe('hover to highlight', () => {
+            const track = () => {
+                const calls: Array<[string, {start: number; end: number} | null]> = [];
+                return {
+                    calls,
+                    options: {
+                        onReveal() {},
+                        onHover(source: 'pointer' | 'focus', lines: {start: number; end: number} | null) {
+                            calls.push([source, lines]);
+                        },
+                    },
+                };
+            };
+
+            it('pointer enter/leave on an issue row reports its lines, then null', () => {
+                const r = root();
+                const t = track();
+                render(r, withIssues(issue({})), t.options);
+                const row = r.querySelector<HTMLElement>('.issue')!;
+                row.dispatchEvent(new MouseEvent('mouseenter'));
+                row.dispatchEvent(new MouseEvent('mouseleave'));
+                expect(t.calls).toEqual([['pointer', {start: 9, end: 11}], ['pointer', null]]);
+            });
+
+            it('keyboard focus and blur on an issue row report too', () => {
+                const r = root();
+                document.body.append(r);
+                const t = track();
+                render(r, withIssues(issue({endLine: null})), t.options);
+                const row = r.querySelector<HTMLElement>('.issue')!;
+                row.focus();
+                row.blur();
+                expect(t.calls).toEqual([['focus', {start: 9, end: 9}], ['focus', null]]);
+                r.remove();
+            });
+
+            it('question line chips report their line', () => {
+                const r = root();
+                const t = track();
+                render(r, mk({review: {...review, questions: [{question: 'q', why: 'w', lines: [8]}]}}), t.options);
+                const chip = r.querySelector<HTMLButtonElement>(':scope ul.questions button.ref')!;
+                chip.dispatchEvent(new MouseEvent('mouseenter'));
+                chip.dispatchEvent(new MouseEvent('mouseleave'));
+                expect(t.calls).toEqual([['pointer', {start: 8, end: 8}], ['pointer', null]]);
+            });
+
+            it('rows without a line, or of a review without reviewedCode, report nothing', () => {
+                const r = root();
+                const t = track();
+                render(r, withIssues(issue({line: null, endLine: null})), t.options);
+                r.querySelector('.issue')!.dispatchEvent(new MouseEvent('mouseenter'));
+                const {reviewedCode: _dropped, ...legacy} = {...review, issues: [issue({})]};
+                render(r, mk({review: legacy as unknown as Review}), t.options);
+                r.querySelector('.issue')!.dispatchEvent(new MouseEvent('mouseenter'));
+                r.querySelector('.ref')!.dispatchEvent(new MouseEvent('mouseenter'));
+                expect(t.calls).toEqual([]);
+            });
+
+            it('hover alone never reveals (no scroll)', () => {
+                const r = root();
+                const reveals: unknown[] = [];
+                render(r, withIssues(issue({})), {
+                    onReveal(a, b) {
+                        reveals.push([a, b]);
+                    },
+                    onHover() {},
+                });
+                const row = r.querySelector<HTMLElement>('.issue')!;
+                row.dispatchEvent(new MouseEvent('mouseenter'));
+                row.dispatchEvent(new MouseEvent('mouseleave'));
+                expect(reveals).toEqual([]);
+            });
+        });
+
         it('rows without a line are not clickable', () => {
             const r = root();
             const calls: Array<[number, number]> = [];

@@ -2,6 +2,8 @@
 // One headless Chromium with the extension, two tabs on one fresh pad: the candidate types, the interviewer's tab is
 // the one the extension marks. Proves: markings exist only in the interviewer's editor, and applying + revealing them
 // sends nothing to Rustpad (no frames, no CursorData), leaves the selection and focus alone and never changes the pad text.
+// Then hovers issue rows in the panel: the hovered row's lines get the stronger "active" marking on the interviewer only,
+// without scrolling, frames, selection or focus changes, and it goes away when the pointer leaves.
 // Prereqs: `npm run build`. Usage: node scripts/check-privacy.mjs. Exit code 1 on any failed assertion.
 import {existsSync, mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -76,12 +78,16 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
     });
 }
 
-const decorationsOf = page => page.evaluate(() => {
+// Issue markings (cic-line) by default; pass 'cic-' for every marking, the hovered-row one (cic-active) included.
+const decorationsOf = (page, which = 'cic-line') => page.evaluate(w => {
     const m = window.monaco.editor.getModels()[0];
     return m.getAllDecorations()
-        .filter(d => String(d.options.className ?? '').includes('cic-'))
+        .filter(d => String(d.options.className ?? '').includes(w))
         .map(d => [d.range.startLineNumber, d.range.endLineNumber]);
-});
+}, which);
+const activeOf = page => page.evaluate(() => window.monaco.editor.getModels()[0].getAllDecorations()
+    .filter(d => String(d.options.className ?? '').includes('cic-active'))
+    .map(d => ({lines: [d.range.startLineNumber, d.range.endLineNumber], className: d.options.className})));
 const textOf = page => page.evaluate(() => window.monaco.editor.getModels()[0].getValue());
 const hasTextFocus = page => page.evaluate(() => window.monaco.editor.getEditors()[0].hasTextFocus());
 const hasHighlightStyle = page => page.evaluate(() => Boolean(document.querySelector('#cic-highlight-style')));
@@ -286,9 +292,9 @@ try {
     check('(a) line 6 (edited during the review) has no marking', sorted.every(([a, b]) => a > 6 || b < 6));
 
     await candidate.bringToFront();
-    const candDecos = await decorationsOf(candidate);
+    const candDecos = await decorationsOf(candidate, 'cic-');
     const candDom = await candidate.evaluate(() => ({
-        marks: document.querySelectorAll('.cic-line, .cic-bar').length,
+        marks: document.querySelectorAll('.cic-line, .cic-bar, .cic-active, .cic-bar-active').length,
         style: Boolean(document.querySelector('#cic-highlight-style')),
     }));
     check('(b) candidate model has no cic- decorations', candDecos.length === 0, JSON.stringify(candDecos));
@@ -308,6 +314,81 @@ try {
     const textA = await textOf(interviewer);
     const textB = await textOf(candidate);
     check('(e) pad text is exactly what the candidate typed, on both tabs', textA === EXPECTED_AFTER && textB === EXPECTED_AFTER);
+
+    // Hover: the pointer over an issue row highlights its lines (stronger, own decoration) without scrolling or sending anything.
+    const rowFor = async label => {
+        for (const row of await panel.$$('.issue[role="button"]')) {
+            if (await row.evaluate(r => r.querySelector('.line')?.textContent ?? '') === label) {
+                return row;
+            }
+        }
+
+        throw new Error(`no issue row ${label}`);
+    };
+
+    const waitActive = async want => {
+        const until = Date.now() + 5000;
+        let got = await activeOf(interviewer);
+        while (JSON.stringify(got.map(a => a.lines)) !== JSON.stringify(want) && Date.now() < until) {
+            await sleep(50);
+            got = await activeOf(interviewer);
+        }
+
+        return got;
+    };
+
+    const sortedIssues = async () => [...await decorationsOf(interviewer)].sort((a, b) => sortKey(a) - sortKey(b));
+    await panel.bringToFront();
+    await panel.mouse.move(5, 5); // Off every row (the click above left the pointer on the L28 row)
+    await waitActive([]);
+    const hoverFrom = Date.now();
+    const scrollBeforeHover = await viewState();
+    const row45 = await rowFor('L4–5');
+    await row45.hover();
+    const active45 = await waitActive([[4, 5]]);
+    check('(h) hovering the L4–5 row marks lines 4–5 as active, in the error colour', active45.length === 1 && active45[0].className === 'cic-active cic-error', JSON.stringify(active45));
+    const scrollAfterHover = await viewState();
+    check('(h) hover does not scroll the interviewer', scrollAfterHover.top === scrollBeforeHover.top, `${scrollBeforeHover.top} -> ${scrollAfterHover.top}`);
+    check('(h) issue markings unchanged while hovering', JSON.stringify(await sortedIssues()) === JSON.stringify(EXPECTED_LINES));
+    const row2 = await rowFor('L2');
+    await row2.hover();
+    const active2 = await waitActive([[2, 2]]);
+    check('(h) moving to the L2 row moves the active marking (one at a time)', active2.length === 1 && active2[0].className === 'cic-active cic-info', JSON.stringify(active2));
+    await panel.mouse.move(5, 5);
+    const cleared = await waitActive([]);
+    check('(h) leaving the rows clears the active marking', cleared.length === 0, JSON.stringify(cleared));
+    await sleep(1500);
+    const hoverTo = Date.now();
+    const hoverFrames = frames.filter(f => f.t >= hoverFrom && f.t <= hoverTo);
+    check('(h) no frames sent while hovering rows', hoverFrames.length === 0, `${hoverFrames.length} frames in ${hoverTo - hoverFrom} ms`);
+    const selAfterHover = await selectionOf(interviewer);
+    check('(h) interviewer selection unchanged by hover', JSON.stringify(selAfterHover) === JSON.stringify(selBefore), JSON.stringify(selAfterHover));
+    check('(h) interviewer editor not focused by hover', !await hasTextFocus(interviewer));
+    check('(h) pad text unchanged by hover', await textOf(interviewer) === EXPECTED_AFTER);
+
+    // Hover again for the candidate-side check and the screenshots: top of the file, L2 (info) hovered, L7 (info) not.
+    await interviewer.evaluate(() => window.monaco.editor.getEditors()[0].setScrollTop(0));
+    await panel.bringToFront();
+    await row2.hover();
+    await waitActive([[2, 2]]);
+    const candHover = await candidate.evaluate(() => ({
+        decorations: window.monaco.editor.getModels()[0].getAllDecorations().filter(d => String(d.options.className ?? '').includes('cic-')).length,
+        marks: document.querySelectorAll('.cic-active, .cic-bar-active, .cic-line, .cic-bar').length,
+        style: Boolean(document.querySelector('#cic-highlight-style')),
+    }));
+    check('(h) candidate has no markings, active or not, while the interviewer hovers', candHover.decorations === 0 && candHover.marks === 0 && !candHover.style, JSON.stringify(candHover));
+    await interviewer.bringToFront();
+    await sleep(500);
+    const activeInDom = await interviewer.evaluate(() => document.querySelectorAll('.view-overlays .cic-active').length);
+    check('(h) interviewer DOM shows the active line', activeInDom > 0, `${activeInDom} .cic-active`);
+    await interviewer.screenshot({path: path.join(SHOT_DIR, 'hover-light.png')});
+    await interviewer.evaluate(() => window.monaco.editor.setTheme('vs-dark')); // Local theme switch, for the dark screenshot
+    await sleep(500);
+    await interviewer.screenshot({path: path.join(SHOT_DIR, 'hover-dark.png')});
+    await interviewer.evaluate(() => window.monaco.editor.setTheme('vs'));
+    await panel.bringToFront();
+    await panel.mouse.move(5, 5);
+    await waitActive([]);
 
     // Control (after the window): moving the interviewer's cursor must be broadcast, proving the recorder can see frames.
     const controlFrom = frames.length;

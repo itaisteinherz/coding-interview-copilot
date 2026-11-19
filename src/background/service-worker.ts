@@ -158,6 +158,42 @@ export function createBackground(deps: Deps) {
         })?.catch(noop);
     }
 
+    const hoverSeq = new Map<number, number>(); // Bumped per hover message: only the latest one is delivered
+
+    /**
+  The panel row under the pointer or focus (`start` null clears). Like a reveal, tagged with the review the
+  worker holds; only sent while highlighting in the editor is on. A clear always goes out at once.
+  */
+    async function sendHover(tabId: number, start: number | null, end?: number): Promise<void> {
+        const seq = (hoverSeq.get(tabId) ?? 0) + 1;
+        hoverSeq.set(tabId, seq);
+        const {review} = store.state(tabId);
+        if (start === null) {
+            void deps.sendToTab?.(tabId, {kind: 'hover', reviewedAt: review?.reviewedAt ?? 0, start: null})?.catch(noop);
+            return;
+        }
+
+        if (end === undefined || !review || typeof review.reviewedCode !== 'string') {
+            return;
+        }
+
+        let settings: Settings;
+        try {
+            settings = await deps.getSettings();
+        } catch {
+            return;
+        }
+
+        // Off, or a newer hover (or clear) came in while settings loaded.
+        if (!settings.highlightInEditor || hoverSeq.get(tabId) !== seq) {
+            return;
+        }
+
+        void deps.sendToTab?.(tabId, {
+            kind: 'hover', reviewedAt: review.reviewedAt, start, end,
+        })?.catch(noop);
+    }
+
     const cancelTimer = (tabId: number) => {
         if (timers.has(tabId)) {
             clearT(timers.get(tabId));
@@ -346,7 +382,7 @@ export function createBackground(deps: Deps) {
         push(tabId);
     }
 
-    async function onTabMessage(tabId: number, m: Exclude<PanelToWorker, {kind: 'subscribe' | 'ping'}>): Promise<void> {
+    async function onTabMessage(tabId: number, m: Exclude<PanelToWorker, {kind: 'subscribe' | 'ping' | 'hover'}>): Promise<void> {
         switch (m.kind) {
             case 'analyze': {
                 await analyze(tabId);
@@ -367,10 +403,24 @@ export function createBackground(deps: Deps) {
 
     function onPanelConnect(port: PortLike): void {
         let tabId: number | null = null;
+        let hoveredTab: number | null = null; // The tab this panel last highlighted a hovered row in
+        const clearHover = () => {
+            if (hoveredTab === null) {
+                return;
+            }
+
+            void sendHover(hoveredTab, null);
+            hoveredTab = null;
+        };
+
         const handle = async (m: PanelToWorker) => {
             if (m.kind === 'subscribe') {
                 const previous = tabId;
                 tabId = m.tabId;
+                if (previous !== m.tabId) {
+                    clearHover();
+                }
+
                 await subscribePanel(port, previous, m.tabId);
                 return;
             }
@@ -378,6 +428,17 @@ export function createBackground(deps: Deps) {
             if (tabId === null || m.kind === 'ping') {
                 return;
             } // Ping only keeps the worker alive
+
+            if (m.kind === 'hover') {
+                if (m.start === null) {
+                    clearHover();
+                } else {
+                    hoveredTab = tabId;
+                    await sendHover(tabId, m.start, m.end);
+                }
+
+                return;
+            }
 
             await onTabMessage(tabId, m);
         };
@@ -389,6 +450,8 @@ export function createBackground(deps: Deps) {
             if (tabId !== null) {
                 ports.get(tabId)?.delete(port);
             }
+
+            clearHover(); // Panel closed or reloaded: no row is hovered any more
         });
     }
 
@@ -399,6 +462,7 @@ export function createBackground(deps: Deps) {
         lastStart.delete(tabId);
         failedCode.delete(tabId);
         ports.delete(tabId);
+        hoverSeq.delete(tabId);
         store.drop(tabId);
         void deps.removeProblem?.(tabId)?.catch(noop);
         void deps.removeTab?.(tabId)?.catch(noop);

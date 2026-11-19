@@ -12,12 +12,14 @@ import {
     type ModelLike,
     type MonacoLike,
 } from './find-model.js';
-import {ensureStyle, solidColour} from './style.js';
+import {ensureStyle, solidColour, type ActiveKind} from './style.js';
 
 const POLL_MS = 1000;
 const POLL_LIMIT_MS = 30_000;
 
 type Highlights = {reviewedCode: string; reviewedAt: number; items: HighlightItem[]};
+type Hover = {reviewedAt: number; start: number; end: number};
+type Decorated = {editor: EditorLike; collection: DecorationsCollectionLike};
 
 /**
 Hover text is Markdown: backslash-escape ASCII punctuation and entity-encode `&`, `<`, `>`
@@ -63,11 +65,46 @@ function toDecorations({reviewedCode, items}: Highlights, model: ModelLike): Dec
     return decorations;
 }
 
+const kindRank = ['integrity', 'error', 'warning', 'info'] as const;
+
+/**
+The hovered range's colour: that of the issue with exactly this range (the most severe one), else `ref`.
+*/
+function activeKind(items: HighlightItem[], {start, end}: Hover): ActiveKind {
+    const kinds = new Set<ActiveKind>(items
+        .filter(i => i.start === start && i.end === end)
+        .map(i => (i.category === 'integrity' ? 'integrity' : i.severity)));
+    return kindRank.find(k => kinds.has(k)) ?? 'ref';
+}
+
+/**
+The one stronger decoration for the hovered panel row, mapped like the issue decorations; null if its lines changed.
+*/
+function toHoverDecoration(highlights: Highlights, hover: Hover, model: ModelLike): DecorationLike | null {
+    const range = makeLineMapper(highlights.reviewedCode, model.getValue())(hover.start, hover.end);
+    const lineCount = model.getLineCount();
+    if (!range || range.start > lineCount) {
+        return null;
+    }
+
+    const kind = activeKind(highlights.items, hover);
+    return {
+        range: {
+            startLineNumber: range.start, startColumn: 1, endLineNumber: Math.min(range.end, lineCount), endColumn: 1,
+        },
+        options: {
+            isWholeLine: true,
+            className: `cic-active cic-${kind}`,
+            linesDecorationsClassName: `cic-bar-active cic-${kind}`,
+        },
+    };
+}
+
 /**
  Page bridge (MAIN world). Observes Monaco via getters and listeners and posts
  snapshots to the content script. Its only additions to the page are local
  decorations (decorations API) and one <style>; it may scroll the viewer
- (reveal). It never touches text, cursor, selection, focus or options.
+ (reveal, never on hover). It never touches text, cursor, selection, focus or options.
  Returns a function that stops it.
  */
 export function startBridge(
@@ -94,7 +131,10 @@ export function startBridge(
     let pollTimer: ReturnType<typeof setInterval> | undefined;
     let hasGivenUp = false;
     let lastHighlights: Highlights | null = null;
-    let decorations: {editor: EditorLike; collection: DecorationsCollectionLike} | null = null;
+    let decorations: Decorated | null = null;
+    // The hovered panel row: its own single-decoration collection, so issue decorations are never touched.
+    let lastHover: Hover | null = null;
+    let hoverDecorations: Decorated | null = null;
 
     const post = (message: BridgeMessage) => {
         win.postMessage(message, origin);
@@ -166,6 +206,26 @@ export function startBridge(
         decorations.collection.set(decs);
     }
 
+    // (Re)maps the hovered range onto the tracked model; clears it when it no longer applies.
+    function applyHover(): void {
+        const editor = model && !model.isDisposed() ? shownIn(model) : undefined;
+        const dec = editor && lastHover && lastHighlights?.reviewedAt === lastHover.reviewedAt
+            ? toHoverDecoration(lastHighlights, lastHover, model!)
+            : null;
+        if (!editor || !dec) {
+            hoverDecorations?.collection.clear();
+            return;
+        }
+
+        if (hoverDecorations?.editor !== editor) {
+            hoverDecorations?.collection.clear();
+            hoverDecorations = {editor, collection: editor.createDecorationsCollection()};
+        }
+
+        ensureStyle(win.document);
+        hoverDecorations.collection.set([dec]);
+    }
+
     function watchEditors(m: MonacoLike): void {
         for (const ed of m.editor.getEditors()) {
             if (!editorSubs.has(ed)) {
@@ -187,6 +247,10 @@ export function startBridge(
                 applyHighlights();
             }
 
+            if (next && lastHover && shownIn(next) !== hoverDecorations?.editor) {
+                applyHover();
+            }
+
             return;
         }
 
@@ -206,6 +270,7 @@ export function startBridge(
         clearInterval(pollTimer);
         postSnapshot();
         applyHighlights();
+        applyHover();
     }
 
     const connect = (m: MonacoLike) => {
@@ -234,6 +299,12 @@ export function startBridge(
 
         lastHighlights = {reviewedCode, reviewedAt, items};
         applyHighlights();
+        // A new review, or highlighting turned off (no items): the hovered row no longer applies.
+        if (lastHover && (lastHover.reviewedAt !== reviewedAt || items.length === 0)) {
+            lastHover = null;
+        }
+
+        applyHover();
     };
 
     // Scrolls the interviewer's view only (no cursor, selection or focus change). Lines refer to the
@@ -251,6 +322,21 @@ export function startBridge(
 
         const lineCount = model.getLineCount();
         shownIn(model)?.revealLinesInCenterIfOutsideViewport(Math.min(range.start, lineCount), Math.min(range.end, lineCount));
+    };
+
+    // A stronger local decoration on the hovered row's lines (same review and mapping rules as reveal).
+    // No scroll, cursor, selection or focus change. `start: null` clears, whatever review it names.
+    const onHover = ({reviewedAt, start, end}: Record<string, unknown>) => {
+        if (start === null) {
+            lastHover = null;
+        } else if (typeof reviewedAt === 'number' && isLineNumber(start) && isLineNumber(end) && end >= start) {
+            // Only for the review whose highlights the bridge holds; anything else drops the hover.
+            lastHover = lastHighlights?.reviewedAt === reviewedAt ? {reviewedAt, start, end} : null;
+        } else {
+            return;
+        }
+
+        applyHover();
     };
 
     const onMessage = (event: MessageEvent) => {
@@ -277,6 +363,12 @@ export function startBridge(
 
                 break;
             }
+
+            case 'hover': {
+                onHover(data);
+
+                break;
+            }
         // No default
         }
     };
@@ -298,6 +390,9 @@ export function startBridge(
         clearInterval(pollTimer);
         decorations?.collection.clear();
         decorations = null;
+        hoverDecorations?.collection.clear();
+        hoverDecorations = null;
+        lastHover = null;
         lastHighlights = null;
         release();
     };

@@ -803,6 +803,80 @@ describe('service worker', () => {
             expect(t.sendToTab).not.toHaveBeenCalled();
         });
 
+        describe('hover', () => {
+            const reviewed = async (settings: Partial<Settings> = {}) => {
+                const t = await analyzeTab(ok(), settings);
+                t.p.send({kind: 'analyze'});
+                await flush();
+                t.sendToTab.mockClear();
+                return t;
+            };
+
+            it('forwards hover and its clear to the subscribed tab, tagged with the review', async () => {
+                const t = await reviewed();
+                t.p.send({kind: 'hover', start: 4, end: 6});
+                await flush();
+                t.p.send({kind: 'hover', start: null});
+                await flush();
+                expect(t.sendToTab.mock.calls).toEqual([
+                    [5, {
+                        kind: 'hover', reviewedAt: 42, start: 4, end: 6,
+                    }],
+                    [5, {kind: 'hover', reviewedAt: 42, start: null}],
+                ]);
+            });
+
+            it('sends no hover when highlighting in the editor is off', async () => {
+                const t = await reviewed({highlightInEditor: false});
+                t.p.send({kind: 'hover', start: 4, end: 6});
+                await flush();
+                expect(t.sendToTab).not.toHaveBeenCalled();
+            });
+
+            it('sends no hover without a review', async () => {
+                const t = await analyzeTab(ok());
+                t.sendToTab.mockClear();
+                t.p.send({kind: 'hover', start: 4, end: 6});
+                await flush();
+                expect(t.sendToTab).not.toHaveBeenCalled();
+            });
+
+            it('a clear sent while an earlier hover waits for settings wins (no stale highlight)', async () => {
+                const t = await reviewed();
+                t.p.send({kind: 'hover', start: 4, end: 6});
+                t.p.send({kind: 'hover', start: null});
+                await flush();
+                expect(t.sendToTab.mock.calls).toEqual([[5, {kind: 'hover', reviewedAt: 42, start: null}]]);
+            });
+
+            it('clears the hover when the panel disconnects', async () => {
+                const t = await reviewed();
+                t.p.send({kind: 'hover', start: 4, end: 6});
+                await flush();
+                t.sendToTab.mockClear();
+                t.p.disconnect();
+                await flush();
+                expect(t.sendToTab.mock.calls).toEqual([[5, {kind: 'hover', reviewedAt: 42, start: null}]]);
+            });
+
+            it('a panel that never hovered sends no clear on disconnect', async () => {
+                const t = await reviewed();
+                t.p.disconnect();
+                await flush();
+                expect(t.sendToTab).not.toHaveBeenCalled();
+            });
+
+            it('clears the hover on the old tab when the panel switches tabs', async () => {
+                const t = await reviewed();
+                t.p.send({kind: 'hover', start: 4, end: 6});
+                await flush();
+                t.sendToTab.mockClear();
+                t.p.send({kind: 'subscribe', tabId: 9});
+                await flush();
+                expect(t.sendToTab).toHaveBeenCalledWith(5, {kind: 'hover', reviewedAt: 42, start: null});
+            });
+        });
+
         it('an error result sends nothing new; sendToTab failures are swallowed', async () => {
             const t = await analyzeTab(vi.fn(async () => ({kind: 'network' as const, message: 'x'})));
             t.sendToTab.mockClear();

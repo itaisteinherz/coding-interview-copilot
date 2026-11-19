@@ -9,7 +9,7 @@ A Chrome/Brave extension for the interviewer: it reviews the code a candidate wr
 - Reviews the pad's code with an LLM: syntax issues, bugs, code smells and unreadable code, each with its line numbers. Whitespace and formatting nits are never reported.
 - Scores the solution from 1 to 6, in half steps, with a bulleted summary: **Overall**, **Strengths**, **Issues** and **Complexity** (time and space), one short sentence each.
 - Suggests questions to ask the candidate, each with a note on why to ask it and the lines it is about.
-- Highlights the issues in your own Rustpad editor: a tinted line, a coloured bar by the line numbers and a mark on the scrollbar. Hover a marked line to read the issue; click an issue (or a question's line chip) in the panel to jump to it.
+- Highlights the issues in your own Rustpad editor: a tinted line, a coloured bar by the line numbers and a mark on the scrollbar. Hover a marked line to read the issue; point at an issue (or a question's line chip) in the panel to light up its lines in a stronger tint, and click it to jump there.
 - Shows how far the review has got in a row of steps at the bottom of the panel (Send, Start, Think, Write, Check) and, when it is done, the tokens it used.
 - Marks the review as out of date when the code changes after it, with a **Re-analyze** button (with Auto-analyze on, it
   says "updating automatically" instead and re-reviews by itself).
