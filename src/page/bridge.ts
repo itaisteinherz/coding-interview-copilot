@@ -17,7 +17,7 @@ import {ensureStyle} from './style.js';
 const POLL_MS = 1000;
 const POLL_LIMIT_MS = 30_000;
 
-type Highlights = {reviewedCode: string; items: HighlightItem[]};
+type Highlights = {reviewedCode: string; reviewedAt: number; items: HighlightItem[]};
 
 /**
 Hover text is Markdown: backslash-escape ASCII punctuation and entity-encode `&`, `<`, `>`
@@ -218,19 +218,20 @@ export function startBridge(
     // Untrusted page input: validated, capped and truncated before use.
     const onHighlights = (data: Record<string, unknown>) => {
         const items = sanitizeHighlightItems(data.items);
-        if (!items || typeof data.reviewedCode !== 'string') {
+        const {reviewedCode, reviewedAt} = data;
+        if (!items || typeof reviewedCode !== 'string' || typeof reviewedAt !== 'number' || !Number.isFinite(reviewedAt)) {
             return;
         }
 
-        lastHighlights = {reviewedCode: data.reviewedCode, items};
+        lastHighlights = {reviewedCode, reviewedAt, items};
         applyHighlights();
     };
 
     // Scrolls the interviewer's view only (no cursor, selection or focus change). Lines refer to the
-    // last highlights' reviewed code and are mapped onto the live text; no highlights or an edited
-    // range means no reveal.
-    const onReveal = ({start, end}: Record<string, unknown>) => {
-        if (!lastHighlights || !model || model.isDisposed() || !isLineNumber(start) || !isLineNumber(end) || end < start) {
+    // review named by `reviewedAt`, which must be the one whose highlights the bridge holds; they are
+    // mapped onto the live text. No highlights, another review, or an edited range means no reveal.
+    const onReveal = ({reviewedAt, start, end}: Record<string, unknown>) => {
+        if (!lastHighlights || !model || reviewedAt !== lastHighlights.reviewedAt || model.isDisposed() || !isLineNumber(start) || !isLineNumber(end) || end < start) {
             return;
         }
 
