@@ -58,7 +58,7 @@ function renderProgress(progress: NonNullable<PanelState['progress']>, now: numb
     return ol;
 }
 
-function renderIssues(issues: Issue[]): HTMLElement | null {
+function renderIssues(issues: Issue[], onReveal?: RenderOptions['onReveal']): HTMLElement | null {
     if (issues.length === 0) {
         return null;
     }
@@ -83,6 +83,25 @@ function renderIssues(issues: Issue[]): HTMLElement | null {
                 row.append(element('span', 'line', end !== null && end > i.line ? `L${i.line}–${end}` : `L${i.line}`));
             }
 
+            const {line} = i;
+            if (line !== null && onReveal) {
+                const reveal = () => {
+                    onReveal(line, i.endLine ?? line);
+                };
+
+                row.setAttribute('role', 'button');
+                row.tabIndex = 0;
+                row.addEventListener('click', reveal);
+                row.addEventListener('keydown', event => {
+                    if (event.key !== 'Enter') {
+                        return;
+                    }
+
+                    event.preventDefault();
+                    reveal();
+                });
+            }
+
             row.append(element('span', 'chip', i.category), element('span', 'msg', i.message));
             g.append(row);
         }
@@ -93,13 +112,13 @@ function renderIssues(issues: Issue[]): HTMLElement | null {
     return wrap;
 }
 
-function renderReview(review: Review): HTMLElement {
+function renderReview(review: Review, onReveal?: RenderOptions['onReveal']): HTMLElement {
     const wrap = element('div', 'review');
     wrap.append(element('div', 'score', `${review.score} / 6`), element('p', 'rationale', review.scoreRationale));
     wrap.append(
         element('div', 'meta', `${review.servedBy} · v${review.reviewedVersionId} · ${new Date(review.reviewedAt).toLocaleTimeString()}`),
     );
-    const issues = renderIssues(review.issues);
+    const issues = renderIssues(review.issues, onReveal);
     if (issues) {
         wrap.append(issues);
     }
@@ -143,7 +162,7 @@ export function render(root: HTMLElement, state: PanelState, options: RenderOpti
     }
 
     if (state.review) {
-        nodes.push(renderReview(state.review));
+        nodes.push(renderReview(state.review, options.onReveal));
     }
 
     root.replaceChildren(...nodes);

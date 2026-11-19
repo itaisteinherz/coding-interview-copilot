@@ -5,7 +5,7 @@ import {
     it,
     vi,
 } from 'vitest';
-import {isBridgeMessage} from '../src/content/validate.js';
+import {isBridgeMessage, isWorkerToTab} from '../src/content/validate.js';
 import {startRelay} from '../src/content/relay.js';
 
 const snapshot = {
@@ -50,6 +50,7 @@ describe('startRelay', () => {
         const send = vi.fn();
         stop = startRelay(window, send);
         const stop2 = startRelay(window, send);
+        send.mockClear(); // Drop the hello
         dispatch(good);
         expect(send).toHaveBeenCalledTimes(1);
         stop2();
@@ -60,6 +61,7 @@ describe('startRelay', () => {
     it('forwards a rebuilt snapshot, dropping page-supplied extra fields', () => {
         const send = vi.fn();
         stop = startRelay(window, send);
+        send.mockClear();
         dispatch({...good, snapshot: {...snapshot, extra: '<script>', nested: {x: 1}}});
         expect(send).toHaveBeenCalledTimes(1);
         expect(send.mock.calls[0][0]).toEqual({kind: 'snapshot', snapshot});
@@ -69,6 +71,7 @@ describe('startRelay', () => {
     it('forwards valid snapshot and no-editor messages', () => {
         const send = vi.fn();
         stop = startRelay(window, send);
+        send.mockClear();
         dispatch(good);
         dispatch({source: 'coding-interview-copilot-bridge', type: 'no-editor'});
         expect(send).toHaveBeenNthCalledWith(1, {kind: 'snapshot', snapshot});
@@ -78,6 +81,7 @@ describe('startRelay', () => {
     it('ignores foreign source, foreign origin and invalid data', () => {
         const send = vi.fn();
         stop = startRelay(window, send);
+        send.mockClear();
         dispatch(good, {source: null});
         dispatch(good, {origin: 'https://evil.example'});
         dispatch({...good, source: 'other'});
@@ -114,6 +118,7 @@ describe('startRelay', () => {
     it('stops listening when the returned function is called', () => {
         const send = vi.fn();
         startRelay(window, send)();
+        send.mockClear();
         dispatch(good);
         expect(send).not.toHaveBeenCalled();
     });
@@ -129,5 +134,84 @@ describe('relay resync', () => {
             stop();
             post.mockRestore();
         }
+    });
+});
+
+describe('relay highlights plumbing', () => {
+    let stop: (() => void) | undefined;
+    afterEach(() => stop?.());
+    const item = {
+        start: 1, end: 2, severity: 'error', category: 'bug', message: 'm',
+    };
+    const hl = {kind: 'highlights', reviewedCode: 'x', items: [item]};
+
+    function wire() {
+        const send = vi.fn();
+        let listener: ((m: unknown) => void) | undefined;
+        const remove = vi.fn();
+        const on = vi.fn((cb: (m: unknown) => void) => {
+            listener = cb;
+            return remove;
+        });
+        const posted: unknown[] = [];
+        const spy = vi.spyOn(window, 'postMessage').mockImplementation(((m: unknown, o: unknown) => {
+            posted.push([m, o]);
+        }) as never);
+        stop = startRelay(window, send, on);
+        return {
+            send, deliver: (m: unknown) => listener?.(m), remove, posted, spy,
+        };
+    }
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it('sends hello on start', () => {
+        const w = wire();
+        expect(w.send).toHaveBeenCalledWith({kind: 'hello'});
+    });
+
+    it('posts a valid highlights message to the page with the page origin', () => {
+        const w = wire();
+        w.posted.length = 0;
+        w.deliver(hl);
+        expect(w.posted).toEqual([[{
+            source: 'coding-interview-copilot-relay', type: 'highlights', reviewedCode: 'x', items: [item],
+        }, window.location.origin]]);
+    });
+
+    it('posts reveal', () => {
+        const w = wire();
+        w.posted.length = 0;
+        w.deliver({kind: 'reveal', start: 2, end: 3});
+        expect(w.posted).toEqual([[{
+            source: 'coding-interview-copilot-relay', type: 'reveal', start: 2, end: 3,
+        }, window.location.origin]]);
+    });
+
+    it.each([
+        ['null', null],
+        ['unknown kind', {kind: 'x'}],
+        ['no reviewedCode', {kind: 'highlights', items: []}],
+        ['items not array', {kind: 'highlights', reviewedCode: 'x', items: 'no'}],
+        ['reveal 0', {kind: 'reveal', start: 0, end: 1}],
+        ['reveal end<start', {kind: 'reveal', start: 3, end: 2}],
+        ['reveal float', {kind: 'reveal', start: 1.5, end: 2}],
+    ])('drops invalid %s', (_n, m) => {
+        const w = wire();
+        w.posted.length = 0;
+        w.deliver(m);
+        expect(w.posted).toEqual([]);
+        expect(isWorkerToTab(m)).toBe(false);
+    });
+
+    it('sanitizes items (drops bad ones)', () => {
+        expect(isWorkerToTab({kind: 'highlights', reviewedCode: '', items: [item, {bad: 1}]})).toBe(true);
+    });
+
+    it('stop removes the runtime listener', () => {
+        const w = wire();
+        stop?.();
+        stop = undefined;
+        expect(w.remove).toHaveBeenCalled();
     });
 });

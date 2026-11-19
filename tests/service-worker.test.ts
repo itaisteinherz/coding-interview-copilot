@@ -12,6 +12,7 @@ import type {
     Review,
     Snapshot,
     WorkerToPanel,
+    WorkerToTab,
 } from '../src/shared/types.js';
 
 const snap = (versionId: number): Snapshot => ({
@@ -59,6 +60,7 @@ function setup(settings: Partial<Settings> = {}, rc = vi.fn(async (s: Snapshot) 
     const store = new TabStore();
     const timers: Array<{cb: () => void; ms: number; cleared: boolean}> = [];
     const cfg: Settings = {...DEFAULT_SETTINGS, ...settings};
+    const sendToTab = vi.fn(async (_tabId: number, _m: WorkerToTab) => {});
     if (!settings.apiKeys) {
         cfg.apiKeys = {[originOf(cfg.baseUrl)]: 'k'};
     }
@@ -70,6 +72,7 @@ function setup(settings: Partial<Settings> = {}, rc = vi.fn(async (s: Snapshot) 
             Object.assign(cfg, p);
         }),
         reviewCode: rc,
+        sendToTab,
         setTimeout(cb, ms) {
             timers.push({cb, ms, cleared: false});
             return timers.length - 1;
@@ -80,7 +83,7 @@ function setup(settings: Partial<Settings> = {}, rc = vi.fn(async (s: Snapshot) 
     });
     const live = () => timers.filter(t => !t.cleared);
     return {
-        bg, store, rc, timers, live, cfg,
+        bg, store, rc, timers, live, cfg, sendToTab,
     };
 }
 
@@ -434,5 +437,116 @@ describe('service worker', () => {
         const phases = p.sent.map(m => m.state.progress?.phase);
         expect(phases).toContain('thinking');
         expect(p.sent.find(m => m.state.progress?.phase === 'thinking')!.state.progress!.reached).toEqual(['sending', 'thinking']);
+    });
+
+    describe('highlights', () => {
+        const withIssues = (v: number): Review => ({
+            ...review(v),
+            reviewedCode: 'code',
+            issues: [
+                {
+                    line: 2, endLine: 3, severity: 'error', category: 'bug', message: 'm',
+                },
+                {
+                    line: null, endLine: null, severity: 'info', category: 'style', message: 'n',
+                },
+            ],
+        });
+        const items = [{
+            start: 2, end: 3, severity: 'error', category: 'bug', message: 'm',
+        }];
+        const analyzeTab = async (rc: any, settings: Partial<Settings> = {}) => {
+            const t = setup(settings, rc);
+            await t.bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 5);
+            const p = fakePort();
+            t.bg.onPanelConnect(p.port);
+            p.send({kind: 'subscribe', tabId: 5});
+            await flush();
+            return {...t, p};
+        };
+
+        const ok = () => vi.fn(async (s: Snapshot) => withIssues(s.versionId));
+
+        it('sends highlights after a successful analysis', async () => {
+            const t = await analyzeTab(ok());
+            t.sendToTab.mockClear();
+            t.p.send({kind: 'analyze'});
+            await flush();
+            expect(t.sendToTab).toHaveBeenCalledWith(5, {kind: 'highlights', reviewedCode: 'code', items});
+        });
+
+        it('resends on hello and on subscribe', async () => {
+            const t = await analyzeTab(ok());
+            t.p.send({kind: 'analyze'});
+            await flush();
+            t.sendToTab.mockClear();
+            await t.bg.onRelayMessage({kind: 'hello'}, 5);
+            expect(t.sendToTab.mock.calls).toEqual([[5, {kind: 'highlights', reviewedCode: 'code', items}]]);
+            t.sendToTab.mockClear();
+            const p2 = fakePort();
+            t.bg.onPanelConnect(p2.port);
+            p2.send({kind: 'subscribe', tabId: 5});
+            await flush();
+            expect(t.sendToTab.mock.calls).toEqual([[5, {kind: 'highlights', reviewedCode: 'code', items}]]);
+        });
+
+        it('sends empty items when highlightInEditor is false', async () => {
+            const t = await analyzeTab(ok(), {highlightInEditor: false});
+            t.p.send({kind: 'analyze'});
+            await flush();
+            expect(t.sendToTab).toHaveBeenLastCalledWith(5, {kind: 'highlights', reviewedCode: 'code', items: []});
+        });
+
+        it('sends empty items for a hydrated review without reviewedCode', async () => {
+            const store = new TabStore();
+            const sendToTab = vi.fn(async () => {});
+            const {reviewedCode: _dropped, ...legacy} = withIssues(1);
+            const bg = createBackground({
+                store,
+                getSettings: async () => ({...DEFAULT_SETTINGS}),
+                saveSettings: vi.fn(async () => {}),
+                reviewCode: vi.fn(),
+                sendToTab,
+                loadTab: async () => ({
+                    snapshot: snap(1), noEditor: false, review: legacy as unknown as Review, error: null,
+                }),
+            });
+            await bg.onRelayMessage({kind: 'hello'}, 9);
+            expect(sendToTab).toHaveBeenCalledWith(9, {kind: 'highlights', reviewedCode: '', items: []});
+        });
+
+        it('set-highlights saves the setting and sends to every tab', async () => {
+            const t = await analyzeTab(ok());
+            await t.bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 6);
+            t.p.send({kind: 'analyze'});
+            await flush();
+            t.sendToTab.mockClear();
+            t.p.send({kind: 'set-highlights', enabled: false});
+            await flush();
+            expect(t.cfg.highlightInEditor).toBe(false);
+            const targets = t.sendToTab.mock.calls.map(c => c[0]).sort((a, b) => a - b);
+            expect(targets).toEqual([5, 6]);
+            for (const c of t.sendToTab.mock.calls) {
+                expect(c[1]).toMatchObject({kind: 'highlights', items: []});
+            }
+        });
+
+        it('forwards reveal to the subscribed tab', async () => {
+            const t = await analyzeTab(ok());
+            t.sendToTab.mockClear();
+            t.p.send({kind: 'reveal', start: 4, end: 6});
+            await flush();
+            expect(t.sendToTab.mock.calls).toEqual([[5, {kind: 'reveal', start: 4, end: 6}]]);
+        });
+
+        it('an error result sends nothing new; sendToTab failures are swallowed', async () => {
+            const t = await analyzeTab(vi.fn(async () => ({kind: 'network' as const, message: 'x'})));
+            t.sendToTab.mockClear();
+            t.p.send({kind: 'analyze'});
+            await flush();
+            expect(t.sendToTab).not.toHaveBeenCalled();
+            t.sendToTab.mockRejectedValue(new Error('no relay'));
+            await t.bg.onRelayMessage({kind: 'hello'}, 5);
+        });
     });
 });

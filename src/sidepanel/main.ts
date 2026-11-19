@@ -6,6 +6,7 @@ import {render, syncControls} from './render.js';
 const $ = <T extends HTMLElement>(id: string) => document.querySelector<T>(`#${id}`)!;
 const controls = {analyze: $<HTMLButtonElement>('analyze'), problem: $<HTMLTextAreaElement>('problem')};
 const auto = $<HTMLInputElement>('auto');
+const highlight = $<HTMLInputElement>('highlight');
 const result = $('result');
 
 const pinned = pinnedTabId(location.search);
@@ -17,13 +18,19 @@ const NO_PAD: PanelState = {
 let latest: PanelState = NO_PAD;
 let ticker: ReturnType<typeof setInterval> | undefined;
 
+const renderOptions = () => ({
+    onReveal(start: number, end: number) {
+        conn.send({kind: 'reveal', start, end});
+    },
+});
+
 function show(state: PanelState): void {
     latest = state;
-    render(result, state);
+    render(result, state, renderOptions());
     syncControls(controls, state);
     if (state.status === 'analyzing') {
         ticker ??= setInterval(() => {
-            render(result, latest);
+            render(result, latest, renderOptions());
         }, 1000);
     } else if (ticker !== undefined) {
         clearInterval(ticker);
@@ -62,6 +69,10 @@ auto.addEventListener('change', () => {
     conn.send({kind: 'set-auto', enabled: auto.checked});
 });
 
+highlight.addEventListener('change', () => {
+    conn.send({kind: 'set-highlights', enabled: highlight.checked});
+});
+
 controls.problem.addEventListener('input', () => {
     conn.setProblem(controls.problem.value);
 });
@@ -89,5 +100,6 @@ if (pinned === undefined) {
 
 void getSettings().then(s => {
     auto.checked = s.autoAnalyze;
+    highlight.checked = s.highlightInEditor;
 });
 void conn.connect();

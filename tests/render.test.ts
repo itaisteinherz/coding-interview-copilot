@@ -206,4 +206,53 @@ describe('syncControls', () => {
             expect(r.querySelector(':scope > ol.progress')).toBeNull();
         });
     });
+
+    describe('click to jump', () => {
+        const withIssues = (...issues: Review['issues']) => mk({review: {...review, issues}});
+        const issue = (over: Partial<Review['issues'][number]>): Review['issues'][number] => ({
+            line: 9, endLine: 11, severity: 'info', category: 'style', message: 'x', ...over,
+        });
+
+        it('click calls onReveal(line, endLine)', () => {
+            const r = root();
+            const calls: Array<[number, number]> = [];
+            render(r, withIssues(issue({})), {
+                onReveal(a, b) {
+                    calls.push([a, b]);
+                },
+            });
+            const row = r.querySelector<HTMLElement>('.issue')!;
+            expect(row.getAttribute('role')).toBe('button');
+            expect(row.tabIndex).toBe(0);
+            row.click();
+            expect(calls).toEqual([[9, 11]]);
+        });
+
+        it('Enter works and endLine defaults to line', () => {
+            const r = root();
+            const calls: Array<[number, number]> = [];
+            render(r, withIssues(issue({endLine: null})), {
+                onReveal(a, b) {
+                    calls.push([a, b]);
+                },
+            });
+            r.querySelector('.issue')!.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+            expect(calls).toEqual([[9, 9]]);
+        });
+
+        it('rows without a line are not clickable', () => {
+            const r = root();
+            const calls: Array<[number, number]> = [];
+            render(r, withIssues(issue({line: null, endLine: null})), {
+                onReveal(a, b) {
+                    calls.push([a, b]);
+                },
+            });
+            const row = r.querySelector<HTMLElement>('.issue')!;
+            expect(row.getAttribute('role')).toBeNull();
+            expect(row.hasAttribute('tabindex')).toBe(false);
+            row.click();
+            expect(calls).toEqual([]);
+        });
+    });
 });
