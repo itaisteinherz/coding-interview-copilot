@@ -5,8 +5,14 @@ import {
     type Settings,
 } from '../settings.js';
 import {reviewCode} from '../review/client.js';
-import type {PanelToWorker, RelayMessage, WorkerToPanel} from '../shared/types.js';
+import type {
+    PanelToWorker,
+    RelayMessage,
+    WorkerToPanel,
+    WorkerToTab,
+} from '../shared/types.js';
 import {noop} from '../shared/noop.js';
+import {issueItems} from '../shared/highlights.js';
 import {TabStore, type PersistedTab} from './store.js';
 import {injectIntoOpenTabs, syncContentScripts} from './origins.js';
 
@@ -21,6 +27,7 @@ export type Deps = {
     getSettings: () => Promise<Settings>;
     saveSettings: (p: Partial<Settings>) => Promise<void>;
     reviewCode: typeof reviewCode;
+    sendToTab?: (tabId: number, m: WorkerToTab) => Promise<void>;
     now?: () => number;
     setTimeout?: (cb: () => void, ms: number) => unknown;
     clearTimeout?: (h: unknown) => void;
@@ -87,6 +94,37 @@ export function createBackground(deps: Deps) {
         }
     };
 
+    /**
+  Delivers this tab's highlights (empty when disabled, no review, or a review persisted before highlights existed).
+  */
+    async function sendHighlights(tabId: number): Promise<void> {
+        if (!deps.sendToTab) {
+            return;
+        }
+
+        let isEnabled: boolean;
+        try {
+            const settings = await deps.getSettings();
+            isEnabled = settings.highlightInEditor;
+        } catch {
+            return;
+        }
+
+        const {review} = store.state(tabId);
+        const message: WorkerToTab = review && typeof review.reviewedCode === 'string'
+            ? {kind: 'highlights', reviewedCode: review.reviewedCode, items: isEnabled ? issueItems(review) : []}
+            : {kind: 'highlights', reviewedCode: '', items: []};
+        try {
+            await deps.sendToTab(tabId, message);
+        } catch {
+            // Tab without the relay (e.g. a non-Rustpad tab)
+        }
+    }
+
+    function sendReveal(tabId: number, start: number, end: number): void {
+        void deps.sendToTab?.(tabId, {kind: 'reveal', start, end})?.catch(noop);
+    }
+
     const cancelTimer = (tabId: number) => {
         if (timers.has(tabId)) {
             clearT(timers.get(tabId));
@@ -147,6 +185,10 @@ export function createBackground(deps: Deps) {
 
         persist(tabId);
         push(tabId);
+        if (!('kind' in result)) {
+            void sendHighlights(tabId);
+        }
+
         // A newer version arrived mid-flight and its idle timer already fired: pick it up now.
         const cur = store.state(tabId);
         if (auto?.autoAnalyze && !timers.has(tabId) && cur.snapshot && cur.snapshot.versionId !== begun.snapshot.versionId) {
@@ -170,7 +212,8 @@ export function createBackground(deps: Deps) {
         }
 
         if (message.kind === 'hello') {
-            return; // Handled when highlights are wired up.
+            await sendHighlights(tabId);
+            return;
         }
 
         store.onSnapshot(tabId, message.snapshot);
@@ -192,34 +235,88 @@ export function createBackground(deps: Deps) {
         schedule(tabId, s.autoIdleMs);
     }
 
+    async function subscribePanel(port: PortLike, previous: number | null, id: number): Promise<void> {
+        if (previous !== null) {
+            ports.get(previous)?.delete(port);
+        }
+
+        await ensureLoaded(id);
+        if (!ports.has(id)) {
+            ports.set(id, new Set());
+        }
+
+        ports.get(id)!.add(port);
+        if (store.state(id).problem === '' && deps.loadProblem) {
+            try {
+                const saved = await deps.loadProblem(id);
+                if (saved !== undefined && saved !== '' && store.state(id).problem === '') {
+                    store.setProblem(id, saved);
+                }
+            } catch {
+                // Best effort: fall through and post the state without the saved problem
+            }
+        }
+
+        port.postMessage({kind: 'state', state: store.state(id)});
+        await sendHighlights(id);
+    }
+
+    async function setAuto(isEnabled: boolean): Promise<void> {
+        await deps.saveSettings({autoAnalyze: isEnabled});
+        if (!isEnabled) {
+            for (const id of timers.keys()) {
+                cancelTimer(id);
+            }
+        }
+    }
+
+    async function setHighlights(isEnabled: boolean): Promise<void> {
+        await deps.saveSettings({highlightInEditor: isEnabled});
+        await Promise.all(store.ids().map(async id => sendHighlights(id)));
+    }
+
+    function setProblem(tabId: number, text: string): void {
+        store.setProblem(tabId, text);
+        void deps.saveProblem?.(tabId, text)?.catch(noop);
+        push(tabId);
+    }
+
+    async function onTabMessage(tabId: number, m: Exclude<PanelToWorker, {kind: 'subscribe' | 'ping'}>): Promise<void> {
+        switch (m.kind) {
+            case 'analyze': {
+                await analyze(tabId);
+                break;
+            }
+
+            case 'set-problem': {
+                setProblem(tabId, m.text);
+                break;
+            }
+
+            case 'set-auto': {
+                await setAuto(m.enabled);
+                break;
+            }
+
+            case 'reveal': {
+                sendReveal(tabId, m.start, m.end);
+                break;
+            }
+
+            case 'set-highlights': {
+                await setHighlights(m.enabled);
+                break;
+            }
+        }
+    }
+
     function onPanelConnect(port: PortLike): void {
         let tabId: number | null = null;
         const handle = async (m: PanelToWorker) => {
             if (m.kind === 'subscribe') {
-                if (tabId !== null) {
-                    ports.get(tabId)?.delete(port);
-                }
-
-                const id = m.tabId;
-                tabId = id;
-                await ensureLoaded(id);
-                if (!ports.has(id)) {
-                    ports.set(id, new Set());
-                }
-
-                ports.get(id)!.add(port);
-                if (store.state(id).problem === '' && deps.loadProblem) {
-                    try {
-                        const saved = await deps.loadProblem(id);
-                        if (saved !== undefined && saved !== '' && store.state(id).problem === '') {
-                            store.setProblem(id, saved);
-                        }
-                    } catch {
-                        // Best effort: fall through and post the state without the saved problem
-                    }
-                }
-
-                port.postMessage({kind: 'state', state: store.state(id)});
+                const previous = tabId;
+                tabId = m.tabId;
+                await subscribePanel(port, previous, m.tabId);
                 return;
             }
 
@@ -227,36 +324,7 @@ export function createBackground(deps: Deps) {
                 return;
             } // Ping only keeps the worker alive
 
-            switch (m.kind) {
-                case 'analyze': {
-                    await analyze(tabId);
-                    break;
-                }
-
-                case 'set-problem': {
-                    store.setProblem(tabId, m.text);
-                    void deps.saveProblem?.(tabId, m.text)?.catch(noop);
-                    push(tabId);
-
-                    break;
-                }
-
-                case 'set-auto': {
-                    await deps.saveSettings({autoAnalyze: m.enabled});
-                    if (!m.enabled) {
-                        for (const id of timers.keys()) {
-                            cancelTimer(id);
-                        }
-                    }
-
-                    break;
-                }
-
-                case 'reveal':
-                case 'set-highlights': {
-                    break; // Wired up with the highlights feature.
-                }
-            }
+            await onTabMessage(tabId, m);
         };
 
         port.onMessage.addListener(m => {
@@ -291,6 +359,9 @@ if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
         getSettings,
         saveSettings,
         reviewCode,
+        async sendToTab(tabId, m) {
+            await chrome.tabs.sendMessage(tabId, m).catch(noop);
+        },
         async loadProblem(tabId) {
             const items = await chrome.storage.session.get(key(tabId));
             return items[key(tabId)] as string | undefined;

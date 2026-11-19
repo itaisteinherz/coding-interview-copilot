@@ -67,6 +67,10 @@ export class TabStore {
         });
     }
 
+    ids(): number[] {
+        return [...this.tabs.keys()];
+    }
+
     has(tabId: number): boolean {
         return this.tabs.has(tabId);
     }

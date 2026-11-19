@@ -1,13 +1,35 @@
-import type {RelayMessage, RelayRequest} from '../shared/types.js';
+import type {RelayMessage, RelayRequest, WorkerToTab} from '../shared/types.js';
 import {claimOnce} from '../shared/once.js';
 import {noop} from '../shared/noop.js';
-import {isBridgeMessage} from './validate.js';
+import {sanitizeHighlightItems} from '../shared/highlights.js';
+import {isBridgeMessage, isWorkerToTab} from './validate.js';
+
+// Rebuilt from sanitized fields only.
+function toRequest(m: WorkerToTab): RelayRequest | undefined {
+    const source = 'coding-interview-copilot-relay';
+    if (m.kind === 'reveal') {
+        return {
+            source, type: 'reveal', start: m.start, end: m.end,
+        };
+    }
+
+    const items = sanitizeHighlightItems(m.items);
+    return items
+        ? {
+            source, type: 'highlights', reviewedCode: m.reviewedCode, items,
+        }
+        : undefined;
+}
 
 /**
  Content-script relay (isolated world). Forwards validated bridge messages to
  the extension. Returns a function that stops it.
  */
-export function startRelay(win: Window, send: (message: RelayMessage) => Promise<unknown> | void): () => void {
+export function startRelay(
+    win: Window,
+    send: (message: RelayMessage) => Promise<unknown> | void,
+    onWorkerMessage?: (listener: (message: unknown) => void) => () => void,
+): () => void {
     const release = claimOnce(win, '__codingInterviewCopilotRelay');
     if (!release) {
         return noop;
@@ -48,18 +70,41 @@ export function startRelay(win: Window, send: (message: RelayMessage) => Promise
         });
     };
 
+    const toPage = (message: unknown) => {
+        if (!isWorkerToTab(message)) {
+            return;
+        }
+
+        const request = toRequest(message);
+        if (request) {
+            win.postMessage(request, win.location.origin);
+        }
+    };
+
     win.addEventListener('message', onMessage);
+    const unsubscribe = onWorkerMessage?.(toPage);
+    forward({kind: 'hello'});
     // If the bridge started before this relay (pad already open when the extension was installed
     // or updated), its first snapshot was missed: ask for the current state.
     const resync: RelayRequest = {source: 'coding-interview-copilot-relay', type: 'resync'};
     win.postMessage(resync, win.location.origin);
     return () => {
         win.removeEventListener('message', onMessage);
+        unsubscribe?.();
         release();
     };
 }
 
 // eslint-disable-next-line unicorn/no-optional-chaining-on-undeclared-variable -- the typeof check guards the bare `chrome` reference
 if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
-    startRelay(window, m => chrome.runtime.sendMessage(m));
+    startRelay(window, async m => chrome.runtime.sendMessage(m), listener => {
+        const cb = (message: unknown) => {
+            listener(message);
+        };
+
+        chrome.runtime.onMessage.addListener(cb);
+        return () => {
+            chrome.runtime.onMessage.removeListener(cb);
+        };
+    });
 }
