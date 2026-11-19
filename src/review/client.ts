@@ -41,6 +41,18 @@ function makeClient(options: {apiKey: string; baseUrl: string}): OpenAI {
     });
 }
 
+type ListedModel = {id: string; type?: unknown};
+
+/**
+ GET /models, accepting both list shapes: OpenAI's {object: 'list', data: [...]} and Together's bare
+ array. (The SDK's models.list() only reads `data`, so it silently sees no models on Together.)
+ */
+async function fetchModelList(c: OpenAI): Promise<ListedModel[]> {
+    const body: unknown = await c.get('/models');
+    const items: unknown = Array.isArray(body) ? body : (body as {data?: unknown} | null)?.data;
+    return Array.isArray(items) ? items.filter((m): m is ListedModel => typeof (m as {id?: unknown} | null)?.id === 'string') : [];
+}
+
 export function mapError(error: unknown): ReviewError {
     const message = safeMessage(error);
     if (error instanceof OpenAI.AuthenticationError) {
@@ -164,7 +176,7 @@ export async function checkKey(
         const wanted = options.model.toLowerCase();
         const similar: string[] = [];
         try {
-            for await (const m of c.models.list()) {
+            for (const m of await fetchModelList(c)) {
                 if (m.id === options.model) {
                     return null;
                 }
@@ -182,6 +194,38 @@ export async function checkKey(
         const hint = similar.length > 0 ? ` Did you mean ${similar.slice(0, 3).map(id => `"${id}"`).join(' or ')}?` : '';
         return {kind: 'bad-model', message: `Model "${options.model}" isn't offered by this provider.${hint}`};
     }
+}
+
+// Providers that label model types (Together) are filtered by type; others (OpenAI) by id.
+const TEXT_TYPES = new Set(['chat', 'language', 'code']);
+const NON_TEXT_ID = /embed|whisper|tts|dall-e|image|moderation|realtime|transcribe|audio|rerank|sora/iu;
+
+/**
+ Lists the provider's text-generation models (sorted, de-duplicated) for the options page dropdown.
+ */
+export async function listModels(
+    options: {apiKey: string; baseUrl: string},
+    client?: OpenAI,
+): Promise<ReviewError | {models: string[]}> {
+    if (options.apiKey.trim() === '') {
+        return {kind: 'no-key', message: 'No API key set.'};
+    }
+
+    const c = client ?? makeClient(options);
+    const ids = new Set<string>();
+    try {
+        for (const m of await fetchModelList(c)) {
+            const {type} = m;
+            const isText = typeof type === 'string' ? TEXT_TYPES.has(type) : !NON_TEXT_ID.test(m.id);
+            if (isText) {
+                ids.add(m.id);
+            }
+        }
+    } catch (error) {
+        return mapError(error);
+    }
+
+    return {models: [...ids].sort((a, b) => a.localeCompare(b))};
 }
 
 export {type ReviewContext} from './prompt.js';

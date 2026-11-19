@@ -16,7 +16,8 @@
   input, select { width: 100%; }
   button { background: var(--chip); cursor: pointer; width: auto; }
   .row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
-  .row input { flex: 1; }
+  .row input, .row select { flex: 1; }
+  .custom-model { margin-top: 8px; } [hidden] { display: none !important; }
   .msg { min-height: 1.4em; margin: 6px 0 0; color: var(--muted); }
   .msg.error { color: var(--error); } .msg.ok { color: var(--ok); }
   ul { list-style: none; padding: 0; margin: 8px 0; }
@@ -51,12 +52,22 @@
             spellcheck="false"
         >
         <label for="model">Model</label>
+        <div class="row">
+            <select id="model"></select>
+            <button id="refreshModels" type="button">Refresh</button>
+        </div>
         <input
-            id="model"
+            id="modelCustom"
             type="text"
+            class="custom-model"
+            aria-label="Model id"
             autocomplete="off"
+            hidden
+            placeholder="Model id, e.g. deepseek-ai/DeepSeek-V4.1-Flash"
             spellcheck="false"
         >
+        <!-- eslint-disable-next-line @html-eslint/require-content -- status line filled at runtime by setMessage() -->
+        <p id="modelMsg" class="msg"></p>
         <div class="row">
             <button id="test" type="button">Test key</button>
             <span id="testMsg" class="msg"></span>

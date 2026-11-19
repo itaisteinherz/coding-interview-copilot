@@ -1,5 +1,5 @@
 import {isBuiltinPattern, toMatchPattern} from '../background/origins.js';
-import {checkKey} from '../review/client.js';
+import {checkKey, listModels} from '../review/client.js';
 import {
     PROVIDER_PRESETS,
     activeApiKey,
@@ -7,6 +7,7 @@ import {
     originOf,
     saveSettings,
 } from '../settings.js';
+import {OTHER_MODEL, buildModelOptions} from './models.js';
 
 const $ = <T extends HTMLElement>(id: string) => document.querySelector<T>(`#${id}`)!;
 const setMessage = (id: string, text: string, cls = '') => {
@@ -30,6 +31,60 @@ function cleanBaseUrl(v: string): string | null {
     } catch {
         return null;
     }
+}
+
+/**
+The model the form currently points at: the dropdown choice, or the typed id under "Other".
+*/
+function currentModel(): string {
+    const choice = $<HTMLSelectElement>('model').value;
+    return choice === OTHER_MODEL ? $<HTMLInputElement>('modelCustom').value.trim() : choice;
+}
+
+function renderModels(available: string[] | null, saved: string): void {
+    const {options, selected} = buildModelOptions(available, saved);
+    const select = $<HTMLSelectElement>('model');
+    select.replaceChildren(...options.map(o => new Option(o.label, o.value)));
+    select.value = selected;
+    const custom = $<HTMLInputElement>('modelCustom');
+    custom.hidden = selected !== OTHER_MODEL;
+    if (selected === OTHER_MODEL) {
+        custom.value = saved;
+    }
+
+    // What the dropdown shows is what reviews use.
+    if (selected !== OTHER_MODEL && selected !== saved) {
+        void saveSettings({model: selected});
+    }
+}
+
+// Bumped on every refresh so a slow response for a previous provider/key can't overwrite a newer one.
+let modelRequest = 0;
+
+async function refreshModels(saved = currentModel()): Promise<void> {
+    const request = ++modelRequest;
+    const baseUrl = cleanBaseUrl($<HTMLInputElement>('baseUrl').value);
+    const apiKey = $<HTMLInputElement>('apiKey').value.trim();
+    if (baseUrl === null || baseUrl === '' || apiKey === '') {
+        renderModels(null, saved);
+        setMessage('modelMsg', 'Add a valid base URL and API key to load the available models.');
+        return;
+    }
+
+    setMessage('modelMsg', 'Loading models...');
+    const result = await listModels({apiKey, baseUrl});
+    if (request !== modelRequest) {
+        return;
+    }
+
+    if ('kind' in result) {
+        renderModels(null, saved);
+        setMessage('modelMsg', `Couldn't load models (${result.kind}: ${result.message}). You can still type an id under "Other".`, 'error');
+        return;
+    }
+
+    renderModels(result.models, saved);
+    setMessage('modelMsg', result.models.length > 0 ? `${result.models.length} models available.` : 'The provider listed no text models; type an id under "Other".');
 }
 
 async function saveKeyFor(baseUrl: string, key: string): Promise<void> {
@@ -64,6 +119,7 @@ async function saveBaseUrl(): Promise<boolean> {
     setMessage('baseUrlMsg', '');
     await applyBaseUrl(url);
     $<HTMLSelectElement>('provider').value = presetFor(url);
+    void refreshModels();
     return true;
 }
 
@@ -138,7 +194,7 @@ async function testKey(): Promise<void> {
     }
 
     setMessage('testMsg', 'Testing...');
-    const error = await checkKey({apiKey: $<HTMLInputElement>('apiKey').value.trim(), model: $<HTMLInputElement>('model').value.trim(), baseUrl});
+    const error = await checkKey({apiKey: $<HTMLInputElement>('apiKey').value.trim(), model: currentModel(), baseUrl});
     if (error) {
         setMessage('testMsg', `${error.kind}: ${error.message}`, 'error');
     } else {
@@ -160,15 +216,29 @@ async function saveKeyFromForm(): Promise<void> {
 async function init(): Promise<void> {
     const s = await getSettings();
     $<HTMLInputElement>('apiKey').value = activeApiKey(s);
-    $<HTMLInputElement>('model').value = s.model;
     $<HTMLInputElement>('baseUrl').value = s.baseUrl;
     $<HTMLSelectElement>('provider').value = presetFor(s.baseUrl);
 
     $('apiKey').addEventListener('blur', () => {
-        void saveKeyFromForm();
+        void saveKeyFromForm().then(async () => refreshModels());
     });
-    $('model').addEventListener('blur', () => {
-        void saveSettings({model: $<HTMLInputElement>('model').value.trim()});
+    $('model').addEventListener('change', () => {
+        const custom = $<HTMLInputElement>('modelCustom');
+        custom.hidden = $<HTMLSelectElement>('model').value !== OTHER_MODEL;
+        if (custom.hidden) {
+            void saveSettings({model: currentModel()});
+        } else {
+            custom.focus();
+        }
+    });
+    $('modelCustom').addEventListener('blur', () => {
+        const model = currentModel();
+        if (model !== '') {
+            void saveSettings({model});
+        }
+    });
+    $('refreshModels').addEventListener('click', () => {
+        void refreshModels();
     });
     $('baseUrl').addEventListener('blur', () => {
         void saveBaseUrl();
@@ -181,9 +251,8 @@ async function init(): Promise<void> {
 
         const p = PROVIDER_PRESETS[k as PresetKey];
         $<HTMLInputElement>('baseUrl').value = p.baseUrl;
-        $<HTMLInputElement>('model').value = p.model;
         setMessage('baseUrlMsg', '');
-        void applyBaseUrl(p.baseUrl, p.model);
+        void applyBaseUrl(p.baseUrl, p.model).then(async () => refreshModels(p.model));
     });
     $('test').addEventListener('click', () => {
         void testKey();
@@ -192,6 +261,7 @@ async function init(): Promise<void> {
         void addOrigin();
     });
     await renderOrigins();
+    await refreshModels(s.model);
 }
 
 // eslint-disable-next-line unicorn/no-optional-chaining-on-undeclared-variable -- the typeof check guards the bare `chrome` reference
