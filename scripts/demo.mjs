@@ -162,7 +162,8 @@ const visibleLines = page => page.evaluate(() => {
 const isVisible = (view, line) => view.ranges.some(([a, b]) => a <= line && line <= b);
 const reviewInPanel = panel => panel.evaluate(() => ({
     score: document.querySelector('.score')?.textContent ?? '',
-    usage: document.querySelector('.usage')?.textContent ?? '',
+    // The line is compact (↑2.3k · ↓3.1k); its tooltip carries the full wording checked below.
+    usage: document.querySelector('.usage')?.title ?? '',
     meta: [...document.querySelectorAll('.meta:not(.usage)')].map(m => m.textContent).join(' | '),
     issues: document.querySelectorAll('.issue').length,
     issueLines: [...document.querySelectorAll('.issue .line')].map(l => l.textContent),
@@ -180,7 +181,7 @@ const watchProgress = panel => panel.evaluate(() => {
     document.cicProgressObserver?.disconnect();
     document.cicProgressObserver = new MutationObserver(() => {
         const current = document.querySelector('ol.progress li.current');
-        const label = current?.firstChild?.textContent;
+        const label = current?.title; // Full step name; the visible label is the short one
         const elapsed = current?.querySelector('.elapsed')?.textContent;
         if (elapsed) {
             root.dataset.elapsed = elapsed;

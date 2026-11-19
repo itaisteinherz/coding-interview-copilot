@@ -23,6 +23,9 @@
   ul { list-style: none; padding: 0; margin: 8px 0; }
   li { display: flex; justify-content: space-between; align-items: center; padding: 4px 0; border-bottom: 1px solid var(--border); }
   .hint { color: var(--muted); font-size: 12px; }
+  label.check { display: flex; gap: 8px; align-items: center; margin: 16px 0 2px; }
+  label.check input { width: auto; margin: 0; }
+  label.check + .hint { margin: 0 0 0 24px; }
         </style>
     </head>
     <body>
@@ -80,6 +83,18 @@
             <span id="testMsg" class="msg"></span>
         </div>
         <p class="hint">The provider must support the OpenAI Responses API. Your key is stored only in this browser.</p>
+
+        <h2>Review</h2>
+        <label class="check">
+            <input id="autoAnalyze" type="checkbox">
+            Auto-analyze
+        </label>
+        <p class="hint">Review the pad automatically once the candidate stops typing for 20 seconds.</p>
+        <label class="check">
+            <input id="highlightInEditor" type="checkbox">
+            Highlight in editor
+        </label>
+        <p class="hint">Mark issue lines in your own editor. Only you see them; turn this off before you share your screen.</p>
 
         <h2>Self-hosted Rustpad origins</h2>
         <p class="hint">rustpad.io is built in. Add other Rustpad servers here; the browser will ask permission for each.</p>
