@@ -34,6 +34,7 @@ const CODE = [
     '            if nums[i] + nums[j] == target:',
     '                return [i, j]',
     '    return None',
+    ...Array.from({length: 23}, (_, n) => `    filler_${n + 1} = ${n + 1}`),
 ];
 const EDIT = '  # done'; // Typed onto line 6 while the review is running, so the issue on line 6 must be dropped.
 const EXPECTED_AFTER = CODE.map((l, n) => (n === 5 ? l + EDIT : l)).join('\n');
@@ -50,12 +51,13 @@ const REVIEW = {
     issues: [
         issue(2, null, ['info', 'style'], 'Single line issue on line 2.'),
         issue(4, 5, ['error', 'bug'], 'Multi-line range, lines 4 to 5.'),
+        issue(28, 29, ['warning', 'style'], 'Far-away range, lines 28 to 29: the jump target, off-screen at first.'),
         issue(6, null, ['warning', 'bug'], 'Line the candidate edits during the review; must be dropped.'),
         issue(7, null, ['info', 'style'], 'Single line issue on line 7.'),
     ],
     questions: [],
 };
-const EXPECTED_LINES = [[2, 2], [4, 5], [7, 7]];
+const EXPECTED_LINES = [[2, 2], [4, 5], [7, 7], [28, 29]];
 
 const profile = mkdtempSync(path.join(tmpdir(), 'check-privacy-'));
 let mock = null;
@@ -114,17 +116,17 @@ try {
         const tabs = await chrome.tabs.query({});
         return tabs.filter(t => t.url?.startsWith(url)).map(t => t.id);
     }, pad);
-    const open = async () => {
+    const open = async height => {
         const p = await browser.newPage();
-        await p.setViewport({width: 1100, height: 900});
+        await p.setViewport({width: 1100, height});
         await p.goto(pad, {waitUntil: 'networkidle2', timeout: 60_000});
         await p.waitForSelector('.monaco-editor', {timeout: 30_000});
         return p;
     };
 
-    const candidate = await open();
+    const candidate = await open(900);
     const before = new Set(await tabIds());
-    const interviewer = await open();
+    const interviewer = await open(420); // Short viewport: line 28 is off-screen until the jump.
     const after = await tabIds();
     const interviewerTab = after.find(t => !before.has(t));
     check('found the interviewer tab id', Boolean(interviewerTab), String(interviewerTab));
@@ -199,7 +201,7 @@ try {
     await sleep(1500);
 
     const selBefore = await selectionOf(interviewer);
-    const scrollBefore = await interviewer.evaluate(() => window.monaco.editor.getEditors()[0].getScrollTop());
+    await interviewer.evaluate(() => window.monaco.editor.getEditors()[0].setScrollTop(0)); // Local, before the frame window.
     await sleep(2000); // Let any Rustpad-own traffic settle before the window starts.
     const framesBeforeAnalyze = frames.length;
     await panel.click('#analyze');
@@ -238,12 +240,20 @@ try {
     check('(f) stepper appeared, reached "Checking result", then cleared', progress.sawProgress && progress.phases.includes('Checking result'), progress.phases.join(' > '));
 
     // Reveal: click the multi-line issue row in the pinned panel.
+    const viewState = () => interviewer.evaluate(() => {
+        const ed = window.monaco.editor.getEditors()[0];
+        return {top: ed.getScrollTop(), visible: ed.getVisibleRanges().map(r => [r.startLineNumber, r.endLineNumber])};
+    });
+    await interviewer.evaluate(() => window.monaco.editor.getEditors()[0].setScrollTop(0));
+    await sleep(500);
+    const scrollBefore = await viewState();
+    check('line 28 is off-screen before the jump', scrollBefore.visible.every(([a, b]) => b < 28 || a > 29), JSON.stringify(scrollBefore));
     await panel.bringToFront();
     const rows = await panel.$$('.issue[role="button"]');
     let hasClicked = false;
     for (const row of rows) {
         const label = await row.evaluate(r => r.querySelector('.line')?.textContent ?? '');
-        if (!label.includes('L4')) {
+        if (!label.includes('L28')) {
             continue;
         }
 
@@ -253,7 +263,7 @@ try {
 
     await interviewer.bringToFront();
     check('markings appeared on the interviewer', applied.length > 0, `${applied.length} decorations`);
-    check('clicked the L4-5 issue row', hasClicked, `${rows.length} clickable rows`);
+    check('clicked the L28-29 issue row', hasClicked, `${rows.length} clickable rows`);
     await sleep(2000);
     const windowEnd = Date.now();
 
@@ -277,7 +287,8 @@ try {
     check('(c) no CursorData frame in the window', inWindow.every(f => !f.data.includes('CursorData')));
     const selAfter = await selectionOf(interviewer);
     check('(d) interviewer selection unchanged by apply + reveal', JSON.stringify(selBefore) === JSON.stringify(selAfter), `${JSON.stringify(selBefore)} -> ${JSON.stringify(selAfter)}`);
-    const scrollAfter = await interviewer.evaluate(() => window.monaco.editor.getEditors()[0].getScrollTop());
+    const scrollAfter = await viewState();
+    check('reveal scrolled the interviewer to the issue', scrollAfter.top !== scrollBefore.top && scrollAfter.visible.some(([a, b]) => a <= 28 && b >= 29), JSON.stringify(scrollAfter));
     const textA = await textOf(interviewer);
     const textB = await textOf(candidate);
     check('(e) pad text is exactly what the candidate typed, on both tabs', textA === EXPECTED_AFTER && textB === EXPECTED_AFTER);
