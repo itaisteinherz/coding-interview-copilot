@@ -53,18 +53,21 @@ export type InjectorLike = Pick<ChromeLike, 'permissions'> & {
 };
 
 /**
+Ids of open tabs on rustpad.io or a granted custom origin, i.e. tabs that may run the relay.
+*/
+export async function openPadTabIds(origins: string[], c: Pick<InjectorLike, 'permissions' | 'tabs'>): Promise<number[]> {
+    const url = [...BUILTIN_MATCHES, ...await grantedPatterns(origins, c)];
+    const tabs = await c.tabs.query({url});
+    return tabs.flatMap(({id}) => (id === undefined ? [] : [id]));
+}
+
+/**
  Chrome only injects manifest/registered content scripts into pages loaded after install or update,
  so pads that were already open would stay invisible until reloaded. Inject into them now:
  relay first (so it is listening), then the MAIN-world bridge. Both are once-guarded.
  */
 export async function injectIntoOpenTabs(origins: string[], c: InjectorLike): Promise<void> {
-    const url = [...BUILTIN_MATCHES, ...await grantedPatterns(origins, c)];
-    const tabs = await c.tabs.query({url});
-    for (const {id} of tabs) {
-        if (id === undefined) {
-            continue;
-        }
-
+    for (const id of await openPadTabIds(origins, c)) {
         try {
             // eslint-disable-next-line no-await-in-loop -- relay must be listening before the bridge posts
             await c.scripting.executeScript({target: {tabId: id}, files: ['src/content/relay.js']});
