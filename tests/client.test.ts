@@ -23,7 +23,7 @@ const options = {
     apiKey: 'sk-test', model: 'gpt-x', baseUrl: 'https://api.example.com/v1', reasoningEffort: 'medium' as const,
 };
 const parsed = {
-    score: 4.3, scoreRationale: 'ok', issues: [{
+    score: 4.3, scoreRationale: 'Works, but the helper is never called.', issues: [{
         line: null, endLine: null, severity: 'info', category: 'style', message: 'm',
     }], questions: [{question: 'q', why: 'w', lines: [1]}],
 };
@@ -201,6 +201,41 @@ describe('reviewCode', () => {
     });
     it('bad-output when parsed is null', async () => {
         expect(await reviewCode(snap, ctx, options, mk(async () => ok({output_parsed: null})))).toMatchObject({kind: 'bad-output'});
+    });
+    describe('degenerate reviews', () => {
+        // Seen live on GLM-5.3 with the strict schema (3 of 12 runs): schema-valid but useless output.
+        const junk = 'The model returned an incomplete review; try again.';
+        const issue = (message: string) => ({
+            line: 3, endLine: null, severity: 'warning', category: 'bug', message,
+        });
+        const question = (q: string) => ({question: q, why: 'Checks understanding.', lines: [3]});
+        const run = async (p: object) => reviewCode(snap, ctx, options, mk(async () => ok({output_parsed: {...parsed, ...p}})));
+
+        it.each([
+            ['an ellipsis rationale', {scoreRationale: '...'}],
+            ['a unicode ellipsis rationale', {scoreRationale: ' … '}],
+            ['an empty rationale', {scoreRationale: ''}],
+            ['a too-short rationale', {scoreRationale: 'Good.'}],
+            ['a rationale that is mostly dots', {scoreRationale: 'Ok........................'}],
+            ['an empty issue message', {issues: [issue('Off-by-one in the loop bound.'), issue('  ')]}],
+            ['an ellipsis issue message', {issues: [issue('...')]}],
+            ['an ellipsis question', {questions: [question('What is the complexity?'), question('...?')]}],
+            ['a unicode ellipsis question', {questions: [question('…?')]}],
+            ['an empty question', {questions: [question('')]}],
+        ])('rejects %s as bad-output', async (_name, p) => {
+            expect(await run(p)).toEqual({kind: 'bad-output', message: junk});
+        });
+
+        it.each([
+            ['a realistic review', {}],
+            ['an issue message with "..." mid-sentence', {issues: [issue('The loop `for i in range(len(nums))...` re-sorts on every pass; sort once.')]}],
+            ['a message that trails off with "..."', {issues: [issue('Dead code at line 12...')]}],
+            ['a rationale with an ellipsis inside', {scoreRationale: 'Correct heap approach... but the counting step is O(n^2).'}],
+            ['a short but real question', {questions: [question('Why a heap?')]}],
+            ['no issues and no questions', {issues: [], questions: []}],
+        ])('accepts %s', async (_name, p) => {
+            expect(isError(await run(p))).toBe(false);
+        });
     });
     it('bad-output when the SDK throws a non-API error while parsing', async () => {
         expect(await reviewCode(snap, ctx, options, mk(() => Promise.reject(new SyntaxError('bad json'))))).toMatchObject({kind: 'bad-output'});

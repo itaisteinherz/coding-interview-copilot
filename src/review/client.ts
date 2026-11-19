@@ -144,6 +144,25 @@ function clampIssueLines(issues: Issue[], lineCount: number): Issue[] {
     });
 }
 
+const MIN_RATIONALE_CHARS = 15;
+const hasNoWords = (t: string): boolean => !/[\p{Letter}\p{Number}]/u.test(t);
+
+/**
+ Spots schema-valid but useless output, seen live on GLM-5.3 with the strict schema (3 of 12 runs):
+ a rationale of "...", questions of "...?". Deliberately narrow so a real review is never rejected:
+ a text only counts as junk when it has no letters or digits at all; the rationale must also be at
+ least a short sentence and not mostly dots.
+ */
+function isDegenerate(p: {scoreRationale: string; issues: Array<{message: string}>; questions: Array<{question: string}>}): boolean {
+    const rationale = p.scoreRationale.trim();
+    const dots = rationale.replaceAll(/[^.…]/gu, '').length;
+    return rationale.length < MIN_RATIONALE_CHARS
+        || hasNoWords(rationale)
+        || dots * 2 >= rationale.replaceAll(/\s/gu, '').length
+        || p.issues.some(i => hasNoWords(i.message))
+        || p.questions.some(q => hasNoWords(q.question));
+}
+
 export async function reviewCode(
     s: Snapshot,
     ctx: ReviewContext,
@@ -214,6 +233,10 @@ export async function reviewCode(
     const p = response.output_parsed;
     if (!p) {
         return {kind: 'bad-output', message: 'The model returned no structured review.'};
+    }
+
+    if (isDegenerate(p)) {
+        return {kind: 'bad-output', message: 'The model returned an incomplete review; try again.'};
     }
 
     const usage = mapUsage(response.usage);
