@@ -5,7 +5,12 @@ import {
     vi,
 } from 'vitest';
 import OpenAI from 'openai';
-import {checkKey, reviewCode, type ReviewError} from '../src/review/client.js';
+import {
+    checkKey,
+    listModels,
+    reviewCode,
+    type ReviewError,
+} from '../src/review/client.js';
 import {REVIEW_FORMAT} from '../src/review/schema.js';
 import {SYSTEM_PROMPT, buildUserMessage} from '../src/review/prompt.js';
 import type {Review} from '../src/shared/types.js';
@@ -137,7 +142,7 @@ describe('reviewCode', () => {
 });
 
 describe('checkKey', () => {
-    const models = (retrieve: any, list: any = async function * () {}) => ({models: {retrieve, list}}) as unknown as OpenAI;
+    const models = (retrieve: any, list: any = async () => ({object: 'list', data: []})) => ({models: {retrieve}, get: list}) as unknown as OpenAI;
     const nf = () => new OpenAI.NotFoundError(404, {}, 'no such route', new Headers());
     it('ok when retrieve works', async () => {
         expect(await checkKey(options, models(async () => ({})))).toBeNull();
@@ -153,16 +158,12 @@ describe('checkKey', () => {
     it('falls back to list and finds the model', async () => {
         expect(await checkKey(options, models(async () => {
             throw nf();
-        }, async function * () {
-            yield {id: 'gpt-x'};
-        }))).toBeNull();
+        }, async () => ({object: 'list', data: [{id: 'gpt-x'}]})))).toBeNull();
     });
     it('reports bad-model when the model is not listed', async () => {
         expect(await checkKey(options, models(async () => {
             throw nf();
-        }, async function * () {
-            yield {id: 'other'};
-        }))).toMatchObject({kind: 'bad-model', message: 'Model "gpt-x" isn\'t offered by this provider.'});
+        }, async () => [{id: 'other'}]))).toMatchObject({kind: 'bad-model', message: 'Model "gpt-x" isn\'t offered by this provider.'});
     });
     it('no-key', async () => {
         expect(await checkKey({...options, apiKey: ''}, models(async () => ({})))).toMatchObject({kind: 'no-key'});
@@ -191,7 +192,8 @@ describe('provider error pages', () => {
     };
 
     const together = {...options, baseUrl: 'https://api.together.ai/v1', model: 'DeepSeek-V4.1-Flash'};
-    const listBody = {object: 'list', data: [{id: 'deepseek-ai/DeepSeek-V4.1-Flash', object: 'model'}, {id: 'zai-org/GLM-5.3', object: 'model'}]};
+    // Together's real shape: a bare JSON array (OpenAI wraps the list in {object: 'list', data}).
+    const listBody = [{id: 'deepseek-ai/DeepSeek-V4.1-Flash', type: 'chat'}, {id: 'zai-org/GLM-5.3', type: 'chat'}];
     const togetherLike = (url: string) => (url.endsWith('/models')
         ? Response.json(listBody)
         : new Response(htmlPage, {status: 404, headers: {'content-type': 'text/html; charset=utf-8'}}));
@@ -243,5 +245,77 @@ describe('provider error pages', () => {
         } finally {
             f.restore();
         }
+    });
+});
+
+describe('listModels', () => {
+    const lister = (items: object[]) => ({get: async () => items}) as unknown as OpenAI;
+
+    it('keeps only text-generation models when the provider labels types (Together)', async () => {
+        const r = await listModels(options, lister([
+            {id: 'zai-org/GLM-5.3', type: 'chat'},
+            {id: 'deepseek-ai/DeepSeek-V4.1-Flash', type: 'chat'},
+            {id: 'some/base-model', type: 'language'},
+            {id: 'BAAI/bge-large', type: 'embedding'},
+            {id: 'black-forest-labs/FLUX', type: 'image'},
+            {id: 'Salesforce/rerank', type: 'rerank'},
+        ]));
+        expect(r).toEqual({models: ['deepseek-ai/DeepSeek-V4.1-Flash', 'some/base-model', 'zai-org/GLM-5.3']});
+    });
+
+    it('drops obvious non-text models by id when types are absent (OpenAI)', async () => {
+        const r = await listModels(options, lister([
+            {id: 'gpt-6.2-astra'},
+            {id: 'text-embedding-3-large'},
+            {id: 'whisper-1'},
+            {id: 'tts-1-hd'},
+            {id: 'dall-e-3'},
+            {id: 'gpt-image-2'},
+            {id: 'omni-moderation-latest'},
+            {id: 'gpt-6-realtime'},
+            {id: 'gpt-6-transcribe'},
+            {id: 'o5-mini'},
+        ]));
+        expect(r).toEqual({models: ['gpt-6.2-astra', 'o5-mini']});
+    });
+
+    it('de-duplicates and sorts', async () => {
+        const r = await listModels(options, lister([{id: 'b'}, {id: 'a'}, {id: 'b'}]));
+        expect(r).toEqual({models: ['a', 'b']});
+    });
+
+    it('needs a key', async () => {
+        expect(await listModels({...options, apiKey: ' '}, lister([]))).toMatchObject({kind: 'no-key'});
+    });
+
+    it('maps list failures', async () => {
+        const failing = {
+            async get() {
+                throw new OpenAI.AuthenticationError(401, {}, 'bad key', new Headers());
+            },
+        } as unknown as OpenAI;
+        expect(await listModels(options, failing)).toMatchObject({kind: 'auth'});
+    });
+});
+
+describe('model list shapes (real client, stubbed fetch)', () => {
+    const run = async (body: unknown) => {
+        const orig = fetch;
+        globalThis.fetch = (async () => Response.json(body));
+        try {
+            return await listModels(options);
+        } finally {
+            globalThis.fetch = orig;
+        }
+    };
+
+    it('reads a bare array (Together)', async () => {
+        expect(await run([{id: 'x/a', type: 'chat'}])).toEqual({models: ['x/a']});
+    });
+    it('reads {data: [...]} (OpenAI)', async () => {
+        expect(await run({object: 'list', data: [{id: 'gpt-a'}]})).toEqual({models: ['gpt-a']});
+    });
+    it('treats anything else as an empty list', async () => {
+        expect(await run({unexpected: true})).toEqual({models: []});
     });
 });
