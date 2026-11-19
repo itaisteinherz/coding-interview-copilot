@@ -146,4 +146,20 @@ describe('TabStore', () => {
         expect(s.setPhase(1, a.requestId, 'writing', 40)).toBe(false);
         expect(s.state(1).progress).toBeNull();
     });
+
+    it('an older request finishing keeps the newer in-flight progress', () => {
+        const s = new TabStore();
+        s.onSnapshot(1, snap(1));
+        const a = s.beginAnalysis(1, 100) as {requestId: number};
+        const b = s.beginAnalysis(1, 200) as {requestId: number};
+        expect(s.finishAnalysis(1, a.requestId, review(1))).toBe(true);
+        expect(s.state(1).status).toBe('analyzing');
+        expect(s.state(1).progress).toEqual({
+            phase: 'sending', reached: ['sending'], phaseStartedAt: 200, startedAt: 200,
+        });
+        expect(s.setPhase(1, b.requestId, 'thinking', 300)).toBe(true);
+        expect(s.state(1).progress?.phase).toBe('thinking');
+        expect(s.finishAnalysis(1, b.requestId, review(1))).toBe(true);
+        expect(s.state(1).progress).toBeNull();
+    });
 });

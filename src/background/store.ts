@@ -135,7 +135,10 @@ export class TabStore {
         }
 
         t.finishedId = requestId;
-        t.progress = null;
+        if (requestId === t.startedId) {
+            t.progress = null; // An older request finishing must not wipe a newer one's progress
+        }
+
         if ('kind' in r) {
             t.error = r;
         } else {
