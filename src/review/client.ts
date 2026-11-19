@@ -79,6 +79,12 @@ export function mapError(error: unknown): ReviewError {
         return {kind: 'bad-model', message: `${message} Check the base URL and the exact model id.`};
     }
 
+    // Some models only take some effort values (DeepSeek-V4.1-Flash on Together rejects "medium"
+    // with a 400); the provider's text says which values work, so it is kept after the advice.
+    if (error instanceof OpenAI.BadRequestError && /reasoning[\s._]?effort/iu.test(message)) {
+        return {kind: 'bad-model', message: `The model rejected the reasoning effort setting. Pick another reasoning effort in the extension options. (${message})`};
+    }
+
     // Any other API failure (400, 403, 5xx...) is reported as "network" with the SDK's
     // message: the panel only needs a readable one-liner, and the union has no better fit.
     // eslint-disable-next-line unicorn/prefer-ternary -- one `if` per error class reads clearer than a nested ternary
