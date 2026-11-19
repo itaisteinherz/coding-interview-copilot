@@ -8,7 +8,7 @@ import {reviewCode} from '../review/client.js';
 import type {PanelToWorker, RelayMessage, WorkerToPanel} from '../shared/types.js';
 import {noop} from '../shared/noop.js';
 import {TabStore, type PersistedTab} from './store.js';
-import {syncContentScripts} from './origins.js';
+import {injectIntoOpenTabs, syncContentScripts} from './origins.js';
 
 export type PortLike = {
     postMessage(m: WorkerToPanel): void;
@@ -308,6 +308,8 @@ if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
 
     chrome.runtime.onInstalled.addListener(() => {
         void sync();
+        // Pads already open at install/update time never got the content scripts.
+        void getSettings().then(async s => injectIntoOpenTabs(s.customOrigins, chrome)).catch(noop);
     });
     chrome.runtime.onStartup.addListener(() => {
         void sync();

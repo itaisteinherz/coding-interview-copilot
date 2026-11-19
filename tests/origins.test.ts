@@ -7,6 +7,7 @@ import {
 } from 'vitest';
 import {
     BUILTIN_MATCHES,
+    injectIntoOpenTabs,
     isBuiltinPattern,
     syncContentScripts,
     toMatchPattern,
@@ -92,5 +93,49 @@ describe('BUILTIN_MATCHES', () => {
     it('isBuiltinPattern', () => {
         expect(isBuiltinPattern('https://rustpad.io/*')).toBe(true);
         expect(isBuiltinPattern('https://pad.acme.dev/*')).toBe(false);
+    });
+});
+
+describe('injectIntoOpenTabs', () => {
+    function fakeTabs(tabIds: number[], isGranted: (p: string) => boolean = () => true, failFor: number[] = []) {
+        const calls: Array<{tabId: number; files: string[]; world?: string}> = [];
+        return {
+            calls,
+            tabs: {query: vi.fn(async (_q: {url: string[]}) => tabIds.map(id => ({id})))},
+            scripting: {
+                executeScript: vi.fn(async (i: {target: {tabId: number}; files: string[]; world?: string}) => {
+                    if (failFor.includes(i.target.tabId)) {
+                        throw new Error('Cannot access contents of the page');
+                    }
+
+                    calls.push({tabId: i.target.tabId, files: i.files, world: i.world});
+                    return [];
+                }),
+            },
+            permissions: {contains: vi.fn(async ({origins}: {origins: string[]}) => isGranted(origins[0]))},
+        };
+    }
+
+    it('queries rustpad.io plus granted custom origins', async () => {
+        const c = fakeTabs([], p => p.includes('yes'));
+        await injectIntoOpenTabs(['https://yes.dev', 'https://no.dev'], c);
+        expect(c.tabs.query).toHaveBeenCalledWith({url: ['https://rustpad.io/*', 'https://yes.dev/*']});
+    });
+
+    it('injects the relay first, then the MAIN-world bridge, into each open pad tab', async () => {
+        const c = fakeTabs([4, 9]);
+        await injectIntoOpenTabs([], c);
+        expect(c.calls).toEqual([
+            {tabId: 4, files: ['src/content/relay.js'], world: undefined},
+            {tabId: 4, files: ['src/page/bridge.js'], world: 'MAIN'},
+            {tabId: 9, files: ['src/content/relay.js'], world: undefined},
+            {tabId: 9, files: ['src/page/bridge.js'], world: 'MAIN'},
+        ]);
+    });
+
+    it('keeps going when one tab cannot be scripted', async () => {
+        const c = fakeTabs([4, 9], () => true, [4]);
+        await injectIntoOpenTabs([], c);
+        expect(c.calls.map(x => x.tabId)).toEqual([9, 9]);
     });
 });

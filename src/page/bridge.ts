@@ -1,4 +1,4 @@
-import type {BridgeMessage} from '../shared/types.js';
+import type {BridgeMessage, RelayRequest} from '../shared/types.js';
 import {claimOnce} from '../shared/once.js';
 import {noop} from '../shared/noop.js';
 import {
@@ -36,6 +36,7 @@ export function startBridge(
     let debounceTimer: ReturnType<typeof setTimeout> | undefined;
     let reattachTimer: ReturnType<typeof setTimeout> | undefined;
     let pollTimer: ReturnType<typeof setInterval> | undefined;
+    let hasGivenUp = false;
 
     const post = (message: BridgeMessage) => {
         win.postMessage(message, origin);
@@ -119,8 +120,26 @@ export function startBridge(
         attach();
     };
 
+    // A relay injected after this bridge started (extension installed/updated with the pad open)
+    // asks for the current state. Read-only: it only re-posts what the bridge already reports.
+    const onMessage = (event: MessageEvent) => {
+        const data = event.data as Partial<RelayRequest> | null;
+        if (event.source !== win || event.origin !== origin || data?.source !== 'coding-interview-copilot-relay' || data.type !== 'resync') {
+            return;
+        }
+
+        if (model && !model.isDisposed()) {
+            postSnapshot();
+        } else if (hasGivenUp) {
+            post({source: 'coding-interview-copilot-bridge', type: 'no-editor'});
+        }
+    };
+
+    win.addEventListener('message', onMessage);
+
     const stop = () => {
         isStopped = true;
+        win.removeEventListener('message', onMessage);
         clearModelSubs();
         modelCreatedSub?.dispose();
         editorSubs.forEach(s => {
@@ -153,6 +172,7 @@ export function startBridge(
             }
 
             clearInterval(pollTimer);
+            hasGivenUp = true;
             post({source: 'coding-interview-copilot-bridge', type: 'no-editor'});
         }, POLL_MS);
     }

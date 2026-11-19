@@ -17,6 +17,10 @@ export type Review = {
 export type BridgeMessage =
     | {source: 'coding-interview-copilot-bridge'; type: 'snapshot'; snapshot: Snapshot}
     | {source: 'coding-interview-copilot-bridge'; type: 'no-editor'};
+/**
+Relay -> bridge: "send me the current state" (a freshly injected relay missed the bridge's first post).
+*/
+export type RelayRequest = {source: 'coding-interview-copilot-relay'; type: 'resync'};
 export type RelayMessage = {kind: 'snapshot'; snapshot: Snapshot} | {kind: 'no-editor'};
 
 export type PanelState = {
