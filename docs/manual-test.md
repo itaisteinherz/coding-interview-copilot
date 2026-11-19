@@ -69,13 +69,11 @@ that stops repainting is kept. The review wait times out after 30 s in mock mode
 | Out-of-date badge after the candidate's edit; second review rendered; session total; markings match the second review | Re-analysis. |
 | Video composed; GIF 10 to 20 s and at most 5 MB | Outputs. |
 
-## Result of the live run (2026-11-19, Together AI, zai-org/GLM-5.3, reasoning effort low)
+## Result of the live run (2026-11-19, Together AI, zai-org/GLM-5.3-Flash, reasoning effort low)
 
-All 24 checks passed. First review 3.5 / 6 (9 issues, 5 questions, 774 tokens in, 1,003 out); second review 4.5 / 6
-(6 issues; 891 in with 256 cached, 261 out). Video 59.5 s, GIF 20 s and 0.63 MB. In live mode the stepper went from
-"Model started" straight to "Writing review": with low effort the provider streamed no reasoning events. A previous
-live attempt got a degenerate first review (no issues, 56 output tokens) and was re-run; nothing in the scripts
-retries automatically.
+All 24 checks passed. First review 2.5 / 6 (8 issues, 6 questions, 799 tokens in, 1,054 out with 119 reasoning);
+second review 3 / 6 (938 in, 581 out). Video 58.5 s, GIF 16.9 s and 0.57 MB. The first stepper walked through every
+step including "Thinking"; the second skipped it (no reasoning events streamed).
 
 The mock run covers the extension, bridge, relay, worker, panel and the Responses API client against a fake provider
 that streams the same event types as a real one (including a reasoning item, so "Thinking" shows).
