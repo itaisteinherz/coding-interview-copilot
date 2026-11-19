@@ -6,8 +6,8 @@ A Chrome/Brave extension for the interviewer: it reviews the code a candidate wr
 
 ## What it does
 
-- Reviews the pad's code with an LLM: syntax issues, bugs and code smells, each with its line numbers.
-- Scores the solution from 1 to 6, in half steps, with a short rationale.
+- Reviews the pad's code with an LLM: syntax issues, bugs, code smells and unreadable code, each with its line numbers. Whitespace and formatting nits are never reported.
+- Scores the solution from 1 to 6, in half steps, with a bulleted summary: **Overall**, **Strengths**, **Issues** and **Complexity** (time and space), one short sentence each.
 - Suggests questions to ask the candidate, each with a note on why to ask it and the lines it is about.
 - Highlights the issues in your own Rustpad editor: a tinted line, a coloured bar by the line numbers and a mark on the scrollbar. Hover a marked line to read the issue; click an issue (or a question's line chip) in the panel to jump to it.
 - Shows how far the review has got in a row of steps at the bottom of the panel (Send, Start, Think, Write, Check) and, when it is done, the tokens it used.
@@ -51,7 +51,7 @@ Open the extension's options page (the **⚙ Options** link in the side panel, o
 2. Click the extension's toolbar icon to open the side panel.
 3. Optionally paste the interview problem into **Problem statement**; the review takes it into account. The field folds away once a review arrives; click its summary line to edit it.
 4. Click **Analyze** (it is enabled once the pad has code), or turn on **Auto-analyze** in the options to review automatically once the candidate stops typing for a while. While the review runs, the button reads `Analyzing… 14s` and the steps at the bottom of the panel show how far it has got.
-5. Read the score (with a word for its band: Weak, Mixed, Solid, Strong), the summary line (`3 errors · 4 warnings · 2 info · 1 integrity · 4 questions`; click a count to jump to that section), the issues and the questions to ask. Click an issue to scroll your editor to it; each issue group folds. Below the rationale, a line shows the tokens this review used, for example `↑2.3k ↺1.8k · ↓3.1k ∴2.6k`: ↑ input (↺ of it cached), ↓ output (∴ of it reasoning), and after more than one review `Σ` the total for the session. Hover it for the exact numbers, and hover the model name for its full id.
+5. Read the score (with a word for its band: Weak, Mixed, Solid, Strong), the summary line (`3 errors · 4 warnings · 2 info · 1 integrity · 4 questions`; click a count to jump to that section), the bulleted summary (Overall, Strengths, Issues, Complexity), the issues and the questions to ask. Click an issue to scroll your editor to it; each issue group folds. Below the summary, a line shows the tokens this review used, for example `↑2.3k ↺1.8k · ↓3.1k ∴2.6k`: ↑ input (↺ of it cached), ↓ output (∴ of it reasoning), and after more than one review `Σ` the total for the session. Hover it for the exact numbers, and hover the model name for its full id.
 
 ## Development
 

@@ -1,6 +1,11 @@
 import {z} from 'zod';
 import {zodTextFormat} from 'openai/helpers/zod';
-import type {Issue, Question, Review} from '../shared/types.js';
+import type {
+    Issue,
+    Question,
+    Review,
+    ReviewSummary,
+} from '../shared/types.js';
 
 // Strict structured-output rules: every field required, nullable (not optional),
 // no min/max (score range is enforced afterwards by normalizeScore).
@@ -17,10 +22,19 @@ const questionSchema = z.object({
     lines: z.array(z.number().int()),
 });
 
+const summarySchema = z.object({
+    overall: z.string(),
+    strengths: z.string(),
+    // Not "issues": GLM-5.3-Flash then wrote the issue list into it as JSON and left the issues array empty.
+    weaknesses: z.string(),
+    complexity: z.string(),
+});
+
 export const reviewSchema = z.object({
     score: z.number(),
-    scoreRationale: z.string(),
+    // After the issues, so the model summarizes the issues it has already listed.
     issues: z.array(issueSchema),
+    summary: summarySchema,
     questions: z.array(questionSchema),
 });
 
@@ -32,6 +46,7 @@ export type SchemaMatchesSharedTypes = [
     AssertAssignable<Parsed, Expected>,
     AssertAssignable<Parsed['issues'][number], Issue>,
     AssertAssignable<Parsed['questions'][number], Question>,
+    AssertAssignable<Parsed['summary'], ReviewSummary>,
 ];
 
 export const REVIEW_FORMAT = zodTextFormat(reviewSchema, 'code_review');

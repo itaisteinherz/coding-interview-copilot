@@ -45,3 +45,30 @@ describe('SYSTEM_PROMPT', () => {
         expect(SYSTEM_PROMPT).toContain('For an issue spanning several lines, set line to its first line and endLine to its last; otherwise endLine is null.');
     });
 });
+
+describe('SYSTEM_PROMPT summary and readability rubric', () => {
+    it('asks for the four labelled summary points, complexity as time and space', () => {
+        expect(SYSTEM_PROMPT).toContain('Summary: one short sentence each');
+        for (const key of ['overall', 'strengths', 'weaknesses', 'complexity']) {
+            expect(SYSTEM_PROMPT).toContain(`${key} —`);
+        }
+
+        expect(SYSTEM_PROMPT).toMatch(/complexity — the solution's time and space complexity/u);
+        expect(SYSTEM_PROMPT).toContain('Write the summary after the issues, as plain prose: no lists, JSON, line numbers or categories');
+    });
+    it('forbids whitespace and formatting nits, except Python indentation that changes behaviour', () => {
+        expect(SYSTEM_PROMPT).toContain('Never report whitespace or formatting');
+        for (const nit of ['trailing spaces', 'blank lines', 'indentation width']) {
+            expect(SYSTEM_PROMPT).toContain(nit);
+        }
+
+        expect(SYSTEM_PROMPT).toContain('only exception is indentation that changes what the code does');
+        expect(SYSTEM_PROMPT).toContain('do not lower the score for them');
+    });
+    it('treats genuinely unreadable code as a warning that lowers the score', () => {
+        expect(SYSTEM_PROMPT).toContain('Unreadable code');
+        expect(SYSTEM_PROMPT).toContain('cryptic or single-letter names');
+        expect(SYSTEM_PROMPT).toContain('category "smell", severity "warning"');
+        expect(SYSTEM_PROMPT).toContain('lower the score');
+    });
+});

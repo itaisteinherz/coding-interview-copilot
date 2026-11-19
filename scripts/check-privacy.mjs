@@ -47,7 +47,9 @@ const issue = (line, endLine, kind, message) => {
 
 const REVIEW = {
     score: 3,
-    scoreRationale: 'Mock review for the privacy check.',
+    summary: {
+        overall: 'Mock review for the privacy check.', strengths: 'None yet.', weaknesses: 'Mock issues below.', complexity: 'O(n) time, O(1) space.',
+    },
     issues: [
         issue(2, null, ['info', 'style'], 'Single line issue on line 2.'),
         issue(4, 5, ['error', 'bug'], 'Multi-line range, lines 4 to 5.'),
