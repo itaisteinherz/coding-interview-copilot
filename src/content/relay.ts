@@ -9,14 +9,14 @@ function toRequest(m: WorkerToTab): RelayRequest | undefined {
     const source = 'coding-interview-copilot-relay';
     if (m.kind === 'reveal') {
         return {
-            source, type: 'reveal', start: m.start, end: m.end,
+            source, type: 'reveal', reviewedAt: m.reviewedAt, start: m.start, end: m.end,
         };
     }
 
     const items = sanitizeHighlightItems(m.items);
     return items
         ? {
-            source, type: 'highlights', reviewedCode: m.reviewedCode, items,
+            source, type: 'highlights', reviewedCode: m.reviewedCode, reviewedAt: m.reviewedAt, items,
         }
         : undefined;
 }

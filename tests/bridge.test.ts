@@ -300,8 +300,8 @@ const relay = 'coding-interview-copilot-relay';
 const item = (start: number, end: number, extra: Record<string, unknown> = {}) => ({
     start, end, severity: 'warning', category: 'bug', message: 'm', ...extra,
 });
-const highlights = (reviewedCode: string, items: unknown[]) => ({
-    source: relay, type: 'highlights', reviewedCode, items,
+const highlights = (reviewedCode: string, items: unknown[], reviewedAt: unknown = 1) => ({
+    source: relay, type: 'highlights', reviewedCode, reviewedAt, items,
 });
 const CODE = 'a\nb\nc\nd\ne';
 
@@ -455,8 +455,34 @@ describe('bridge highlights', () => {
         expect(m.editor.revealLinesInCenterIfOutsideViewport).not.toHaveBeenCalled();
     });
 
-    const reveal = (start: unknown, end: unknown) => ({
-        source: relay, type: 'reveal', start, end,
+    const reveal = (start: unknown, end: unknown, reviewedAt: unknown = 1) => ({
+        source: relay, type: 'reveal', reviewedAt, start, end,
+    });
+
+    it('reveal for another review (reviewedAt mismatch or missing) calls nothing on the editor', () => {
+        const {m, deliver} = setup();
+        deliver(highlights(CODE, [], 1));
+        m.editorCalls.length = 0;
+        deliver(reveal(2, 3, 2));
+        const {reviewedAt: _omitted, ...noIdentity} = reveal(2, 3);
+        deliver(noIdentity);
+        deliver(reveal(2, 3, '1'));
+        expect(m.editorCalls).toEqual([]);
+        deliver(highlights(CODE, [], 2));
+        m.editorCalls.length = 0;
+        deliver(reveal(2, 3, 1));
+        expect(m.editorCalls).toEqual([]);
+        deliver(reveal(2, 3, 2));
+        expect(m.editor.revealLinesInCenterIfOutsideViewport.mock.calls).toEqual([[2, 3]]);
+    });
+
+    it('ignores highlights without a numeric reviewedAt', () => {
+        const {m, deliver} = setup();
+        const {reviewedAt: _omitted, ...noIdentity} = highlights(CODE, [item(1, 1)]);
+        deliver(noIdentity);
+        deliver(highlights(CODE, [item(1, 1)], NaN));
+        deliver(highlights(CODE, [item(1, 1)], '1'));
+        expect(m.collections).toHaveLength(0);
     });
 
     it('reveal calls revealLinesInCenterIfOutsideViewport and nothing else on the editor', () => {
@@ -520,7 +546,7 @@ describe('bridge highlights', () => {
             a._edit('z\n' + CODE);
             deliver(highlights(CODE, [item(1, 2)]));
             deliver({
-                source: relay, type: 'reveal', start: 1, end: 2,
+                source: relay, type: 'reveal', reviewedAt: 1, start: 1, end: 2,
             });
             deliver(highlights(CODE, []));
             const b = makeModel(CODE);

@@ -143,7 +143,9 @@ describe('relay highlights plumbing', () => {
     const item = {
         start: 1, end: 2, severity: 'error', category: 'bug', message: 'm',
     };
-    const hl = {kind: 'highlights', reviewedCode: 'x', items: [item]};
+    const hl = {
+        kind: 'highlights', reviewedCode: 'x', reviewedAt: 7, items: [item],
+    };
 
     function wire() {
         const send = vi.fn();
@@ -175,27 +177,45 @@ describe('relay highlights plumbing', () => {
         w.posted.length = 0;
         w.deliver(hl);
         expect(w.posted).toEqual([[{
-            source: 'coding-interview-copilot-relay', type: 'highlights', reviewedCode: 'x', items: [item],
+            source: 'coding-interview-copilot-relay', type: 'highlights', reviewedCode: 'x', reviewedAt: 7, items: [item],
         }, window.location.origin]]);
     });
 
     it('posts reveal', () => {
         const w = wire();
         w.posted.length = 0;
-        w.deliver({kind: 'reveal', start: 2, end: 3});
+        w.deliver({
+            kind: 'reveal', reviewedAt: 7, start: 2, end: 3, extra: 'dropped',
+        });
         expect(w.posted).toEqual([[{
-            source: 'coding-interview-copilot-relay', type: 'reveal', start: 2, end: 3,
+            source: 'coding-interview-copilot-relay', type: 'reveal', reviewedAt: 7, start: 2, end: 3,
         }, window.location.origin]]);
     });
 
     it.each([
         ['null', null],
         ['unknown kind', {kind: 'x'}],
-        ['no reviewedCode', {kind: 'highlights', items: []}],
-        ['items not array', {kind: 'highlights', reviewedCode: 'x', items: 'no'}],
-        ['reveal 0', {kind: 'reveal', start: 0, end: 1}],
-        ['reveal end<start', {kind: 'reveal', start: 3, end: 2}],
-        ['reveal float', {kind: 'reveal', start: 1.5, end: 2}],
+        ['no reviewedCode', {kind: 'highlights', reviewedAt: 1, items: []}],
+        ['items not array', {
+            kind: 'highlights', reviewedCode: 'x', reviewedAt: 1, items: 'no',
+        }],
+        ['highlights without reviewedAt', {kind: 'highlights', reviewedCode: 'x', items: []}],
+        ['highlights with NaN reviewedAt', {
+            kind: 'highlights', reviewedCode: 'x', reviewedAt: NaN, items: [],
+        }],
+        ['reveal 0', {
+            kind: 'reveal', reviewedAt: 1, start: 0, end: 1,
+        }],
+        ['reveal end<start', {
+            kind: 'reveal', reviewedAt: 1, start: 3, end: 2,
+        }],
+        ['reveal float', {
+            kind: 'reveal', reviewedAt: 1, start: 1.5, end: 2,
+        }],
+        ['reveal without reviewedAt', {kind: 'reveal', start: 1, end: 2}],
+        ['reveal with string reviewedAt', {
+            kind: 'reveal', reviewedAt: '1', start: 1, end: 2,
+        }],
     ])('drops invalid %s', (_n, m) => {
         const w = wire();
         w.posted.length = 0;
@@ -205,7 +225,9 @@ describe('relay highlights plumbing', () => {
     });
 
     it('sanitizes items (drops bad ones)', () => {
-        expect(isWorkerToTab({kind: 'highlights', reviewedCode: '', items: [item, {bad: 1}]})).toBe(true);
+        expect(isWorkerToTab({
+            kind: 'highlights', reviewedCode: '', reviewedAt: 0, items: [item, {bad: 1}],
+        })).toBe(true);
     });
 
     it('stop removes the runtime listener', () => {

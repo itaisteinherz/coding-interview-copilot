@@ -45,6 +45,10 @@ export function isWorkerToTab(x: unknown): x is WorkerToTab {
     }
 
     const m = x as Record<string, unknown>;
+    if (!Number.isFinite(m.reviewedAt)) {
+        return false;
+    }
+
     if (m.kind === 'reveal') {
         return isLineNumber(m.start) && isLineNumber(m.end) && m.end >= m.start;
     }

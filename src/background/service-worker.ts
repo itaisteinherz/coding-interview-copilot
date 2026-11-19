@@ -112,8 +112,12 @@ export function createBackground(deps: Deps) {
 
         const {review} = store.state(tabId);
         const message: WorkerToTab = review && typeof review.reviewedCode === 'string'
-            ? {kind: 'highlights', reviewedCode: review.reviewedCode, items: isEnabled ? issueItems(review) : []}
-            : {kind: 'highlights', reviewedCode: '', items: []};
+            ? {
+                kind: 'highlights', reviewedCode: review.reviewedCode, reviewedAt: review.reviewedAt, items: isEnabled ? issueItems(review) : [],
+            }
+            : {
+                kind: 'highlights', reviewedCode: '', reviewedAt: 0, items: [],
+            };
         try {
             await deps.sendToTab(tabId, message);
         } catch {
@@ -121,8 +125,18 @@ export function createBackground(deps: Deps) {
         }
     }
 
+    /**
+  Lines refer to the review the worker holds for the tab; the bridge drops it unless that review's highlights are what it holds.
+  */
     function sendReveal(tabId: number, start: number, end: number): void {
-        void deps.sendToTab?.(tabId, {kind: 'reveal', start, end})?.catch(noop);
+        const {review} = store.state(tabId);
+        if (!review || typeof review.reviewedCode !== 'string') {
+            return; // No review, or one persisted before highlights existed: nothing to map lines against
+        }
+
+        void deps.sendToTab?.(tabId, {
+            kind: 'reveal', reviewedAt: review.reviewedAt, start, end,
+        })?.catch(noop);
     }
 
     const cancelTimer = (tabId: number) => {

@@ -443,6 +443,7 @@ describe('service worker', () => {
         const withIssues = (v: number): Review => ({
             ...review(v),
             reviewedCode: 'code',
+            reviewedAt: 42,
             issues: [
                 {
                     line: 2, endLine: 3, severity: 'error', category: 'bug', message: 'm',
@@ -472,7 +473,9 @@ describe('service worker', () => {
             t.sendToTab.mockClear();
             t.p.send({kind: 'analyze'});
             await flush();
-            expect(t.sendToTab).toHaveBeenCalledWith(5, {kind: 'highlights', reviewedCode: 'code', items});
+            expect(t.sendToTab).toHaveBeenCalledWith(5, {
+                kind: 'highlights', reviewedCode: 'code', reviewedAt: 42, items,
+            });
         });
 
         it('resends on hello and on subscribe', async () => {
@@ -481,20 +484,26 @@ describe('service worker', () => {
             await flush();
             t.sendToTab.mockClear();
             await t.bg.onRelayMessage({kind: 'hello'}, 5);
-            expect(t.sendToTab.mock.calls).toEqual([[5, {kind: 'highlights', reviewedCode: 'code', items}]]);
+            expect(t.sendToTab.mock.calls).toEqual([[5, {
+                kind: 'highlights', reviewedCode: 'code', reviewedAt: 42, items,
+            }]]);
             t.sendToTab.mockClear();
             const p2 = fakePort();
             t.bg.onPanelConnect(p2.port);
             p2.send({kind: 'subscribe', tabId: 5});
             await flush();
-            expect(t.sendToTab.mock.calls).toEqual([[5, {kind: 'highlights', reviewedCode: 'code', items}]]);
+            expect(t.sendToTab.mock.calls).toEqual([[5, {
+                kind: 'highlights', reviewedCode: 'code', reviewedAt: 42, items,
+            }]]);
         });
 
         it('sends empty items when highlightInEditor is false', async () => {
             const t = await analyzeTab(ok(), {highlightInEditor: false});
             t.p.send({kind: 'analyze'});
             await flush();
-            expect(t.sendToTab).toHaveBeenLastCalledWith(5, {kind: 'highlights', reviewedCode: 'code', items: []});
+            expect(t.sendToTab).toHaveBeenLastCalledWith(5, {
+                kind: 'highlights', reviewedCode: 'code', reviewedAt: 42, items: [],
+            });
         });
 
         it('sends empty items for a hydrated review without reviewedCode', async () => {
@@ -512,7 +521,9 @@ describe('service worker', () => {
                 }),
             });
             await bg.onRelayMessage({kind: 'hello'}, 9);
-            expect(sendToTab).toHaveBeenCalledWith(9, {kind: 'highlights', reviewedCode: '', items: []});
+            expect(sendToTab).toHaveBeenCalledWith(9, {
+                kind: 'highlights', reviewedCode: '', reviewedAt: 0, items: [],
+            });
         });
 
         it('set-highlights saves the setting and sends to every tab', async () => {
@@ -531,12 +542,36 @@ describe('service worker', () => {
             }
         });
 
-        it('forwards reveal to the subscribed tab', async () => {
+        it('forwards reveal to the subscribed tab, tagged with the review the worker holds', async () => {
+            const t = await analyzeTab(ok());
+            t.p.send({kind: 'analyze'});
+            await flush();
+            t.sendToTab.mockClear();
+            t.p.send({kind: 'reveal', start: 4, end: 6});
+            await flush();
+            expect(t.sendToTab.mock.calls).toEqual([[5, {
+                kind: 'reveal', reviewedAt: 42, start: 4, end: 6,
+            }]]);
+        });
+
+        it('sends no reveal without a review, or for a review without reviewedCode', async () => {
             const t = await analyzeTab(ok());
             t.sendToTab.mockClear();
             t.p.send({kind: 'reveal', start: 4, end: 6});
             await flush();
-            expect(t.sendToTab.mock.calls).toEqual([[5, {kind: 'reveal', start: 4, end: 6}]]);
+            expect(t.sendToTab).not.toHaveBeenCalled();
+            const {reviewedCode: _dropped, ...legacy} = withIssues(1);
+            t.store.hydrate(8, {
+                snapshot: snap(1), noEditor: false, review: legacy as unknown as Review, error: null,
+            });
+            const p = fakePort();
+            t.bg.onPanelConnect(p.port);
+            p.send({kind: 'subscribe', tabId: 8});
+            await flush();
+            t.sendToTab.mockClear();
+            p.send({kind: 'reveal', start: 2, end: 2});
+            await flush();
+            expect(t.sendToTab).not.toHaveBeenCalled();
         });
 
         it('an error result sends nothing new; sendToTab failures are swallowed', async () => {

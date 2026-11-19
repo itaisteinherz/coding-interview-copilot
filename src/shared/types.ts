@@ -24,13 +24,17 @@ Relay -> bridge: "send me the current state" (a freshly injected relay missed th
 export type Phase = 'sending' | 'started' | 'thinking' | 'writing' | 'checking';
 export const PHASES: readonly Phase[] = ['sending', 'started', 'thinking', 'writing', 'checking'];
 export type HighlightItem = {start: number; end: number; severity: Severity; category: IssueCategory; message: string};
+/**
+`reviewedAt` identifies the review: a reveal's lines refer to the review it names, and the bridge
+ignores a reveal whose `reviewedAt` differs from the highlights it holds.
+*/
 export type WorkerToTab =
-    | {kind: 'highlights'; reviewedCode: string; items: HighlightItem[]}
-    | {kind: 'reveal'; start: number; end: number};
+    | {kind: 'highlights'; reviewedCode: string; reviewedAt: number; items: HighlightItem[]}
+    | {kind: 'reveal'; reviewedAt: number; start: number; end: number};
 export type RelayRequest =
     | {source: 'coding-interview-copilot-relay'; type: 'resync'}
-    | {source: 'coding-interview-copilot-relay'; type: 'highlights'; reviewedCode: string; items: HighlightItem[]}
-    | {source: 'coding-interview-copilot-relay'; type: 'reveal'; start: number; end: number};
+    | {source: 'coding-interview-copilot-relay'; type: 'highlights'; reviewedCode: string; reviewedAt: number; items: HighlightItem[]}
+    | {source: 'coding-interview-copilot-relay'; type: 'reveal'; reviewedAt: number; start: number; end: number};
 export type RelayMessage = {kind: 'snapshot'; snapshot: Snapshot} | {kind: 'no-editor'} | {kind: 'hello'};
 
 export type PanelState = {
