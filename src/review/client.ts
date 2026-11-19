@@ -174,8 +174,9 @@ export async function reviewCode(
             input: buildUserMessage(s, ctx),
             text: {format: REVIEW_FORMAT},
             reasoning: {effort: options.reasoningEffort},
+            // Valid reviews use under 1k tokens; the cap bounds a runaway (it then ends as 'incomplete').
             // eslint-disable-next-line @typescript-eslint/naming-convention -- OpenAI Responses API field name
-            max_output_tokens: 16_000,
+            max_output_tokens: 4000,
             store: false,
             // Only OpenAI takes this; other providers may reject unknown fields.
             // eslint-disable-next-line @typescript-eslint/naming-convention -- OpenAI Responses API field name
