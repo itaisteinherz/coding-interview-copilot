@@ -1,5 +1,6 @@
 import {describe, expect, it} from 'vitest';
 import {
+    announcement,
     render,
     renderStepper,
     syncControls,
@@ -42,10 +43,10 @@ describe('render usage line', () => {
     };
     const line = (r: HTMLElement) => r.querySelector('.usage')?.textContent;
     const tip = (r: HTMLElement) => r.querySelector('.usage')?.getAttribute('title');
-    it('shows compact token counts with glyphs and the full wording in a tooltip', () => {
+    it('shows compact token counts with non-emoji glyphs and the full wording in a tooltip', () => {
         const r = root();
         render(r, mk({review: {...review, usage}, totalUsage: usage}));
-        expect(line(r)).toBe('↑2.3k ♻1.8k · ↓3.1k 🧠2.6k');
+        expect(line(r)).toBe('↑2.3k ↺1.8k · ↓3.1k ∴2.6k');
         expect(tip(r)).toBe('Tokens: 2,310 in (1,792 cached) · 3,104 out (2,600 reasoning)');
     });
     it('omits zero cached and reasoning parts and keeps small numbers exact', () => {
@@ -64,7 +65,7 @@ describe('render usage line', () => {
                 input: 12_940, cached: 0, output: 1_218_220, reasoning: 0,
             },
         }));
-        expect(line(r)).toBe('↑2.3k ♻1.8k · ↓3.1k 🧠2.6k · Σ ↑12.9k ↓1.2M');
+        expect(line(r)).toBe('↑2.3k ↺1.8k · ↓3.1k ∴2.6k · Σ ↑12.9k ↓1.2M');
         expect(tip(r)).toBe('Tokens: 2,310 in (1,792 cached) · 3,104 out (2,600 reasoning) · Session: 12,940 in · 1,218,220 out');
     });
     it('has no usage line without review.usage', () => {
@@ -84,32 +85,68 @@ describe('render', () => {
         expect(r.textContent).toContain('4 / 6');
     });
 
-    it('labels the review with the version it reviewed', () => {
+    it('labels the review with the short model name and time; the full id and version are in the tooltip', () => {
         const r = root();
-        render(r, mk({review}));
-        expect(r.querySelector('.meta')!.textContent).toMatch(/^gpt-test · v3 · /u);
+        render(r, mk({review: {...review, servedBy: 'deepseek-ai/DeepSeek-V4.1-Flash'}}));
+        const meta = r.querySelector('.meta:not(.usage)')!;
+        expect(meta.textContent).toMatch(/^DeepSeek-V4\.1-Flash · \d/u);
+        expect(meta.textContent).not.toContain('v3');
+        expect(meta.getAttribute('title')).toBe('deepseek-ai/DeepSeek-V4.1-Flash · reviewed version v3');
     });
 
-    it('groups issues: integrity first, then error, warning, info', () => {
+    it('groups issues in open, collapsible sections with counts: integrity first, then error, warning, info', () => {
         const r = root();
         render(r, mk({review}));
-        const groups = [...r.querySelectorAll('.issue-group')];
-        expect(groups.map(g => g.querySelector('h3')!.textContent)).toEqual(['Integrity', 'error', 'warning', 'info']);
+        const groups = [...r.querySelectorAll<HTMLDetailsElement>('details.issue-group')];
+        expect(groups.map(g => g.querySelector(':scope > summary')!.textContent)).toEqual(['Integrity (1)', 'Error (1)', 'Warning (1)', 'Info (1)']);
+        expect(groups.every(g => g.open)).toBe(true);
         const error = groups[1].querySelector('.issue')!;
-        expect(error.textContent).not.toMatch(/L\d/u);
+        expect(error.querySelector('.line')!.textContent).toBe('—');
         expect(error.querySelector('.chip')!.textContent).toBe('bug');
         expect(groups[2].querySelector('.issue')!.textContent).toContain('L7');
         expect(groups[0].querySelector('.issue')!.textContent).toContain('looks pasted');
     });
 
-    it('renders questions with collapsed details', () => {
+    it('drops the category chip when it repeats the group name', () => {
+        const r = root();
+        render(r, mk({review}));
+        expect(r.querySelector(':scope .issue-group.integrity .chip')).toBeNull();
+        expect(r.querySelector(':scope .issue-group.warning .chip')!.textContent).toBe('smell');
+    });
+
+    it('classes rows by kind without the alert class: integrity rows are integrity, not their severity', () => {
+        const r = root();
+        render(r, mk({review}));
+        const rows = [...r.querySelectorAll('.issue')];
+        expect(rows.map(row => row.className)).toEqual(['issue sev-integrity', 'issue sev-error', 'issue sev-warning', 'issue sev-info']);
+        expect(r.querySelector('.issue.error, .issue.warning, .issue.info, p.error')).toBeNull();
+    });
+
+    it('keeps a group the user collapsed collapsed when the same review is re-rendered', () => {
+        const r = root();
+        render(r, mk({review}));
+        r.querySelector<HTMLDetailsElement>('details.issue-group.warning')!.open = false;
+        render(r, mk({review, stale: true}));
+        expect(r.querySelector<HTMLDetailsElement>('details.issue-group.warning')!.open).toBe(false);
+        expect(r.querySelector<HTMLDetailsElement>('details.issue-group.error')!.open).toBe(true);
+        render(r, mk({review: {...review, reviewedAt: review.reviewedAt + 1}}));
+        expect(r.querySelector<HTMLDetailsElement>('details.issue-group.warning')!.open).toBe(true);
+    });
+
+    it('renders each question with its reason inline, no disclosure', () => {
         const r = root();
         render(r, mk({review}));
         const li = r.querySelector(':scope ul.questions > li')!;
-        expect(li.textContent).toContain('Why a map?');
-        const d = li.querySelector('details')!;
-        expect(d.open).toBe(false);
-        expect(d.textContent).toContain('Probes data structure choice');
+        expect(li.querySelector('.q')!.textContent).toBe('Why a map?');
+        expect(li.querySelector('details')).toBeNull();
+        expect(li.querySelector('.why')!.textContent).toContain('Probes data structure choice');
+    });
+
+    it('shows issues before questions', () => {
+        const r = root();
+        render(r, mk({review}));
+        const all = [...r.querySelectorAll('.issues, ul.questions')];
+        expect(all.map(n => n.className)).toEqual(['issues', 'questions']);
     });
 
     it('shows stale badge only with review and snapshot', () => {
@@ -118,7 +155,8 @@ describe('render', () => {
         };
         const r = root();
         render(r, mk({review, snapshot, stale: true}));
-        expect(r.textContent).toContain('Code changed since this review (v3 → v5)');
+        expect(r.querySelector('.stale')!.textContent).toContain('Code changed since this review.');
+        expect(r.querySelector('.stale')!.textContent).not.toMatch(/v\d/u);
         render(r, mk({review, snapshot, stale: false}));
         expect(r.textContent).not.toContain('Code changed');
         render(r, mk({snapshot, stale: true}));
@@ -128,9 +166,10 @@ describe('render', () => {
     it('shows status messages', () => {
         const r = root();
         render(r, mk({status: 'empty'}));
-        expect(r.textContent).toContain('Nothing to review yet');
+        expect(r.textContent).toContain('The pad is empty.');
         render(r, mk({status: 'no-pad'}));
-        expect(r.textContent).toContain('No Rustpad pad detected in this tab');
+        expect(r.textContent).toContain('Open a Rustpad pad in this tab to start.');
+        expect(r.querySelector(':scope .status + .hint')!.textContent).toContain('Pad already open? Reload the tab.');
         render(r, mk({status: 'no-editor'}));
         expect(r.textContent).toContain('Couldn\'t find the Rustpad editor on this page');
     });
@@ -164,9 +203,17 @@ describe('syncControls', () => {
     const controls = () => {
         document.body.replaceChildren();
         const analyze = document.createElement('button');
+        const problemBox = document.createElement('details');
+        problemBox.open = true;
+        const summary = document.createElement('summary');
+        const problemLabel = document.createElement('span');
+        summary.append(problemLabel);
         const problem = document.createElement('textarea');
-        document.body.append(analyze, problem);
-        return {analyze, problem};
+        problemBox.append(summary, problem);
+        document.body.append(analyze, problemBox);
+        return {
+            analyze, problem, problemBox, problemLabel,
+        };
     };
 
     it('disables analyze while analyzing', () => {
@@ -183,7 +230,49 @@ describe('syncControls', () => {
         syncControls(c, mk({status: 'no-editor'}));
         expect(c.analyze.disabled).toBe(true);
         syncControls(c, mk({status: 'empty'}));
+        expect(c.analyze.disabled).toBe(true);
+        expect(c.analyze.title).toContain('empty');
+        syncControls(c, mk({status: 'error'}));
         expect(c.analyze.disabled).toBe(false);
+        expect(c.analyze.title).toBe('');
+    });
+    it('reads "Analyzing… Ns" (total elapsed) and is aria-busy while analyzing', () => {
+        const c = controls();
+        const progress = {
+            phase: 'thinking' as const, reached: ['sending' as const], phaseStartedAt: 9000, startedAt: 1000,
+        };
+        syncControls(c, mk({status: 'analyzing', progress}), 15_500);
+        expect(c.analyze.textContent).toBe('Analyzing… 14s');
+        expect(c.analyze.getAttribute('aria-busy')).toBe('true');
+        syncControls(c, mk({review}), 15_500);
+        expect(c.analyze.textContent).toBe('Analyze');
+        expect(c.analyze.getAttribute('aria-busy')).toBe('false');
+    });
+    it('summarises the problem statement and collapses it once, after the first review', () => {
+        const c = controls();
+        syncControls(c, mk());
+        expect(c.problemLabel.textContent).toBe('Problem statement (optional)');
+        syncControls(c, mk({problem: 'Implement an LRU cache'}));
+        expect(c.problemLabel.textContent).toBe('Problem: Implement an LRU cache');
+        expect(c.problemBox.open).toBe(true);
+        syncControls(c, mk({problem: 'Implement an LRU cache', review}));
+        expect(c.problemBox.open).toBe(false);
+        c.problemBox.open = true;
+        syncControls(c, mk({problem: 'Implement an LRU cache', review}));
+        expect(c.problemBox.open).toBe(true);
+        syncControls(c, mk({problem: 'Implement an LRU cache', review: {...review, reviewedAt: review.reviewedAt + 1}}));
+        expect(c.problemBox.open).toBe(false);
+    });
+    it('does not collapse an empty problem statement and hides it without a pad', () => {
+        const c = controls();
+        syncControls(c, mk({review}));
+        expect(c.problemBox.open).toBe(true);
+        syncControls(c, mk({status: 'no-pad'}));
+        expect(c.problemBox.hidden).toBe(true);
+        syncControls(c, mk({status: 'no-editor'}));
+        expect(c.problemBox.hidden).toBe(true);
+        syncControls(c, mk());
+        expect(c.problemBox.hidden).toBe(false);
     });
     it('sets problem unless focused', () => {
         const c = controls();
@@ -248,6 +337,19 @@ describe('syncControls', () => {
             expect(r.textContent).toBe('');
         });
 
+        it('a first run (no review yet) shows a muted "Reviewing N lines…" line, without a time estimate', () => {
+            const r = root();
+            const snapshot = {
+                code: 'a\nb\nc', language: 'py', versionId: 1, capturedAt: 0,
+            };
+            render(r, {...prog('sending', ['sending']), snapshot});
+            expect(r.querySelector('.status')!.textContent).toBe('Reviewing 3 lines…');
+            render(r, {...prog('sending', ['sending']), snapshot: {...snapshot, code: 'x'}});
+            expect(r.querySelector('.status')!.textContent).toBe('Reviewing 1 line…');
+            render(r, {...prog('sending', ['sending']), snapshot, review});
+            expect(r.textContent).not.toContain('Reviewing');
+        });
+
         it('a tick updates only the elapsed text and keeps every other node (open details, issue rows)', () => {
             const r = root();
             const f = root();
@@ -255,16 +357,19 @@ describe('syncControls', () => {
             render(r, s, {onReveal() {}});
             renderStepper(f, s, 2000);
             const details = r.querySelector('details')!;
-            details.open = true;
+            details.open = false;
             const list = f.querySelector('ol.progress')!;
             const elapsed = f.querySelector('.elapsed')!;
+            const analyze = document.createElement('button');
+            analyze.textContent = 'Analyzing… 1s';
             const before = [...r.querySelectorAll('*'), ...f.querySelectorAll('*')];
             expect(elapsed.textContent).toBe('1s');
-            tickElapsed(f, s, 7500);
+            tickElapsed(f, s, 7500, analyze);
             expect(elapsed.textContent).toBe('6s');
+            expect(analyze.textContent).toBe('Analyzing… 7s');
             expect(f.querySelector('.elapsed')).toBe(elapsed);
             expect(f.querySelector('ol.progress')).toBe(list);
-            expect(details.open).toBe(true);
+            expect(details.open).toBe(false);
             expect([...r.querySelectorAll('*'), ...f.querySelectorAll('*')]).toEqual(before);
         });
 
@@ -358,6 +463,37 @@ describe('syncControls', () => {
             expect(calls).toEqual([]);
         });
 
+        it('clickable rows say what a click does', () => {
+            const r = root();
+            render(r, withIssues(issue({}), issue({endLine: null})), {onReveal() {}});
+            expect([...r.querySelectorAll('.issue')].map(row => row.getAttribute('title'))).toEqual(['Show L9–11 in editor', 'Show L9 in editor']);
+        });
+
+        it('question line chips reveal their line through the same path', () => {
+            const r = root();
+            const calls: Array<[number, number]> = [];
+            render(r, mk({review: {...review, questions: [{question: 'q', why: 'w', lines: [21, 8, 21]}]}}), {
+                onReveal(a, b) {
+                    calls.push([a, b]);
+                },
+            });
+            const refs = [...r.querySelectorAll<HTMLButtonElement>(':scope ul.questions button.ref')];
+            expect(refs.map(b => b.textContent)).toEqual(['L8', 'L21']);
+            expect(refs[0].title).toBe('Show L8 in editor');
+            refs[1].click();
+            expect(calls).toEqual([[21, 21]]);
+        });
+
+        it('question line chips are plain text without reviewedCode, and absent without lines', () => {
+            const r = root();
+            const {reviewedCode: _dropped, ...legacy} = review;
+            render(r, mk({review: legacy as unknown as Review}), {onReveal() {}});
+            expect(r.querySelector(':scope ul.questions button.ref')).toBeNull();
+            expect(r.querySelector(':scope ul.questions .ref')!.textContent).toBe('L2');
+            render(r, mk({review: {...review, questions: [{question: 'q', why: 'w', lines: []}]}}), {onReveal() {}});
+            expect(r.querySelector(':scope ul.questions .ref')).toBeNull();
+        });
+
         it('rows without a line are not clickable', () => {
             const r = root();
             const calls: Array<[number, number]> = [];
@@ -372,5 +508,186 @@ describe('syncControls', () => {
             row.click();
             expect(calls).toEqual([]);
         });
+    });
+});
+
+describe('score, summary and code spans', () => {
+    it('shows the score with a band word', () => {
+        const r = root();
+        const band = (score: number) => {
+            render(r, mk({review: {...review, score}}));
+            return [r.querySelector('.score')!.textContent, r.querySelector('.band')!.textContent, r.querySelector('.band')!.className];
+        };
+
+        expect(band(1)).toEqual(['1 / 6', 'Weak', 'band weak']);
+        expect(band(2)).toEqual(['2 / 6', 'Weak', 'band weak']);
+        expect(band(2.5)).toEqual(['2.5 / 6', 'Mixed', 'band mixed']);
+        expect(band(3.5)).toEqual(['3.5 / 6', 'Mixed', 'band mixed']);
+        expect(band(4)).toEqual(['4 / 6', 'Solid', 'band solid']);
+        expect(band(4.5)).toEqual(['4.5 / 6', 'Solid', 'band solid']);
+        expect(band(5)).toEqual(['5 / 6', 'Strong', 'band strong']);
+        expect(band(6)).toEqual(['6 / 6', 'Strong', 'band strong']);
+    });
+
+    it('puts a summary line with counts under the score', () => {
+        const r = root();
+        const issue = (severity: Review['issues'][number]['severity'], category: Review['issues'][number]['category'] = 'bug') => ({
+            line: 1, endLine: null, severity, category, message: 'm',
+        });
+        render(r, mk({
+            review: {
+                ...review,
+                issues: [issue('error'), issue('error'), issue('error'), issue('warning'), issue('info'), issue('info'), issue('warning', 'integrity')],
+                questions: [...review.questions, ...review.questions],
+            },
+        }));
+        const summary = r.querySelector('.summary')!;
+        expect(summary.textContent).toBe('3 errors · 1 warning · 2 info · 1 integrity · 2 questions');
+        expect(summary.previousElementSibling!.className).toBe('score-line');
+        render(r, mk({review: {...review, issues: [], questions: []}}));
+        expect(r.querySelector('.summary')!.textContent).toBe('No issues found');
+    });
+
+    it('summary counts jump to their section in the panel and open it', () => {
+        const r = root();
+        document.body.replaceChildren(r);
+        const scrolled: Element[] = [];
+        const original = Element.prototype.scrollIntoView;
+        Element.prototype.scrollIntoView = function (this: Element) {
+            scrolled.push(this);
+        };
+
+        try {
+            render(r, mk({review}));
+            const warning = r.querySelector<HTMLDetailsElement>('details.issue-group.warning')!;
+            warning.open = false;
+            const jumps = [...r.querySelectorAll<HTMLButtonElement>(':scope .summary button.jump')];
+            expect(jumps.map(j => j.textContent)).toEqual(['1 error', '1 warning', '1 info', '1 integrity', '1 question']);
+            jumps[1].click();
+            expect(scrolled).toEqual([warning]);
+            expect(warning.open).toBe(true);
+            jumps[4].click();
+            expect(scrolled[1]).toBe(r.querySelector('h2.questions-title'));
+        } finally {
+            Element.prototype.scrollIntoView = original;
+        }
+    });
+
+    it('renders backtick spans as <code> without HTML parsing', () => {
+        const r = root();
+        render(r, mk({
+            review: {
+                ...review,
+                scoreRationale: 'Uses `a<b>` well',
+                issues: [{...review.issues[0], message: 'Mutable default `history=[]` and `x`'}],
+                questions: [{question: 'Why `dict`?', why: 'Checks `O(1)`', lines: []}],
+            },
+        }));
+        expect([...r.querySelectorAll('code')].map(c => c.textContent)).toEqual(['a<b>', 'history=[]', 'x', 'dict', 'O(1)']);
+        expect(r.querySelector('.rationale')!.textContent).toBe('Uses a<b> well');
+        expect(r.querySelector('b')).toBeNull();
+        expect(r.querySelector('.msg')!.textContent).toBe('Mutable default history=[] and x style');
+    });
+});
+
+describe('alerts, stale banner and dimming', () => {
+    const kinds = {
+        'no-key': ['No API key set', 'Open options'],
+        auth: ['API key rejected', 'Open options'],
+        'bad-model': ['Model settings not accepted', 'Open options'],
+        'rate-limit': ['Provider rate limit reached', 'Retry'],
+        network: ['Couldn\'t reach the provider', 'Retry'],
+        incomplete: ['The review was cut off', 'Retry'],
+        'bad-output': ['The model returned an unusable review', 'Retry'],
+        refusal: ['The model declined to review', null],
+        'too-large': ['Code too long to review', null],
+    } as const;
+
+    it('renders a boxed alert with a headline per kind, the provider text and one action', () => {
+        for (const [kind, [headline, action]] of Object.entries(kinds)) {
+            const r = root();
+            render(r, mk({status: 'error', error: {kind: kind as keyof typeof kinds, message: 'provider says no'}}), {onAnalyze() {}, onOpenOptions() {}});
+            const alert = r.querySelector('.alert')!;
+            expect(alert.querySelector('.alert-title')!.textContent).toBe(headline);
+            expect(alert.querySelector('.alert-detail')!.textContent).toBe('provider says no');
+            render(r, mk({status: 'error', error: {kind: kind as keyof typeof kinds, message: `${headline}. Do something.`}}));
+            expect(r.querySelector(':scope .alert-detail')).toBeNull();
+            expect([...alert.querySelectorAll('button')].map(b => b.textContent)).toEqual(action === null ? [] : [action]);
+        }
+    });
+
+    it('Open options and Retry call their handlers', () => {
+        const r = root();
+        const calls: string[] = [];
+        const options = {
+            onAnalyze() {
+                calls.push('analyze');
+            },
+            onOpenOptions() {
+                calls.push('options');
+            },
+        };
+        render(r, mk({status: 'error', error: {kind: 'no-key', message: 'm'}}), options);
+        r.querySelector<HTMLButtonElement>(':scope .alert button')!.click();
+        render(r, mk({status: 'error', error: {kind: 'network', message: 'm'}}), options);
+        r.querySelector<HTMLButtonElement>(':scope .alert button')!.click();
+        expect(calls).toEqual(['options', 'analyze']);
+    });
+
+    it('says the review shown is the previous one, and dims it', () => {
+        const r = root();
+        render(r, mk({status: 'error', review, error: {kind: 'network', message: 'm'}}));
+        expect(r.querySelector(':scope .alert .alert-note')!.textContent).toMatch(/^Showing the previous review/u);
+        expect(r.querySelector('.review')!.classList.contains('dimmed')).toBe(true);
+        render(r, mk({status: 'error', error: {kind: 'network', message: 'm'}}));
+        expect(r.querySelector('.alert-note')).toBeNull();
+    });
+
+    it('the stale banner has a Re-analyze button when idle, and the stale review is dimmed', () => {
+        const snapshot = {
+            code: '', language: 'js', versionId: 5, capturedAt: 0,
+        };
+        const r = root();
+        let analyzed = 0;
+        const options = {
+            onAnalyze() {
+                analyzed++;
+            },
+        };
+        render(r, mk({review, snapshot, stale: true}), options);
+        const button = r.querySelector<HTMLButtonElement>(':scope .stale button')!;
+        expect(button.textContent).toBe('Re-analyze');
+        button.click();
+        expect(analyzed).toBe(1);
+        expect(r.querySelector('.review')!.classList.contains('dimmed')).toBe(true);
+        render(r, mk({
+            status: 'analyzing', review, snapshot, stale: true, progress: {
+                phase: 'sending', reached: ['sending'], phaseStartedAt: 0, startedAt: 0,
+            },
+        }), options);
+        expect(r.querySelector(':scope .stale button')).toBeNull();
+        expect(r.querySelector('.review')!.classList.contains('dimmed')).toBe(true);
+        render(r, mk({review, snapshot}), options);
+        expect(r.querySelector('.review')!.classList.contains('dimmed')).toBe(false);
+    });
+
+    it('dims a review while a new analysis runs over it', () => {
+        const r = root();
+        render(r, mk({
+            status: 'analyzing', review, progress: {
+                phase: 'sending', reached: ['sending'], phaseStartedAt: 0, startedAt: 0,
+            },
+        }));
+        expect(r.querySelector('.review')!.classList.contains('dimmed')).toBe(true);
+    });
+});
+
+describe('announcement', () => {
+    it('announces a finished review and a failure, nothing otherwise', () => {
+        expect(announcement(mk({review}))).toBe('Review ready: 4.5 / 6, Solid. 1 error · 1 warning · 1 info · 1 integrity · 1 question');
+        expect(announcement(mk({status: 'error', error: {kind: 'network', message: 'm'}}))).toBe('Review failed: Couldn\'t reach the provider');
+        expect(announcement(mk({status: 'analyzing', review}))).toBe('');
+        expect(announcement(mk({review, stale: true}))).toBe('');
+        expect(announcement(mk())).toBe('');
     });
 });
