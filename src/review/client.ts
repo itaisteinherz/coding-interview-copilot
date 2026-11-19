@@ -1,6 +1,6 @@
 import OpenAI from 'openai';
 import {normalizeScore} from '../shared/score.js';
-import type {Review, Snapshot} from '../shared/types.js';
+import type {Phase, Review, Snapshot} from '../shared/types.js';
 import {SYSTEM_PROMPT, buildUserMessage, type ReviewContext} from './prompt.js';
 import {REVIEW_FORMAT} from './schema.js';
 
@@ -83,10 +83,22 @@ export function mapError(error: unknown): ReviewError {
     return {kind: 'bad-output', message};
 }
 
+function phaseOf(event: {type: string; item?: {type?: string}}): Phase | undefined {
+    if (event.type === 'response.created' || event.type === 'response.in_progress') {
+        return 'started';
+    }
+
+    if (event.type.startsWith('response.reasoning') || (event.type === 'response.output_item.added' && event.item?.type === 'reasoning')) {
+        return 'thinking';
+    }
+
+    return event.type === 'response.output_text.delta' ? 'writing' : undefined;
+}
+
 export async function reviewCode(
     s: Snapshot,
     ctx: ReviewContext,
-    options: {apiKey: string; model: string; baseUrl: string},
+    options: {apiKey: string; model: string; baseUrl: string; onPhase?: (p: Phase) => void},
     client?: OpenAI,
 ): Promise<Review | ReviewError> {
     if (options.apiKey.trim() === '') {
@@ -103,7 +115,8 @@ export async function reviewCode(
     try {
     // Streaming keeps bytes flowing: Chrome kills an MV3 worker whose fetch gets no response for 30 s,
     // and a reasoning model can think that long before the first byte of a non-streamed reply.
-        response = await c.responses.stream({
+        options.onPhase?.('sending');
+        const stream = c.responses.stream({
             model: options.model,
             instructions: SYSTEM_PROMPT,
             input: buildUserMessage(s, ctx),
@@ -112,7 +125,15 @@ export async function reviewCode(
             // eslint-disable-next-line @typescript-eslint/naming-convention -- OpenAI Responses API field name
             max_output_tokens: 16_000,
             store: false,
-        }).finalResponse();
+        });
+        stream.on('event', event => {
+            const phase = phaseOf(event);
+            if (phase !== undefined) {
+                options.onPhase?.(phase);
+            }
+        });
+        response = await stream.finalResponse();
+        options.onPhase?.('checking');
     } catch (error) {
         return mapError(error);
     }

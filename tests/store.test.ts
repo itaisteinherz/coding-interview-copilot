@@ -104,5 +104,46 @@ describe('TabStore', () => {
         expect('requestId' in next && next.ctx.previousQuestions).toEqual(['why?']);
         expect(a.serialize(99)).toBeUndefined();
     });
-});
 
+    it('beginAnalysis clears a stale error and starts progress at sending', () => {
+        const s = new TabStore();
+        s.onSnapshot(1, snap(1));
+        const a = s.beginAnalysis(1, 100) as {requestId: number};
+        s.finishAnalysis(1, a.requestId, {kind: 'no-key', message: 'x'});
+        expect(s.state(1).error?.kind).toBe('no-key');
+        s.beginAnalysis(1, 200);
+        const st = s.state(1);
+        expect(st.error).toBeNull();
+        expect(st.status).toBe('analyzing');
+        expect(st.progress).toEqual({
+            phase: 'sending', reached: ['sending'], phaseStartedAt: 200, startedAt: 200,
+        });
+    });
+
+    it('a skipped begin keeps the old error', () => {
+        const s = new TabStore();
+        s.onSnapshot(1, snap(1));
+        const a = s.beginAnalysis(1) as {requestId: number};
+        s.finishAnalysis(1, a.requestId, {kind: 'no-key', message: 'x'});
+        s.onSnapshot(1, snap(2, '  '));
+        expect(s.beginAnalysis(1)).toEqual({skip: 'empty'});
+        expect(s.state(1).error?.kind).toBe('no-key');
+    });
+
+    it('setPhase advances forward only, for the in-flight request only', () => {
+        const s = new TabStore();
+        s.onSnapshot(1, snap(1));
+        const a = s.beginAnalysis(1, 10) as {requestId: number};
+        expect(s.setPhase(1, a.requestId, 'thinking', 20)).toBe(true);
+        expect(s.setPhase(1, a.requestId, 'started', 30)).toBe(false);
+        expect(s.setPhase(1, a.requestId, 'thinking', 30)).toBe(false);
+        expect(s.setPhase(1, a.requestId + 1, 'writing', 30)).toBe(false);
+        expect(s.setPhase(99, 1, 'writing', 30)).toBe(false);
+        expect(s.state(1).progress).toEqual({
+            phase: 'thinking', reached: ['sending', 'thinking'], phaseStartedAt: 20, startedAt: 10,
+        });
+        s.finishAnalysis(1, a.requestId, review(1));
+        expect(s.setPhase(1, a.requestId, 'writing', 40)).toBe(false);
+        expect(s.state(1).progress).toBeNull();
+    });
+});

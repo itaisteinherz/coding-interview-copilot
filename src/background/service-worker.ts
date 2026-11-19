@@ -39,6 +39,7 @@ export function createBackground(deps: Deps) {
     const clearT = deps.clearTimeout ?? (h => {
         clearTimeout(h as ReturnType<typeof setTimeout>);
     });
+    const now = deps.now ?? Date.now;
     const ports = new Map<number, Set<PortLike>>();
     const timers = new Map<number, unknown>();
 
@@ -117,7 +118,7 @@ export function createBackground(deps: Deps) {
     async function analyze(tabId: number): Promise<void> {
         cancelTimer(tabId);
         await ensureLoaded(tabId);
-        const begun = store.beginAnalysis(tabId);
+        const begun = store.beginAnalysis(tabId, now());
         push(tabId);
         if ('skip' in begun) {
             return;
@@ -128,7 +129,14 @@ export function createBackground(deps: Deps) {
         try {
             const s = await deps.getSettings();
             auto = s;
-            result = await deps.reviewCode(begun.snapshot, begun.ctx, {apiKey: activeApiKey(s), model: s.model, baseUrl: s.baseUrl});
+            result = await deps.reviewCode(begun.snapshot, begun.ctx, {
+                apiKey: activeApiKey(s), model: s.model, baseUrl: s.baseUrl,
+                onPhase(p) {
+                    if (store.setPhase(tabId, begun.requestId, p, now())) {
+                        push(tabId);
+                    }
+                },
+            });
         } catch (error) {
             result = {kind: 'network' as const, message: error instanceof Error ? error.message : String(error)};
         }

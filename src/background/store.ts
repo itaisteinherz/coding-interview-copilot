@@ -1,5 +1,11 @@
 import type {ReviewContext, ReviewError} from '../review/client.js';
-import type {PanelState, Review, Snapshot} from '../shared/types.js';
+import {
+    PHASES,
+    type PanelState,
+    type Phase,
+    type Review,
+    type Snapshot,
+} from '../shared/types.js';
 
 type Tab = {
     snapshot: Snapshot | null;
@@ -9,6 +15,7 @@ type Tab = {
     problem: string;
     startedId: number;
     finishedId: number;
+    progress: PanelState['progress'];
 };
 
 /**
@@ -26,7 +33,7 @@ export class TabStore {
 
     private fresh(): Tab {
         return {
-            snapshot: null, noEditor: false, review: null, error: null, problem: '', startedId: 0, finishedId: 0,
+            snapshot: null, noEditor: false, review: null, error: null, problem: '', startedId: 0, finishedId: 0, progress: null,
         };
     }
 
@@ -76,6 +83,7 @@ export class TabStore {
 
     beginAnalysis(
         tabId: number,
+        now = Date.now(),
     ): {requestId: number; snapshot: Snapshot; ctx: ReviewContext} | {skip: 'empty' | 'no-snapshot'} {
         const t = this.tab(tabId);
         if (!t.snapshot) {
@@ -87,11 +95,30 @@ export class TabStore {
         }
 
         const requestId = ++t.startedId;
+        t.error = null;
+        t.progress = {
+            phase: 'sending', reached: ['sending'], phaseStartedAt: now, startedAt: now,
+        };
         return {
             requestId,
             snapshot: t.snapshot,
             ctx: {problem: t.problem, previousQuestions: t.review?.questions.map(q => q.question) ?? []},
         };
+    }
+
+    /**
+  Advances the in-flight request to a later phase; false for a stale request or a phase not after the current one.
+  */
+    setPhase(tabId: number, requestId: number, phase: Phase, now: number): boolean {
+        const t = this.tabs.get(tabId);
+        if (!t?.progress || requestId !== t.startedId || t.startedId <= t.finishedId || (PHASES.indexOf(phase) <= PHASES.indexOf(t.progress.phase))) {
+            return false;
+        }
+
+        t.progress = {
+            ...t.progress, phase, reached: [...t.progress.reached, phase], phaseStartedAt: now,
+        };
+        return true;
     }
 
     /**
@@ -104,6 +131,7 @@ export class TabStore {
         }
 
         t.finishedId = requestId;
+        t.progress = null;
         if ('kind' in r) {
             t.error = r;
         } else {
@@ -146,7 +174,7 @@ export class TabStore {
             error: t.error,
             stale: t.review !== null && t.snapshot !== null && t.snapshot.versionId !== t.review.reviewedVersionId,
             problem: t.problem,
-            progress: null,
+            progress: status === 'analyzing' ? t.progress : null,
         };
     }
 }
