@@ -14,8 +14,10 @@ import type {
 } from '../shared/types.js';
 import {noop} from '../shared/noop.js';
 import {issueItems} from '../shared/highlights.js';
+import {HISTORY_KEY_PREFIX} from '../history/storage.js';
 import {TabStore, isReviewOf, type PersistedTab} from './store.js';
 import {injectIntoOpenTabs, openPadTabIds, syncContentScripts} from './origins.js';
+import {createHistoryRecorder, type HistoryRecorder} from './history.js';
 
 export type PortLike = {
     postMessage(m: WorkerToPanel): void;
@@ -40,6 +42,8 @@ export type Deps = {
     loadTab?: (tabId: number) => Promise<PersistedTab | undefined>;
     saveTab?: (tabId: number, rec: PersistedTab) => Promise<void>;
     removeTab?: (tabId: number) => Promise<void>;
+    // Local code history (src/background/history.ts); best effort, never blocks the panel.
+    history?: Pick<HistoryRecorder, 'snapshot' | 'review' | 'forgetTab'>;
 };
 
 export function createBackground(deps: Deps) {
@@ -273,10 +277,11 @@ export function createBackground(deps: Deps) {
         push(tabId);
         if (!('kind' in result)) {
             void sendHighlights(tabId);
+            void deps.history?.review(tabId, result, begun.snapshot, begun.ctx.problem).catch(noop);
         }
     }
 
-    async function onRelayMessage(message: RelayMessage, tabId: number): Promise<void> {
+    async function onRelayMessage(message: RelayMessage, tabId: number, padUrl?: string): Promise<void> {
         const gen = removals.get(tabId) ?? 0;
         await ensureLoaded(tabId);
         if ((removals.get(tabId) ?? 0) !== gen) {
@@ -297,6 +302,7 @@ export function createBackground(deps: Deps) {
         }
 
         store.onSnapshot(tabId, message.snapshot);
+        void deps.history?.snapshot(tabId, message.snapshot, {padUrl, problem: store.state(tabId).problem}).catch(noop);
         persist(tabId);
         try {
             const settings = await deps.getSettings();
@@ -464,6 +470,7 @@ export function createBackground(deps: Deps) {
         ports.delete(tabId);
         hoverSeq.delete(tabId);
         store.drop(tabId);
+        deps.history?.forgetTab(tabId);
         void deps.removeProblem?.(tabId)?.catch(noop);
         void deps.removeTab?.(tabId)?.catch(noop);
     }
@@ -477,6 +484,18 @@ export function createBackground(deps: Deps) {
 if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
     const key = (tabId: number) => `problem:${tabId}`;
     const tabKey = (tabId: number) => `tab:${tabId}`;
+    const history = createHistoryRecorder({
+        storage: chrome.storage.local,
+        async isEnabled() {
+            const settings = await getSettings();
+            return settings.recordHistory;
+        },
+        async padUrlOf(tabId) {
+            const tab = await chrome.tabs.get(tabId);
+            return tab.url;
+        },
+    });
+    void history.prune().catch(noop); // Retention: every worker start, and at most daily on write
     const bg = createBackground({
         store: new TabStore(),
         getSettings,
@@ -500,10 +519,11 @@ if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
         },
         saveTab: (tabId, rec) => chrome.storage.session.set({[tabKey(tabId)]: rec}),
         removeTab: tabId => chrome.storage.session.remove(tabKey(tabId)),
+        history,
     });
     chrome.runtime.onMessage.addListener((message: RelayMessage, sender) => {
         if (sender.tab?.id !== undefined) {
-            void bg.onRelayMessage(message, sender.tab.id);
+            void bg.onRelayMessage(message, sender.tab.id, sender.url ?? sender.tab.url);
         }
     });
     chrome.runtime.onConnect.addListener(port => {
@@ -529,7 +549,8 @@ if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
         void sync();
     });
     chrome.storage.onChanged.addListener((changes, area) => {
-        if (area !== 'local') {
+        // History writes (one per recorded snapshot) don't affect content scripts or settings.
+        if (area !== 'local' || Object.keys(changes).every(k => k.startsWith(HISTORY_KEY_PREFIX))) {
             return;
         }
 

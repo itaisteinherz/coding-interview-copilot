@@ -7,6 +7,7 @@ const entries = [
     'src/background/service-worker',
     'src/sidepanel/main',
     'src/options/main',
+    'src/history/main',
 ];
 
 rmSync('dist', {recursive: true, force: true});

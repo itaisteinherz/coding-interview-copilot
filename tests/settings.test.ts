@@ -34,7 +34,7 @@ const effort = async () => {
 describe('settings', () => {
     it('returns defaults when empty', async () => {
         expect(await getSettings()).toEqual({
-            apiKeys: {}, model: 'gpt-6.2-astra', autoAnalyze: false, customOrigins: [], baseUrl: 'https://api.openai.com/v1', highlightInEditor: true, reasoningEffort: 'low',
+            apiKeys: {}, model: 'gpt-6.2-astra', autoAnalyze: false, customOrigins: [], baseUrl: 'https://api.openai.com/v1', highlightInEditor: true, reasoningEffort: 'low', recordHistory: true,
         });
     });
     it('defaults reasoningEffort to low when absent or invalid, keeps saved valid values', async () => {

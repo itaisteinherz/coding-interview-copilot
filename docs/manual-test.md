@@ -115,6 +115,28 @@ Turn off "Highlight in editor" in the extension's options first (the ⚙ Options
 their markings at once. The markings are visible on the interviewer's
 screen, so they are visible to anyone watching a screen share.
 
+## Code history
+
+`node scripts/check-history.mjs [outDir]` (after `npm run build`) drives two headless browsers on a fresh rustpad.io pad
+with the mock provider: the candidate (no extension) types three bursts, the first with a 1.5 s pause inside it; the
+interviewer analyzes after the second and the third burst, then opens the History page with the panel's **History**
+link. It checks: "Record code history" is on by default; one session whose pad URL includes the `#id`; three snapshots
+(the in-burst pause coalesced); both reviews with the panel's scores; timeline order snapshot, snapshot, review,
+snapshot, review; the final snapshot equals the pad text and each review references a stored snapshot; **Export
+Markdown** downloads `interview-<pad>-<date>.md` with three code and two review headings, a longer fence around the
+code that contains ```` ``` ````, and `diff` blocks. It writes `history-light.png`, `history-dark.png`,
+`panel-header.png` and the exported Markdown to `outDir` (default `demo-output/history/`).
+
+Manual checks:
+
+1. With **Record code history** off in the options, type in a pad: no new session appears on the History page (which
+   says recording is off). Turn it back on: the next change is recorded.
+2. Leave the History page open during an interview: new snapshots and reviews appear as they are recorded, and code you
+   expanded stays expanded.
+3. **Delete session** and **Delete all** ask first, then remove the sessions (also from `chrome.storage.local`).
+4. Retention (30 days) and the 2-hour session gap are unit-tested with a fake clock (`tests/history-*.test.ts`); they
+   are not exercised against a real clock.
+
 ## Not covered here (manual checks remaining)
 
 - The real Chrome side panel (action click, docked panel, tab switching with `onActivated`/`onUpdated`) in headed Chrome.

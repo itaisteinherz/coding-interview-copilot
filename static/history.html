@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta content="width=device-width, initial-scale=1" name="viewport">
+        <title>Coding Interview Copilot history</title>
+        <style>
+  :root {
+    --bg: #ffffff; --fg: #1f2328; --muted: #656d76; --border: #d0d7de; --chip: #eaeef2; --hover: #f3f5f7;
+    --error: #cf222e; --warning: #9a6700; --info: #57606a; --integrity: #8250df; --accent: #0969da; --ok: #1a7f37;
+    --add-bg: #dafbe1; --del-bg: #ffebe9; --code-bg: #f6f8fa;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d1117; --fg: #e6edf3; --muted: #8b949e; --border: #30363d; --chip: #21262d; --hover: #161b22;
+      --error: #ff7b72; --warning: #d29922; --info: #9ca3af; --integrity: #bc8cff; --accent: #58a6ff; --ok: #3fb950;
+      --add-bg: #12261e; --del-bg: #2d1517; --code-bg: #161b22;
+    }
+  }
+  body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg); font: 13px/1.45 system-ui, sans-serif; }
+  button { font: inherit; color: inherit; padding: 6px 14px; border: 1px solid var(--border); border-radius: 6px; background: var(--chip); cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button.primary { border-color: var(--accent); }
+  button.danger { color: var(--error); }
+  .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; max-width: 1200px; margin: 0 auto 4px; }
+  h1 { font-size: 18px; margin: 0; }
+  .note, .muted { color: var(--muted); }
+  .note { max-width: 1200px; margin: 0 auto 12px; font-size: 12px; }
+  #status { color: var(--warning); }
+  #status:empty { display: none; }
+  .layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px; max-width: 1200px; margin: 0 auto; }
+  @media (max-width: 760px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+  #sessions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  button.session { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 8px 10px; text-align: left; background: var(--bg); }
+  button.session:hover { background: var(--hover); }
+  button.session[aria-current="true"] { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+  .session .row { display: flex; justify-content: space-between; gap: 8px; }
+  .session .pad { font-weight: 600; overflow-wrap: anywhere; }
+  .session .when, .session .stats { color: var(--muted); font-size: 12px; }
+  .score { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .detail-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+  .detail-head h2 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+  .detail-head p { margin: 2px 0 0; }
+  .url { overflow-wrap: anywhere; font-size: 12px; }
+  .actions { display: flex; gap: 8px; }
+  details.problem { margin: 10px 0; }
+  .pre { white-space: pre-wrap; margin: 6px 0; }
+  .timeline { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; border-left: 2px solid var(--border); padding-left: 12px; }
+  .entry { border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; background: var(--bg); }
+  .entry > summary { cursor: pointer; }
+  .time { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; color: var(--muted); }
+  .tag { margin-left: 6px; padding: 0 6px; border-radius: 10px; background: var(--chip); color: var(--muted); font-size: 11px; }
+  .tag.reviewed { color: var(--accent); }
+  section.review { border-color: var(--accent); }
+  section.review h3 { margin: 2px 0; font-size: 14px; }
+  section.review h4 { margin: 8px 0 2px; font-size: 13px; }
+  section.review p { margin: 2px 0; }
+  section.review ul, section.review ol { margin: 4px 0; padding-left: 20px; }
+  section.review li { margin: 3px 0; }
+  .sev { display: inline-block; padding: 0 6px; border-radius: 10px; background: var(--chip); font-size: 11px; font-weight: 600; }
+  .sev.error { color: var(--error); } .sev.warning { color: var(--warning); } .sev.info { color: var(--info); }
+  pre.code { margin: 8px 0 4px; padding: 6px 0; overflow-x: auto; background: var(--code-bg); border-radius: 6px; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .line { display: flex; min-width: max-content; }
+  .line .no { flex: 0 0 3.5em; padding-right: 8px; text-align: right; color: var(--muted); user-select: none; }
+  .line .mark { flex: 0 0 1.2em; color: var(--muted); user-select: none; }
+  .line .text { white-space: pre; padding-right: 12px; }
+  .line.add { background: var(--add-bg); } .line.add .mark { color: var(--ok); }
+  .line.del { background: var(--del-bg); } .line.del .mark { color: var(--error); }
+  .line.del .text { text-decoration: line-through; text-decoration-color: var(--muted); }
+  .empty { color: var(--muted); }
+        </style>
+    </head>
+    <body>
+        <div class="top">
+            <h1>Interview history</h1>
+            <button
+                id="deleteAll"
+                type="button"
+                class="danger"
+            >Delete all</button>
+        </div>
+        <p class="note">
+            Code snapshots and reviews, per pad. Stored only in this browser; deleted after 30 days.
+            <span id="status"></span>
+        </p>
+        <div class="layout">
+            <nav aria-label="Sessions">
+                <ul id="sessions"></ul>
+            </nav>
+            <main id="detail"></main>
+        </div>
+        <script src="src/history/main.js"></script>
+    </body>
+</html>

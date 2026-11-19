@@ -231,6 +231,7 @@ async function init(): Promise<void> {
     $<HTMLSelectElement>('reasoningEffort').value = s.reasoningEffort;
     bindSettingCheckbox($<HTMLInputElement>('autoAnalyze'), 'autoAnalyze', s, saveSettings);
     bindSettingCheckbox($<HTMLInputElement>('highlightInEditor'), 'highlightInEditor', s, saveSettings);
+    bindSettingCheckbox($<HTMLInputElement>('recordHistory'), 'recordHistory', s, saveSettings);
     $('reasoningEffort').addEventListener('change', () => {
         const v = $<HTMLSelectElement>('reasoningEffort').value as ReasoningEffort;
         if (REASONING_EFFORTS.includes(v)) {
