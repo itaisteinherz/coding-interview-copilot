@@ -1,4 +1,4 @@
-import type {RelayMessage} from '../shared/types.js';
+import type {RelayMessage, RelayRequest} from '../shared/types.js';
 import {claimOnce} from '../shared/once.js';
 import {noop} from '../shared/noop.js';
 import {isBridgeMessage} from './validate.js';
@@ -49,6 +49,10 @@ export function startRelay(win: Window, send: (message: RelayMessage) => Promise
     };
 
     win.addEventListener('message', onMessage);
+    // If the bridge started before this relay (pad already open when the extension was installed
+    // or updated), its first snapshot was missed: ask for the current state.
+    const resync: RelayRequest = {source: 'coding-interview-copilot-relay', type: 'resync'};
+    win.postMessage(resync, win.location.origin);
     return () => {
         win.removeEventListener('message', onMessage);
         release();

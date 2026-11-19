@@ -11,9 +11,27 @@ import {makeModel, makeMonaco} from './fake-monaco.js';
 
 function makeWin(monaco?: unknown) {
     const postMessage = vi.fn();
-    const win = {monaco, postMessage, location: {origin: 'https://rustpad.io'}} as any;
-    return {win, postMessage};
+    const listeners = new Set<(event: any) => void>();
+    const win = {
+        monaco,
+        postMessage,
+        location: {origin: 'https://rustpad.io'},
+        addEventListener: vi.fn((type: string, f: (event: any) => void) => type === 'message' && listeners.add(f)),
+        removeEventListener: vi.fn((type: string, f: (event: any) => void) => type === 'message' && listeners.delete(f)),
+    } as any;
+    // Delivers a window message as the browser would (source/origin set by the sender's window).
+    const deliver = (data: unknown, from: {source?: unknown; origin?: string} = {}) => {
+        for (const f of listeners) {
+            f({data, source: from.source ?? win, origin: from.origin ?? 'https://rustpad.io'});
+        }
+    };
+
+    return {
+        win, postMessage, deliver, listeners,
+    };
 }
+
+const resync = {source: 'coding-interview-copilot-relay', type: 'resync'};
 
 const msgs = (pm: ReturnType<typeof vi.fn>) => pm.mock.calls.map(c => c[0]);
 
@@ -210,6 +228,53 @@ describe('startBridge', () => {
         expect(postMessage.mock.calls[0][1]).toBe('https://rustpad.io');
         vi.advanceTimersByTime(60_000);
         expect(postMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers a relay resync with a fresh snapshot', () => {
+        const a = makeModel('let x', 'typescript');
+        const {win, postMessage, deliver} = makeWin(makeMonaco([a], a).monaco);
+        startBridge(win);
+        postMessage.mockClear();
+        deliver(resync);
+        expect(msgs(postMessage)).toEqual([{
+            source: 'coding-interview-copilot-bridge',
+            type: 'snapshot',
+            snapshot: {
+                code: 'let x', language: 'typescript', versionId: a.getVersionId(), capturedAt: 1000,
+            },
+        }]);
+    });
+
+    it('answers a resync with no-editor once it has given up, and stays quiet while still looking', () => {
+        const {win, postMessage, deliver} = makeWin(undefined);
+        startBridge(win);
+        deliver(resync);
+        expect(postMessage).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(30_000);
+        postMessage.mockClear();
+        deliver(resync);
+        expect(msgs(postMessage)).toEqual([{source: 'coding-interview-copilot-bridge', type: 'no-editor'}]);
+    });
+
+    it('ignores resyncs from other windows, other origins, or with the wrong shape', () => {
+        const a = makeModel('x', 'python');
+        const {win, postMessage, deliver} = makeWin(makeMonaco([a], a).monaco);
+        startBridge(win);
+        postMessage.mockClear();
+        deliver(resync, {source: {}});
+        deliver(resync, {origin: 'https://evil.example'});
+        deliver({...resync, type: 'other'});
+        deliver({source: 'coding-interview-copilot-bridge', type: 'resync'});
+        expect(postMessage).not.toHaveBeenCalled();
+    });
+
+    it('stops listening for resyncs when stopped', () => {
+        const a = makeModel('x', 'python');
+        const {win, listeners} = makeWin(makeMonaco([a], a).monaco);
+        const stop = startBridge(win);
+        expect(listeners.size).toBe(1);
+        stop();
+        expect(listeners.size).toBe(0);
     });
 
     it('never calls a mutator (fake throws MUTATION)', () => {

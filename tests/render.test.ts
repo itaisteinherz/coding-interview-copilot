@@ -86,7 +86,7 @@ describe('render', () => {
         render(r, mk({status: 'empty'}));
         expect(r.textContent).toContain('Nothing to review yet');
         render(r, mk({status: 'no-pad'}));
-        expect(r.textContent).toContain('Open a Rustpad tab');
+        expect(r.textContent).toContain('No Rustpad pad detected in this tab');
         render(r, mk({status: 'no-editor'}));
         expect(r.textContent).toContain('Couldn\'t find the Rustpad editor on this page');
     });
@@ -130,6 +130,15 @@ describe('syncControls', () => {
         syncControls(c, mk({status: 'analyzing'}));
         expect(c.analyze.disabled).toBe(true);
         syncControls(c, mk());
+        expect(c.analyze.disabled).toBe(false);
+    });
+    it('disables analyze when there is no pad or editor to read', () => {
+        const c = controls();
+        syncControls(c, mk({status: 'no-pad'}));
+        expect(c.analyze.disabled).toBe(true);
+        syncControls(c, mk({status: 'no-editor'}));
+        expect(c.analyze.disabled).toBe(true);
+        syncControls(c, mk({status: 'empty'}));
         expect(c.analyze.disabled).toBe(false);
     });
     it('sets problem unless focused', () => {

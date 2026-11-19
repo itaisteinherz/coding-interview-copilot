@@ -20,7 +20,7 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, te
 
 const STATUS_TEXT: Partial<Record<PanelState['status'], string>> = {
     empty: 'Nothing to review yet',
-    'no-pad': 'Open a Rustpad tab',
+    'no-pad': 'No Rustpad pad detected in this tab. Open one on rustpad.io (or an origin added in the options); if it is already open, reload the tab.',
     'no-editor': 'Couldn\'t find the Rustpad editor on this page',
     analyzing: 'Analyzing…',
 };
@@ -114,7 +114,7 @@ export function render(root: HTMLElement, state: PanelState): void {
 export type Controls = {analyze: HTMLButtonElement; problem: HTMLTextAreaElement};
 
 export function syncControls(c: Controls, state: PanelState): void {
-    c.analyze.disabled = state.status === 'analyzing';
+    c.analyze.disabled = ['analyzing', 'no-pad', 'no-editor'].includes(state.status);
     if (c.problem.ownerDocument.activeElement !== c.problem && c.problem.value !== state.problem) {
         c.problem.value = state.problem;
     }

@@ -34,10 +34,7 @@ export type ChromeLike = {
 // eslint-disable-next-line require-unicode-regexp -- with `v`, astral chars become one `_` (not two) and `/i` folds U+212A into `k`
 const idFor = (prefix: string, pattern: string) => `${prefix}-${pattern.replaceAll(/[^0-9a-z]/gi, '_')}`;
 
-/**
-Makes the registered content scripts match exactly the granted custom origins.
-*/
-export async function syncContentScripts(origins: string[], c: ChromeLike): Promise<void> {
+async function grantedPatterns(origins: string[], c: Pick<ChromeLike, 'permissions'>): Promise<Set<string>> {
     const patterns = new Set<string>();
     for (const o of origins) {
         const p = toMatchPattern(o);
@@ -47,6 +44,43 @@ export async function syncContentScripts(origins: string[], c: ChromeLike): Prom
         }
     }
 
+    return patterns;
+}
+
+export type InjectorLike = Pick<ChromeLike, 'permissions'> & {
+    tabs: {query(q: {url: string[]}): Promise<Array<{id?: number}>>};
+    scripting: {executeScript(i: {target: {tabId: number}; files: string[]; world?: 'MAIN'}): Promise<unknown>};
+};
+
+/**
+ Chrome only injects manifest/registered content scripts into pages loaded after install or update,
+ so pads that were already open would stay invisible until reloaded. Inject into them now:
+ relay first (so it is listening), then the MAIN-world bridge. Both are once-guarded.
+ */
+export async function injectIntoOpenTabs(origins: string[], c: InjectorLike): Promise<void> {
+    const url = [...BUILTIN_MATCHES, ...await grantedPatterns(origins, c)];
+    const tabs = await c.tabs.query({url});
+    for (const {id} of tabs) {
+        if (id === undefined) {
+            continue;
+        }
+
+        try {
+            // eslint-disable-next-line no-await-in-loop -- relay must be listening before the bridge posts
+            await c.scripting.executeScript({target: {tabId: id}, files: ['src/content/relay.js']});
+            // eslint-disable-next-line no-await-in-loop -- same tab, after the relay
+            await c.scripting.executeScript({target: {tabId: id}, files: ['src/page/bridge.js'], world: 'MAIN'});
+        } catch {
+            // Discarded, crashed or error-page tabs can't be scripted; they get the scripts on next load.
+        }
+    }
+}
+
+/**
+Makes the registered content scripts match exactly the granted custom origins.
+*/
+export async function syncContentScripts(origins: string[], c: ChromeLike): Promise<void> {
+    const patterns = await grantedPatterns(origins, c);
     const wanted = new Map<string, unknown>();
     for (const p of patterns) {
         wanted.set(idFor('bridge', p), {

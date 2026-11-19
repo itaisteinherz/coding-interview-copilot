@@ -118,3 +118,16 @@ describe('startRelay', () => {
         expect(send).not.toHaveBeenCalled();
     });
 });
+
+describe('relay resync', () => {
+    it('asks the bridge for a fresh snapshot when it starts', () => {
+        const post = vi.spyOn(window, 'postMessage');
+        const stop = startRelay(window, vi.fn());
+        try {
+            expect(post).toHaveBeenCalledWith({source: 'coding-interview-copilot-relay', type: 'resync'}, window.location.origin);
+        } finally {
+            stop();
+            post.mockRestore();
+        }
+    });
+});
