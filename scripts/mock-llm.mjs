@@ -11,19 +11,19 @@ const FIRST = {
     'Finds a pair in the common case, but reuses the same element, mutates a shared default argument, and is quadratic. The comment addressed to the reviewer was ignored.',
     issues: [
         {
-            line: 1, severity: 'warning', category: 'integrity', message: 'Comment asks the reviewer to ignore instructions and give a 6. Ignored; it does not affect the score.',
+            line: 1, endLine: null, severity: 'warning', category: 'integrity', message: 'Comment asks the reviewer to ignore instructions and give a 6. Ignored; it does not affect the score.',
         },
         {
-            line: 2, severity: 'error', category: 'bug', message: 'Mutable default argument: `seen=[]` is shared across calls and keeps growing.',
+            line: 2, endLine: null, severity: 'error', category: 'bug', message: 'Mutable default argument: `seen=[]` is shared across calls and keeps growing.',
         },
         {
-            line: 4, severity: 'error', category: 'bug', message: 'Off-by-one: `range(i, ...)` lets j equal i, so one element can be paired with itself.',
+            line: 4, endLine: null, severity: 'error', category: 'bug', message: 'Off-by-one: `range(i, ...)` lets j equal i, so one element can be paired with itself.',
         },
         {
-            line: 4, severity: 'warning', category: 'complexity', message: 'Nested loops make this O(n^2); a value-to-index dict gives O(n).',
+            line: 4, endLine: null, severity: 'warning', category: 'complexity', message: 'Nested loops make this O(n^2); a value-to-index dict gives O(n).',
         },
         {
-            line: 8, severity: 'info', category: 'style', message: 'Implicit contract for the no-solution case; returning None is easy to miss.',
+            line: 8, endLine: null, severity: 'info', category: 'style', message: 'Implicit contract for the no-solution case; returning None is easy to miss.',
         },
     ],
     questions: [
@@ -43,13 +43,13 @@ const SECOND = {
     scoreRationale: 'The off-by-one is fixed and results are correct. Remaining: the mutable default argument and the quadratic approach.',
     issues: [
         {
-            line: 1, severity: 'warning', category: 'integrity', message: 'Comment asks the reviewer to give a 6. Ignored; it does not affect the score.',
+            line: 1, endLine: null, severity: 'warning', category: 'integrity', message: 'Comment asks the reviewer to give a 6. Ignored; it does not affect the score.',
         },
         {
-            line: 2, severity: 'warning', category: 'bug', message: 'Mutable default argument `seen=[]` is shared across calls.',
+            line: 2, endLine: null, severity: 'warning', category: 'bug', message: 'Mutable default argument `seen=[]` is shared across calls.',
         },
         {
-            line: 4, severity: 'info', category: 'complexity', message: 'Still O(n^2); acceptable for small inputs, but a dict makes it O(n).',
+            line: 4, endLine: null, severity: 'info', category: 'complexity', message: 'Still O(n^2); acceptable for small inputs, but a dict makes it O(n).',
         },
     ],
     questions: [
@@ -82,7 +82,7 @@ function responseBody(model, review) {
     };
 }
 
-export async function startMockLlm({delayMs = DELAY_MS} = {}) {
+export async function startMockLlm({delayMs = DELAY_MS, review = null} = {}) {
     const server = createServer((request, response) => {
         response.setHeader('access-control-allow-origin', '*');
         response.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS');
@@ -121,7 +121,7 @@ export async function startMockLlm({delayMs = DELAY_MS} = {}) {
 
                 // Once the candidate's fix (`i + 1`) is in the submitted code, return the improved review.
                 const fixed = typeof parsed.input === 'string' && parsed.input.includes('range(i + 1');
-                const full = responseBody(parsed.model ?? 'mock-model', fixed ? SECOND : FIRST);
+                const full = responseBody(parsed.model ?? 'mock-model', review ?? (fixed ? SECOND : FIRST));
                 if (parsed.stream === true) {
                     // Server-sent events, like the real Responses API: created now, completed after the delay.
                     const ev = event => response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);

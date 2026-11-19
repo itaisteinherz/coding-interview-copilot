@@ -1,0 +1,323 @@
+// End-to-end privacy check against the real rustpad.io (needs network; not a CI step).
+// One headless Chromium with the extension, two tabs on one fresh pad: the candidate types, the interviewer's tab is
+// the one the extension marks. Proves: markings exist only in the interviewer's editor, and applying + revealing them
+// sends nothing to Rustpad (no frames, no CursorData), leaves the selection alone and never changes the pad text.
+// Prereqs: `npm run build`. Usage: node scripts/check-privacy.mjs. Exit code 1 on any failed assertion.
+import {existsSync, mkdtempSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import puppeteer from 'puppeteer-core';
+import {startMockLlm} from './mock-llm.mjs';
+
+/* global chrome -- only referenced inside page.evaluate callbacks, which run in an extension page */
+
+const dist = path.resolve('dist');
+if (!existsSync(path.join(dist, 'manifest.json'))) {
+    throw new Error('dist/ is missing: run `npm run build` first');
+}
+
+const SHOT_DIR = process.env.CHECK_SHOT_DIR ?? tmpdir();
+const sleep = ms => new Promise(r => {
+    setTimeout(r, ms);
+});
+const checks = [];
+const check = (name, ok, detail = '') => {
+    checks.push({name, ok: Boolean(ok), detail});
+    console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`);
+};
+
+const CODE = [
+    'def two_sum(nums, target):',
+    '    seen = {}',
+    '    for i in range(len(nums)):',
+    '        for j in range(i, len(nums)):',
+    '            if nums[i] + nums[j] == target:',
+    '                return [i, j]',
+    '    return None',
+];
+const EDIT = '  # done'; // Typed onto line 6 while the review is running, so the issue on line 6 must be dropped.
+const EXPECTED_AFTER = CODE.map((l, n) => (n === 5 ? l + EDIT : l)).join('\n');
+const issue = (line, endLine, kind, message) => {
+    const [severity, category] = kind;
+    return {
+        line, endLine, severity, category, message,
+    };
+};
+
+const REVIEW = {
+    score: 3,
+    scoreRationale: 'Mock review for the privacy check.',
+    issues: [
+        issue(2, null, ['info', 'style'], 'Single line issue on line 2.'),
+        issue(4, 5, ['error', 'bug'], 'Multi-line range, lines 4 to 5.'),
+        issue(6, null, ['warning', 'bug'], 'Line the candidate edits during the review; must be dropped.'),
+        issue(7, null, ['info', 'style'], 'Single line issue on line 7.'),
+    ],
+    questions: [],
+};
+const EXPECTED_LINES = [[2, 2], [4, 5], [7, 7]];
+
+const profile = mkdtempSync(path.join(tmpdir(), 'check-privacy-'));
+let mock = null;
+let browser = null;
+const cleanup = async () => {
+    await browser?.close().catch(() => {});
+    await mock?.close().catch(() => {});
+    rmSync(profile, {recursive: true, force: true});
+};
+
+for (const sig of ['SIGINT', 'SIGTERM']) {
+    process.on(sig, () => {
+        void cleanup().finally(() => process.exit(130));
+    });
+}
+
+const decorationsOf = page => page.evaluate(() => {
+    const m = window.monaco.editor.getModels()[0];
+    return m.getAllDecorations()
+        .filter(d => String(d.options.className ?? '').includes('cic-'))
+        .map(d => [d.range.startLineNumber, d.range.endLineNumber]);
+});
+const textOf = page => page.evaluate(() => window.monaco.editor.getModels()[0].getValue());
+const selectionOf = page => page.evaluate(() => {
+    const s = window.monaco.editor.getEditors()[0].getSelection();
+    return [s.selectionStartLineNumber, s.selectionStartColumn, s.positionLineNumber, s.positionColumn];
+});
+
+const result = {};
+let fatal = null;
+try {
+    mock = await startMockLlm({delayMs: 8000, review: REVIEW});
+    browser = await puppeteer.launch({
+        executablePath: '/usr/bin/chromium',
+        headless: 'new',
+        pipe: true,
+        enableExtensions: true,
+        userDataDir: profile,
+        defaultViewport: null,
+        args: ['--no-sandbox'],
+    });
+    const id = await browser.installExtension(dist);
+    await browser.waitForTarget(t => t.type() === 'service_worker' && t.url().startsWith(`chrome-extension://${id}/`), {timeout: 15_000});
+
+    const setup = await browser.newPage();
+    await setup.goto(`chrome-extension://${id}/options.html`);
+    await setup.evaluate(
+        s => chrome.storage.local.set({settings: s}),
+        {
+            apiKeys: {[new URL(mock.baseUrl).origin]: 'mock-key'}, baseUrl: mock.baseUrl, model: 'mock-model', autoAnalyze: false, highlightInEditor: true,
+        },
+    );
+
+    const pad = `https://rustpad.io/#cic-privacy-${Date.now()}`;
+    const tabIds = async () => setup.evaluate(async url => {
+        const tabs = await chrome.tabs.query({});
+        return tabs.filter(t => t.url?.startsWith(url)).map(t => t.id);
+    }, pad);
+    const open = async () => {
+        const p = await browser.newPage();
+        await p.setViewport({width: 1100, height: 900});
+        await p.goto(pad, {waitUntil: 'networkidle2', timeout: 60_000});
+        await p.waitForSelector('.monaco-editor', {timeout: 30_000});
+        return p;
+    };
+
+    const candidate = await open();
+    const before = new Set(await tabIds());
+    const interviewer = await open();
+    const after = await tabIds();
+    const interviewerTab = after.find(t => !before.has(t));
+    check('found the interviewer tab id', Boolean(interviewerTab), String(interviewerTab));
+
+    // Candidate types the code (its own edits; the interviewer tab never types).
+    await candidate.bringToFront();
+    await candidate.click('.monaco-editor .view-lines');
+    const clearAutoIndent = async () => {
+        for (let g = 0; g < 20; g++) {
+            const col = await candidate.evaluate(() => window.monaco.editor.getEditors()[0].getPosition().column);
+            if (col <= 1) {
+                return;
+            }
+
+            await candidate.keyboard.press('Backspace');
+        }
+    };
+
+    for (const [n, line] of CODE.entries()) {
+        await candidate.keyboard.type(line, {delay: 25});
+        if (!(n < CODE.length - 1)) {
+            continue;
+        }
+
+        await candidate.keyboard.press('Escape');
+        await candidate.keyboard.press('Enter');
+        await clearAutoIndent();
+    }
+
+    await sleep(2500);
+    const typed = CODE.join('\n');
+    check('candidate model has the typed code', await textOf(candidate) === typed);
+    await interviewer.bringToFront();
+    await interviewer.waitForFunction(t => window.monaco.editor.getModels()[0].getValue() === t, {timeout: 15_000}, typed);
+    check('interviewer received the candidate text', true);
+
+    // Record the interviewer tab's outgoing WebSocket frames.
+    const frames = [];
+    const cdp = await interviewer.createCDPSession();
+    await cdp.send('Network.enable');
+    cdp.on('Network.webSocketFrameSent', event => {
+        frames.push({t: Date.now(), data: String(event.response.payloadData).slice(0, 200)});
+    });
+
+    const panel = await browser.newPage();
+    await panel.setViewport({width: 460, height: 900});
+    await panel.goto(`chrome-extension://${id}/sidepanel.html?tab=${interviewerTab}`);
+    await sleep(1500);
+    await panel.evaluate(() => {
+        const root = document.documentElement;
+        root.dataset.phases = '[]';
+        root.dataset.sawProgress = 'no';
+        new MutationObserver(() => {
+            const ol = document.querySelector('ol.progress');
+            if (ol) {
+                root.dataset.sawProgress = 'yes';
+            }
+
+            const current = ol?.querySelector('li.current')?.firstChild?.textContent;
+            const phases = JSON.parse(root.dataset.phases);
+            if (!current || phases.at(-1) === current) {
+                return;
+            }
+
+            phases.push(current);
+            root.dataset.phases = JSON.stringify(phases);
+        }).observe(document.body, {
+            subtree: true, childList: true, characterData: true, attributes: true,
+        });
+    });
+    await panel.type('#problem', 'Return indices of two numbers adding to target.');
+    await sleep(1500);
+
+    const selBefore = await selectionOf(interviewer);
+    const scrollBefore = await interviewer.evaluate(() => window.monaco.editor.getEditors()[0].getScrollTop());
+    await sleep(2000); // Let any Rustpad-own traffic settle before the window starts.
+    const framesBeforeAnalyze = frames.length;
+    await panel.click('#analyze');
+    await panel.waitForSelector('ol.progress', {timeout: 10_000});
+
+    // The candidate edits line 6 while the review is in flight.
+    await candidate.bringToFront();
+    await candidate.keyboard.down('Control');
+    await candidate.keyboard.press('Home');
+    await candidate.keyboard.up('Control');
+    for (let i = 0; i < 5; i++) {
+        await candidate.keyboard.press('ArrowDown');
+    }
+
+    await candidate.keyboard.press('End');
+    await candidate.keyboard.type(EDIT, {delay: 40});
+    await sleep(1000);
+
+    // Wait for the interviewer's markings, remembering the last moment before they existed.
+    let windowStart = Date.now();
+    let applied = [];
+    const deadline = Date.now() + 30_000;
+    while (applied.length === 0 && Date.now() < deadline) {
+        windowStart = Date.now();
+        applied = await decorationsOf(interviewer);
+        if (applied.length === 0) {
+            await sleep(50);
+        }
+    }
+
+    await panel.waitForFunction(() => !document.querySelector('ol.progress') && document.querySelector('.score'), {timeout: 15_000});
+    const progress = await panel.evaluate(() => ({
+        phases: JSON.parse(document.documentElement.dataset.phases),
+        sawProgress: document.documentElement.dataset.sawProgress === 'yes',
+    }));
+    check('(f) stepper appeared, reached "Checking result", then cleared', progress.sawProgress && progress.phases.includes('Checking result'), progress.phases.join(' > '));
+
+    // Reveal: click the multi-line issue row in the pinned panel.
+    await panel.bringToFront();
+    const rows = await panel.$$('.issue[role="button"]');
+    let hasClicked = false;
+    for (const row of rows) {
+        const label = await row.evaluate(r => r.querySelector('.line')?.textContent ?? '');
+        if (!label.includes('L4')) {
+            continue;
+        }
+
+        await row.click();
+        hasClicked = true;
+    }
+
+    await interviewer.bringToFront();
+    check('markings appeared on the interviewer', applied.length > 0, `${applied.length} decorations`);
+    check('clicked the L4-5 issue row', hasClicked, `${rows.length} clickable rows`);
+    await sleep(2000);
+    const windowEnd = Date.now();
+
+    const inWindow = frames.filter(f => f.t >= windowStart && f.t <= windowEnd);
+    const decos = await decorationsOf(interviewer);
+    const sortKey = ([a, b]) => (a * 1000) + b;
+    const sorted = [...decos].sort((a, b) => sortKey(a) - sortKey(b));
+    check('(a) interviewer decorations are on the mapped lines (edited line 6 dropped)', JSON.stringify(sorted) === JSON.stringify(EXPECTED_LINES), JSON.stringify(sorted));
+    check('(a) line 6 (edited during the review) has no marking', sorted.every(([a, b]) => a > 6 || b < 6));
+
+    await candidate.bringToFront();
+    const candDecos = await decorationsOf(candidate);
+    const candDom = await candidate.evaluate(() => ({
+        marks: document.querySelectorAll('.cic-line, .cic-bar').length,
+        style: Boolean(document.querySelector('#cic-highlight-style')),
+    }));
+    check('(b) candidate model has no cic- decorations', candDecos.length === 0, JSON.stringify(candDecos));
+    check('(b) candidate DOM has no .cic-line/.cic-bar', candDom.marks === 0, JSON.stringify(candDom));
+
+    check('(c) no frames at all sent between highlights applied and after reveal', inWindow.length === 0, `${inWindow.length} frames in ${windowEnd - windowStart} ms`);
+    check('(c) no CursorData frame in the window', inWindow.every(f => !f.data.includes('CursorData')));
+    const selAfter = await selectionOf(interviewer);
+    check('(d) interviewer selection unchanged by apply + reveal', JSON.stringify(selBefore) === JSON.stringify(selAfter), `${JSON.stringify(selBefore)} -> ${JSON.stringify(selAfter)}`);
+    const scrollAfter = await interviewer.evaluate(() => window.monaco.editor.getEditors()[0].getScrollTop());
+    const textA = await textOf(interviewer);
+    const textB = await textOf(candidate);
+    check('(e) pad text is exactly what the candidate typed, on both tabs', textA === EXPECTED_AFTER && textB === EXPECTED_AFTER);
+
+    // Control (after the window): moving the interviewer's cursor must be broadcast, proving the recorder can see frames.
+    const controlFrom = frames.length;
+    await interviewer.evaluate(() => window.monaco.editor.getEditors()[0].setPosition({lineNumber: 1, column: 1}));
+    await sleep(1500);
+    const control = frames.slice(controlFrom);
+    check('(control) the recorder sees a CursorData frame when the cursor moves', control.some(f => f.data.includes('CursorData')), `${control.length} frames`);
+
+    await interviewer.bringToFront();
+    await interviewer.screenshot({path: path.join(SHOT_DIR, 'highlights-e2e.png')});
+    await candidate.bringToFront();
+    await candidate.screenshot({path: path.join(SHOT_DIR, 'candidate-e2e.png')});
+
+    Object.assign(result, {
+        pad,
+        phases: progress.phases,
+        interviewerDecorations: sorted,
+        candidateDecorations: candDecos,
+        candidateDom: candDom,
+        controlFrames: control.length,
+        framesTotal: frames.length,
+        framesSinceAnalyzeStarted: frames.length - framesBeforeAnalyze,
+        framesInWindow: inWindow.length,
+        windowMs: windowEnd - windowStart,
+        sampleFrames: frames.slice(-5).map(f => f.data.slice(0, 80)),
+        selection: {before: selBefore, after: selAfter},
+        scrollTop: {before: scrollBefore, after: scrollAfter},
+    });
+} catch (error) {
+    fatal = error;
+    console.error('FATAL', String(error?.message ?? error).slice(0, 500));
+} finally {
+    await cleanup();
+}
+
+const failed = checks.filter(c => !c.ok);
+console.log(JSON.stringify({
+    ok: !fatal && failed.length === 0, failed: failed.map(c => c.name), fatal: fatal ? String(fatal.message) : null, ...result,
+}, null, 2));
+process.exit(!fatal && failed.length === 0 ? 0 : 1);

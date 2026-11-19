@@ -66,6 +66,40 @@ ALL CHECKS PASSED
 The mock run covers the extension, bridge, relay, worker, panel and the Responses API client against a fake provider.
 It does not exercise a real model; run live mode for that.
 
+## Highlights & privacy
+
+The extension marks review issues in the interviewer's own editor with local Monaco decorations (`cic-` classes) and
+can scroll the interviewer's view to an issue. The promise: the candidate never sees any of it, and Rustpad receives
+no traffic caused by the extension.
+
+### Automated check
+
+```bash
+npm run build && node scripts/check-privacy.mjs
+```
+
+It needs network access to rustpad.io and `/usr/bin/chromium`, so it is not a CI step. One headless Chromium with the
+extension opens two tabs on a fresh pad (`#cic-privacy-<timestamp>`): the candidate types, the interviewer is marked.
+A mock provider (`scripts/mock-llm.mjs`, 8 s delay) returns single-line and multi-line issues, and the candidate edits
+one issue's line while the review is running. It asserts: (a) decorations on the mapped lines and none on the edited
+line, (b) no decorations or `.cic-line`/`.cic-bar` in the candidate, (c) zero WebSocket frames (and no `CursorData`)
+from the interviewer between "highlights applied" and "after reveal", plus a control that a cursor move does send
+`CursorData`, (d) selection unchanged by the reveal, (e) pad text unchanged, (f) the progress stepper reached
+"Checking result" and cleared. It prints a JSON summary and exits non-zero on failure. Set `CHECK_SHOT_DIR` to choose
+where the two screenshots (`highlights-e2e.png`, `candidate-e2e.png`) go (default: the temp dir).
+
+### Manual two-browser check
+
+1. Open one pad in two different browsers or profiles; the interviewer's has the extension loaded and Highlights on.
+2. Type code with a few bugs in the candidate's browser, then run Analyze in the interviewer's side panel.
+3. Interviewer: marked lines and a bar next to the line numbers appear; clicking an issue scrolls to it.
+4. Candidate: no marking, no extra cursor or selection, text unchanged; the user list still shows two users.
+
+### Before sharing your own screen
+
+Turn the "Highlight in editor" toggle in the side panel off first. The markings are visible on the interviewer's
+screen, so they are visible to anyone watching a screen share.
+
 ## Not covered here (manual checks remaining)
 
 - The real Chrome side panel (action click, docked panel, tab switching with `onActivated`/`onUpdated`) in headed Chrome.
