@@ -81,11 +81,13 @@ npm run build && node scripts/check-privacy.mjs
 It needs network access to rustpad.io and `/usr/bin/chromium`, so it is not a CI step. One headless Chromium with the
 extension opens two tabs on a fresh pad (`#cic-privacy-<timestamp>`): the candidate types, the interviewer is marked.
 A mock provider (`scripts/mock-llm.mjs`, 8 s delay) returns single-line and multi-line issues, and the candidate edits
-one issue's line while the review is running. It asserts: (a) decorations on the mapped lines and none on the edited
-line, (b) no decorations or `.cic-line`/`.cic-bar` in the candidate, (c) zero WebSocket frames (and no `CursorData`)
-from the interviewer between "highlights applied" and "after reveal", plus a control that a cursor move does send
-`CursorData`, (d) selection unchanged by the reveal, (e) pad text unchanged, (f) the progress stepper reached
-"Checking result" and cleared. It prints a JSON summary and exits non-zero on failure. Set `CHECK_SHOT_DIR` to choose
+one issue's line while the review is running. Before the measured window the interviewer is given a non-default
+selection (a word on line 2). It asserts: (a) decorations on the mapped lines and none on the edited line, (b) no
+decorations, no `.cic-line`/`.cic-bar` and no `#cic-highlight-style` in the candidate (and that the interviewer does
+have the style element), (c) zero WebSocket frames (and no `CursorData`) from the interviewer between "highlights
+applied" and "after reveal", plus a control that a cursor move does send `CursorData`, (d) the interviewer's selection
+unchanged and its editor not focused by apply + reveal, (e) pad text unchanged, (f) the progress stepper reached
+"Checking result" and cleared; and that the click-to-jump actually scrolled the issue into view. It prints a JSON summary and exits non-zero on failure. Set `CHECK_SHOT_DIR` to choose
 where the two screenshots (`highlights-e2e.png`, `candidate-e2e.png`) go (default: the temp dir).
 
 ### Manual two-browser check
@@ -105,8 +107,10 @@ screen, so they are visible to anyone watching a screen share.
 - The real Chrome side panel (action click, docked panel, tab switching with `onActivated`/`onUpdated`) in headed Chrome.
   The demo uses the `?tab=` pinned page instead.
 - Brave: load `dist/` and repeat the run.
-- Candidate-side visual check that no cursor, selection or user-list entry appears for the interviewer's extension
-  (the user-list count is asserted; cursors and selections are not).
+- Candidate-side visual check that no extra cursor, selection or user-list entry appears. The automated check covers
+  the protocol side (no frames at all, so no `CursorData`, leave the interviewer's tab while highlights are applied and
+  revealed; the interviewer's own selection and focus are unchanged), and the demo run asserts the user-list count,
+  but nothing inspects the cursors and selections the candidate's Rustpad UI draws.
 - Switching the pad language in Rustpad's dropdown after the first snapshot (Review Focus 3): the demo switches the
   language once, before typing, so a mid-session switch still needs a manual look.
 - A real provider's behaviour (rate limits, refusals, slow reasoning models) beyond the live-mode run.
