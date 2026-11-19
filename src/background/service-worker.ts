@@ -275,10 +275,12 @@ export function createBackground(deps: Deps) {
         persist(tabId);
         considerAuto(tabId); // Changes that arrived mid-flight
         push(tabId);
-        if (!('kind' in result)) {
-            void sendHighlights(tabId);
-            void deps.history?.review(tabId, result, begun.snapshot, begun.ctx.problem).catch(noop);
+        if ('kind' in result) {
+            return;
         }
+
+        void sendHighlights(tabId);
+        void deps.history?.review(tabId, result, begun.snapshot, begun.ctx.problem).catch(noop);
     }
 
     async function onRelayMessage(message: RelayMessage, tabId: number, padUrl?: string): Promise<void> {
