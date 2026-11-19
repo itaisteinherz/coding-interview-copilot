@@ -182,6 +182,26 @@ describe('PanelConnection', () => {
         expect(s.intervals.size).toBe(1);
     });
 
+    it('send reports whether the message reached a live port', async () => {
+        const s = setup();
+        expect(s.conn.send({kind: 'set-highlights', enabled: false})).toBe(false); // Not connected yet
+        const a = s.conn.connect();
+        s.queries[0].resolve(1);
+        await a;
+        expect(s.conn.send({kind: 'set-highlights', enabled: false})).toBe(true);
+        expect(s.ports[0].sent.at(-1)).toEqual({kind: 'set-highlights', enabled: false});
+        s.ports[0].fireDisconnect();
+        expect(s.conn.send({kind: 'set-highlights', enabled: true})).toBe(false);
+        s.fire(500);
+        s.queries[1].resolve(1);
+        await tick();
+        s.ports[1].postMessage = () => {
+            throw new Error('Attempting to use a disconnected port object');
+        };
+
+        expect(s.conn.send({kind: 'set-highlights', enabled: true})).toBe(false);
+    });
+
     it('shows no-pad when the active tab has no id', async () => {
         const s = setup();
         const a = s.conn.connect();
