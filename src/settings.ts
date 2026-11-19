@@ -18,7 +18,7 @@ export type Settings = {
 // Any OpenAI-compatible Responses API works; these presets just fill baseUrl + model in the options page.
 export const PROVIDER_PRESETS = {
     openai: {label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-6.2-astra'},
-    together: {label: 'Together AI', baseUrl: 'https://api.together.ai/v1', model: 'zai-org/GLM-5.3'},
+    together: {label: 'Together AI', baseUrl: 'https://api.together.ai/v1', model: 'zai-org/GLM-5.3-Flash'},
 } as const;
 
 export const DEFAULT_SETTINGS: Settings = {

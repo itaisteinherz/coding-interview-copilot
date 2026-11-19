@@ -17,7 +17,7 @@ npm run build
 # Mock mode (default): a local fake Responses API (scripts/mock-llm.mjs), no network key needed.
 node scripts/demo.mjs
 
-# Live mode: Together AI, base URL https://api.together.ai/v1, model zai-org/GLM-5.3 (override with DEMO_MODEL),
+# Live mode: Together AI, base URL https://api.together.ai/v1, model zai-org/GLM-5.3-Flash (override with DEMO_MODEL),
 # reasoning effort "low". The key is read from the environment only; it is never printed, never passed in argv,
 # never rendered (the options page is not recorded), and the temporary browser profiles are deleted at the end.
 TOGETHER_API_KEY=... node scripts/demo.mjs

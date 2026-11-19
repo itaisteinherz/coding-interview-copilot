@@ -354,7 +354,7 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
     });
 }
 
-const modelName = isLive ? (process.env.DEMO_MODEL || 'zai-org/GLM-5.3') : 'mock-glm';
+const modelName = isLive ? (process.env.DEMO_MODEL || 'zai-org/GLM-5.3-Flash') : 'mock-glm';
 
 /**
 Clicks Analyze and waits for the review (or an error). The wait in between is marked for speed-up in the video.
