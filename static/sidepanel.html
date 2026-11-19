@@ -40,6 +40,17 @@
   ul.questions { padding-left: 18px; }
   ul.questions li { margin: 8px 0; }
   .q { font-weight: 600; }
+  ol.progress { list-style: none; margin: 4px 0; padding: 0; }
+  ol.progress li { padding: 1px 0 1px 20px; position: relative; color: var(--muted); }
+  ol.progress li::before { content: "○"; position: absolute; left: 3px; }
+  ol.progress li.done { color: var(--fg); }
+  ol.progress li.done::before { content: "✓"; color: var(--accent); }
+  ol.progress li.skipped { opacity: 0.5; text-decoration: line-through; }
+  ol.progress li.skipped::before { content: "–"; }
+  ol.progress li.current { color: var(--fg); font-weight: 600; }
+  ol.progress li.current::before { content: ""; left: 3px; top: 5px; width: 8px; height: 8px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.9s linear infinite; }
+  .elapsed { margin-left: 6px; font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
+  @keyframes spin { to { transform: rotate(360deg); } }
   details p { margin: 4px 0; color: var(--muted); }
         </style>
     </head>

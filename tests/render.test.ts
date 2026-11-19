@@ -165,4 +165,45 @@ describe('syncControls', () => {
         render(r, mk({review: {...review, issues: [legacy]}}));
         expect(r.querySelector('.line')?.textContent).toBe('L9');
     });
+
+    describe('progress stepper', () => {
+        const prog = (phase: 'sending' | 'started' | 'thinking' | 'writing' | 'checking', reached: Array<'sending' | 'started' | 'thinking' | 'writing' | 'checking'>) =>
+            mk({
+                status: 'analyzing', progress: {
+                    phase, reached, phaseStartedAt: 1000, startedAt: 500,
+                },
+            });
+
+        it('marks done, current and pending phases with elapsed seconds', () => {
+            const r = root();
+            render(r, prog('writing', ['sending', 'started', 'thinking', 'writing']), {now: 4500});
+            const items = [...r.querySelectorAll(':scope > ol.progress > li')];
+            expect(items).toHaveLength(5);
+            expect(items.map(li => li.className)).toEqual(['done', 'done', 'done', 'current', '']);
+            expect(items.map(li => li.firstChild?.textContent)).toEqual([
+                'Sending code', 'Model started', 'Thinking', 'Writing review', 'Checking result',
+            ]);
+            expect(items[3].querySelector(':scope > span.elapsed')?.textContent).toBe('3s');
+            expect(r.querySelectorAll(':scope span.elapsed')).toHaveLength(1);
+        });
+
+        it('marks unreached earlier phases as skipped', () => {
+            const r = root();
+            render(r, prog('writing', ['sending', 'started', 'writing']), {now: 4500});
+            expect([...r.querySelectorAll(':scope > ol.progress > li')].map(li => li.className)).toEqual(['done', 'done', 'skipped', 'current', '']);
+        });
+
+        it('is idempotent and has no stepper otherwise', () => {
+            const r = root();
+            const s = prog('sending', ['sending']);
+            render(r, s, {now: 2000});
+            const first = r.innerHTML;
+            render(r, s, {now: 2000});
+            expect(r.innerHTML).toBe(first);
+            render(r, mk({review}));
+            expect(r.querySelector(':scope > ol.progress')).toBeNull();
+            render(r, mk({status: 'analyzing'}));
+            expect(r.querySelector(':scope > ol.progress')).toBeNull();
+        });
+    });
 });
