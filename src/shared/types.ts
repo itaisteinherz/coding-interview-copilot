@@ -53,6 +53,11 @@ export type PanelState = {
     review: Review | null;
     error: ReviewError | null;
     stale: boolean;
+    /**
+    Set by the worker: Auto-analyze is on and will review the changed code by itself (pending or running), so the panel
+    needs no Re-analyze prompt. False when auto is off or the current code already failed (retried on the next change).
+    */
+    autoUpdating?: boolean;
     problem: string;
     /**
     Summed over this tab's successful reviews; null until one reports usage.

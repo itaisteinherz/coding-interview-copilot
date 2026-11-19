@@ -95,6 +95,29 @@ describe('startBridge', () => {
         expect(postMessage).toHaveBeenCalledTimes(1);
     });
 
+    it('posts at least every 2 s while the candidate types without pausing', () => {
+        const a = makeModel('a');
+        const {win, postMessage} = makeWin(makeMonaco([a], a).monaco);
+        startBridge(win);
+        postMessage.mockClear();
+        const at: number[] = [];
+        postMessage.mockImplementation(() => {
+            at.push(Date.now() - 1000);
+        });
+        for (let i = 0; i < 50; i++) { // A keystroke every 200 ms for 10 s
+            a._edit(`a${i}`);
+            vi.advanceTimersByTime(200);
+        }
+
+        expect(at).toEqual([2000, 4000, 6000, 8000, 10_000]);
+        expect(msgs(postMessage).at(-1).snapshot.code).toBe('a49');
+        vi.advanceTimersByTime(750);
+        expect(at).toEqual([2000, 4000, 6000, 8000, 10_000]); // The last edit (a49) was already posted at 10 s
+        a._edit('b');
+        vi.advanceTimersByTime(750);
+        expect(at.at(-1)).toBe(11_500);
+    });
+
     it('honors debounceMs', () => {
         const a = makeModel('a');
         const {win, postMessage} = makeWin(makeMonaco([a], a).monaco);

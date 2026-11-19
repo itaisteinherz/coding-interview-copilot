@@ -35,6 +35,14 @@ const noUsage = (): Usage => ({
     input: 0, cached: 0, output: 0, reasoning: 0,
 });
 
+/**
+True when `r` is a review of the code in `s`: the same version, or the same text under a newer version (e.g. an edit undone).
+A review persisted before reviewedCode existed only matches by version.
+*/
+export function isReviewOf(r: Review, s: Snapshot): boolean {
+    return r.reviewedVersionId === s.versionId || (typeof r.reviewedCode === 'string' && r.reviewedCode === s.code);
+}
+
 export class TabStore {
     private readonly tabs = new Map<number, Tab>();
 
@@ -195,7 +203,7 @@ export class TabStore {
             snapshot: t.snapshot,
             review: t.review,
             error: t.error,
-            stale: t.review !== null && t.snapshot !== null && t.snapshot.versionId !== t.review.reviewedVersionId,
+            stale: t.review !== null && t.snapshot !== null && !isReviewOf(t.review, t.snapshot),
             problem: t.problem,
             totalUsage: Object.values(t.totalUsage).some(n => n > 0) ? {...t.totalUsage} : null,
             progress: status === 'analyzing' ? t.progress : null,

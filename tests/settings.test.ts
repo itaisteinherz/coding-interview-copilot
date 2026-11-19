@@ -34,7 +34,7 @@ const effort = async () => {
 describe('settings', () => {
     it('returns defaults when empty', async () => {
         expect(await getSettings()).toEqual({
-            apiKeys: {}, model: 'gpt-6.2-astra', autoAnalyze: false, autoIdleMs: 20_000, customOrigins: [], baseUrl: 'https://api.openai.com/v1', highlightInEditor: true, reasoningEffort: 'low',
+            apiKeys: {}, model: 'gpt-6.2-astra', autoAnalyze: false, customOrigins: [], baseUrl: 'https://api.openai.com/v1', highlightInEditor: true, reasoningEffort: 'low',
         });
     });
     it('defaults reasoningEffort to low when absent or invalid, keeps saved valid values', async () => {
@@ -74,6 +74,14 @@ describe('settings', () => {
         expect('apiKey' in s).toBe(false);
         await saveSettings({autoAnalyze: true});
         expect(((await chrome.storage.local.get('settings')) as any).settings.apiKey).toBeUndefined();
+    });
+    it('drops the retired autoIdleMs (old 20 s idle wait) from stored settings and keeps autoAnalyze', async () => {
+        await chrome.storage.local.set({settings: {autoAnalyze: true, autoIdleMs: 20_000}});
+        const s = await getSettings();
+        expect(s.autoAnalyze).toBe(true);
+        expect('autoIdleMs' in s).toBe(false);
+        await saveSettings({model: 'm'});
+        expect('autoIdleMs' in ((await chrome.storage.local.get('settings')) as any).settings).toBe(false);
     });
     it('exposes provider presets', () => {
         expect(PROVIDER_PRESETS.openai).toMatchObject({baseUrl: 'https://api.openai.com/v1', model: 'gpt-6.2-astra'});
