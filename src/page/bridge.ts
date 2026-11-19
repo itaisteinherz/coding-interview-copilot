@@ -1,20 +1,73 @@
-import type {BridgeMessage, RelayRequest} from '../shared/types.js';
+import type {BridgeMessage, HighlightItem} from '../shared/types.js';
+import {isLineNumber, sanitizeHighlightItems} from '../shared/highlights.js';
+import {makeLineMapper} from '../shared/line-map.js';
 import {claimOnce} from '../shared/once.js';
 import {noop} from '../shared/noop.js';
 import {
     findActiveModel,
+    type DecorationLike,
+    type DecorationsCollectionLike,
     type Disposable,
     type EditorLike,
     type ModelLike,
     type MonacoLike,
 } from './find-model.js';
+import {ensureStyle} from './style.js';
 
 const POLL_MS = 1000;
 const POLL_LIMIT_MS = 30_000;
 
+type Highlights = {reviewedCode: string; items: HighlightItem[]};
+
 /**
- Read-only bridge (MAIN world). Observes Monaco via getters and listeners and
- posts snapshots to the content script. Returns a function that stops it.
+Hover text is Markdown: backslash-escape ASCII punctuation and entity-encode `&`, `<`, `>`
+so issue text renders literally and never as HTML or links.
+*/
+function escapeHover(text: string): string {
+    return text
+        .replaceAll(/[!"#$%'()*+,\-./:;=?@[\\\]^_`{|}~]/gu, String.raw`\$&`)
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;');
+}
+
+/**
+Whole-line decorations for `items`, mapped from the reviewed code onto `model`'s live text.
+Items on changed lines are dropped; ranges are clamped to the model's line count.
+*/
+function toDecorations({reviewedCode, items}: Highlights, model: ModelLike): DecorationLike[] {
+    const map = makeLineMapper(reviewedCode, model.getValue());
+    const lineCount = model.getLineCount();
+    const decorations: DecorationLike[] = [];
+    for (const item of items) {
+        const range = map(item.start, item.end);
+        if (!range || range.start > lineCount) {
+            continue;
+        }
+
+        const kind = item.category === 'integrity' ? 'integrity' : item.severity;
+        decorations.push({
+            range: {
+                startLineNumber: range.start, startColumn: 1, endLineNumber: Math.min(range.end, lineCount), endColumn: 1,
+            },
+            options: {
+                isWholeLine: true,
+                className: `cic-line cic-${kind}`,
+                linesDecorationsClassName: `cic-bar cic-${kind}`,
+                hoverMessage: {value: escapeHover(item.message), isTrusted: false},
+            },
+        });
+    }
+
+    return decorations;
+}
+
+/**
+ Page bridge (MAIN world). Observes Monaco via getters and listeners and posts
+ snapshots to the content script. Its only additions to the page are local
+ decorations (decorations API) and one <style>; it may scroll the viewer
+ (reveal). It never touches text, cursor, selection, focus or options.
+ Returns a function that stops it.
  */
 export function startBridge(
     win: Window & {monaco?: MonacoLike},
@@ -37,6 +90,8 @@ export function startBridge(
     let reattachTimer: ReturnType<typeof setTimeout> | undefined;
     let pollTimer: ReturnType<typeof setInterval> | undefined;
     let hasGivenUp = false;
+    let lastHighlights: Highlights | null = null;
+    let decorations: {editor: EditorLike; collection: DecorationsCollectionLike} | null = null;
 
     const post = (message: BridgeMessage) => {
         win.postMessage(message, origin);
@@ -79,6 +134,30 @@ export function startBridge(
         modelSubs = [];
     };
 
+    const shownIn = (m: ModelLike) => monaco?.editor.getEditors().find(ed => ed.getModel() === m);
+
+    // (Re)maps the last highlights from scratch onto the tracked model, in the editor showing it.
+    function applyHighlights(): void {
+        if (!lastHighlights || !model || model.isDisposed()) {
+            return;
+        }
+
+        const editor = shownIn(model);
+        const decs = editor ? toDecorations(lastHighlights, model) : [];
+        if (!editor || decs.length === 0) {
+            decorations?.collection.clear();
+            return;
+        }
+
+        if (decorations?.editor !== editor) {
+            decorations?.collection.clear();
+            decorations = {editor, collection: editor.createDecorationsCollection()};
+        }
+
+        ensureStyle(win.document);
+        decorations.collection.set(decs);
+    }
+
     function watchEditors(m: MonacoLike): void {
         for (const ed of m.editor.getEditors()) {
             if (!editorSubs.has(ed)) {
@@ -95,6 +174,11 @@ export function startBridge(
         watchEditors(monaco);
         const next = findActiveModel(monaco);
         if (next === model && (!next?.isDisposed())) {
+            // Same model, but now in a different editor: decorations are per editor.
+            if (next && lastHighlights && shownIn(next) !== decorations?.editor) {
+                applyHighlights();
+            }
+
             return;
         }
 
@@ -112,6 +196,7 @@ export function startBridge(
         ];
         clearInterval(pollTimer);
         postSnapshot();
+        applyHighlights();
     }
 
     const connect = (m: MonacoLike) => {
@@ -122,16 +207,60 @@ export function startBridge(
 
     // A relay injected after this bridge started (extension installed/updated with the pad open)
     // asks for the current state. Read-only: it only re-posts what the bridge already reports.
-    const onMessage = (event: MessageEvent) => {
-        const data = event.data as Partial<RelayRequest> | null;
-        if (event.source !== win || event.origin !== origin || data?.source !== 'coding-interview-copilot-relay' || data.type !== 'resync') {
-            return;
-        }
-
+    const onResync = () => {
         if (model && !model.isDisposed()) {
             postSnapshot();
         } else if (hasGivenUp) {
             post({source: 'coding-interview-copilot-bridge', type: 'no-editor'});
+        }
+    };
+
+    // Untrusted page input: validated, capped and truncated before use.
+    const onHighlights = (data: Record<string, unknown>) => {
+        const items = sanitizeHighlightItems(data.items);
+        if (!items || typeof data.reviewedCode !== 'string') {
+            return;
+        }
+
+        lastHighlights = {reviewedCode: data.reviewedCode, items};
+        applyHighlights();
+    };
+
+    // Scrolls the interviewer's view only (no cursor, selection or focus change).
+    const onReveal = ({start, end}: Record<string, unknown>) => {
+        if (!model || model.isDisposed() || !isLineNumber(start) || !isLineNumber(end) || end < start) {
+            return;
+        }
+
+        const lineCount = model.getLineCount();
+        shownIn(model)?.revealLinesInCenterIfOutsideViewport(Math.min(start, lineCount), Math.min(end, lineCount));
+    };
+
+    const onMessage = (event: MessageEvent) => {
+        const data = event.data as Record<string, unknown> | null | undefined;
+        if (event.source !== win || event.origin !== origin || data?.source !== 'coding-interview-copilot-relay') {
+            return;
+        }
+
+        switch (data.type) {
+            case 'resync': {
+                onResync();
+
+                break;
+            }
+
+            case 'highlights': {
+                onHighlights(data);
+
+                break;
+            }
+
+            case 'reveal': {
+                onReveal(data);
+
+                break;
+            }
+        // No default
         }
     };
 
@@ -150,6 +279,9 @@ export function startBridge(
         clearTimeout(debounceTimer);
         clearTimeout(reattachTimer);
         clearInterval(pollTimer);
+        decorations?.collection.clear();
+        decorations = null;
+        lastHighlights = null;
         release();
     };
 
