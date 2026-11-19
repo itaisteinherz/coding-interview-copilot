@@ -5,6 +5,7 @@ import {
     type Phase,
     type Review,
     type Snapshot,
+    type Usage,
 } from '../shared/types.js';
 
 type Tab = {
@@ -16,6 +17,7 @@ type Tab = {
     startedId: number;
     finishedId: number;
     progress: PanelState['progress'];
+    totalUsage: Usage;
 };
 
 /**
@@ -26,14 +28,19 @@ export type PersistedTab = {
     noEditor: boolean;
     review: Review | null;
     error: ReviewError | null;
+    totalUsage?: Usage;
 };
+
+const noUsage = (): Usage => ({
+    input: 0, cached: 0, output: 0, reasoning: 0,
+});
 
 export class TabStore {
     private readonly tabs = new Map<number, Tab>();
 
     private fresh(): Tab {
         return {
-            snapshot: null, noEditor: false, review: null, error: null, problem: '', startedId: 0, finishedId: 0, progress: null,
+            snapshot: null, noEditor: false, review: null, error: null, problem: '', startedId: 0, finishedId: 0, progress: null, totalUsage: noUsage(),
         };
     }
 
@@ -50,7 +57,7 @@ export class TabStore {
     serialize(tabId: number): PersistedTab | undefined {
         const t = this.tabs.get(tabId);
         return t && {
-            snapshot: t.snapshot, noEditor: t.noEditor, review: t.review, error: t.error,
+            snapshot: t.snapshot, noEditor: t.noEditor, review: t.review, error: t.error, totalUsage: t.totalUsage,
         };
     }
 
@@ -63,7 +70,7 @@ export class TabStore {
         }
 
         this.tabs.set(tabId, {
-            ...this.fresh(), snapshot: rec.snapshot, noEditor: rec.noEditor, review: rec.review, error: rec.error,
+            ...this.fresh(), snapshot: rec.snapshot, noEditor: rec.noEditor, review: rec.review, error: rec.error, totalUsage: {...noUsage(), ...rec.totalUsage},
         });
     }
 
@@ -143,6 +150,15 @@ export class TabStore {
             t.error = r;
         } else {
             t.review = r;
+            if (r.usage) {
+                t.totalUsage = {
+                    input: t.totalUsage.input + r.usage.input,
+                    cached: t.totalUsage.cached + r.usage.cached,
+                    output: t.totalUsage.output + r.usage.output,
+                    reasoning: t.totalUsage.reasoning + r.usage.reasoning,
+                };
+            }
+
             t.error = null;
         }
 
@@ -181,6 +197,7 @@ export class TabStore {
             error: t.error,
             stale: t.review !== null && t.snapshot !== null && t.snapshot.versionId !== t.review.reviewedVersionId,
             problem: t.problem,
+            totalUsage: Object.values(t.totalUsage).some(n => n > 0) ? {...t.totalUsage} : null,
             progress: status === 'analyzing' ? t.progress : null,
         };
     }

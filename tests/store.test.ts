@@ -10,6 +10,48 @@ const review = (v: number, qs: string[] = ['why?']): Review => ({
     questions: qs.map(question => ({question, why: '', lines: []})),
 });
 
+const u = (input: number, output: number) => ({
+    input, cached: 1, output, reasoning: 2,
+});
+
+describe('TabStore usage', () => {
+    it('sums usage over successful reviews, ignores errors, null before any', () => {
+        const s = new TabStore();
+        s.onSnapshot(1, snap(1));
+        expect(s.state(1).totalUsage).toBeNull();
+        const a = s.beginAnalysis(1) as {requestId: number};
+        s.finishAnalysis(1, a.requestId, {...review(1), usage: u(10, 20)});
+        const b = s.beginAnalysis(1) as {requestId: number};
+        s.finishAnalysis(1, b.requestId, {kind: 'network', message: 'x'});
+        const c = s.beginAnalysis(1) as {requestId: number};
+        s.finishAnalysis(1, c.requestId, {...review(1), usage: u(5, 7)});
+        const d = s.beginAnalysis(1) as {requestId: number};
+        s.finishAnalysis(1, d.requestId, review(1));
+        expect(s.state(1).totalUsage).toEqual({
+            input: 15, cached: 2, output: 27, reasoning: 4,
+        });
+    });
+
+    it('persists, hydrates, and treats old records as zero', () => {
+        const a = new TabStore();
+        a.onSnapshot(1, snap(1));
+        const x = a.beginAnalysis(1) as {requestId: number};
+        a.finishAnalysis(1, x.requestId, {...review(1), usage: u(10, 20)});
+        const rec = structuredClone(a.serialize(1))!;
+        const b = new TabStore();
+        b.hydrate(1, rec);
+        expect(b.state(1).totalUsage).toEqual(u(10, 20));
+        const {totalUsage, ...old} = rec;
+        const c = new TabStore();
+        c.hydrate(2, old);
+        expect(c.state(2).totalUsage).toBeNull();
+        c.onSnapshot(2, snap(1));
+        const y = c.beginAnalysis(2) as {requestId: number};
+        c.finishAnalysis(2, y.requestId, {...review(1), usage: u(1, 1)});
+        expect(c.state(2).totalUsage).toEqual(u(1, 1));
+    });
+});
+
 describe('TabStore', () => {
     it('status no-pad, then no-editor, then ready', () => {
         const s = new TabStore();

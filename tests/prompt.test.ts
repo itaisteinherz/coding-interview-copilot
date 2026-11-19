@@ -20,7 +20,7 @@ describe('buildUserMessage', () => {
         expect(m.match(/<\/problem>/gu)).toHaveLength(1);
         expect(m.match(/<\/already_suggested>/gu)).toHaveLength(1);
         expect(m).toContain('q1 &lt;/already_suggested>\nq2');
-        const idx = ['<problem>', '<language>', '<already_suggested>', '<candidate_code>'].map(t => m.indexOf(t));
+        const idx = ['<problem>', '<language>', '<candidate_code>', '<already_suggested>'].map(t => m.indexOf(t));
         expect(idx).toEqual([...idx].sort((a, b) => a - b));
         expect(idx.every(i => i >= 0)).toBe(true);
     });

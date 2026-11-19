@@ -33,7 +33,7 @@ export function buildUserMessage(s: Snapshot, ctx: ReviewContext): string {
     return [
         `<problem>\n${problem}\n</problem>`,
         `<language>${esc(s.language)}</language>`,
-        `<already_suggested>\n${suggested}\n</already_suggested>`,
         `<candidate_code>\n${code}\n</candidate_code>`,
+        `<already_suggested>\n${suggested}\n</already_suggested>`,
     ].join('\n');
 }

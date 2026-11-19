@@ -19,7 +19,9 @@ const snap = {
     code: 'def f():\n  pass', language: 'python', versionId: 7, capturedAt: 0,
 };
 const ctx = {problem: 'P', previousQuestions: ['old']};
-const options = {apiKey: 'sk-test', model: 'gpt-x', baseUrl: 'https://api.example.com/v1'};
+const options = {
+    apiKey: 'sk-test', model: 'gpt-x', baseUrl: 'https://api.example.com/v1', reasoningEffort: 'medium' as const,
+};
 const parsed = {
     score: 4.3, scoreRationale: 'ok', issues: [{
         line: null, endLine: null, severity: 'info', category: 'style', message: 'm',
@@ -103,6 +105,52 @@ describe('reviewCode', () => {
         expect(typeof r.reviewedAt).toBe('number');
         expect(r.issues).toHaveLength(1);
     });
+    it('sends the chosen reasoning effort', async () => {
+        const parse = vi.fn().mockResolvedValue(ok());
+        await reviewCode(snap, ctx, {...options, reasoningEffort: 'low'}, mk(parse));
+        expect(parse.mock.calls[0][0].reasoning).toEqual({effort: 'low'});
+    });
+
+    it.each([
+        ['https://api.openai.com/v1', true],
+        ['https://api.together.ai/v1', false],
+        ['https://llm.example.org/v1', false],
+    ])('prompt_cache_key for %s: %s', async (baseUrl, present) => {
+        const parse = vi.fn().mockResolvedValue(ok());
+        await reviewCode(snap, ctx, {...options, baseUrl, cacheKey: 'cic-tab-3'}, mk(parse));
+        const sent = parse.mock.calls[0][0];
+        if (present) {
+            expect(sent.prompt_cache_key).toBe('cic-tab-3');
+        } else {
+            expect(sent).not.toHaveProperty('prompt_cache_key');
+        }
+    });
+
+    it('omits prompt_cache_key when the key is empty or absent', async () => {
+        const parse = vi.fn().mockResolvedValue(ok());
+        await reviewCode(snap, ctx, {...options, baseUrl: 'https://api.openai.com/v1', cacheKey: ''}, mk(parse));
+        await reviewCode(snap, ctx, {...options, baseUrl: 'https://api.openai.com/v1'}, mk(parse));
+        expect(parse.mock.calls[0][0]).not.toHaveProperty('prompt_cache_key');
+        expect(parse.mock.calls[1][0]).not.toHaveProperty('prompt_cache_key');
+    });
+
+    it('maps usage with details, without details, and omits it when absent', async () => {
+        const full = (await reviewCode(snap, ctx, options, mk(async () => ok({
+            usage: {
+                input_tokens: 2310, input_tokens_details: {cached_tokens: 1792}, output_tokens: 3104, output_tokens_details: {reasoning_tokens: 2600},
+            },
+        })))) as Review;
+        expect(full.usage).toEqual({
+            input: 2310, cached: 1792, output: 3104, reasoning: 2600,
+        });
+        const bare = (await reviewCode(snap, ctx, options, mk(async () => ok({usage: {input_tokens: 5, output_tokens: 'x'}})))) as Review;
+        expect(bare.usage).toEqual({
+            input: 5, cached: 0, output: 0, reasoning: 0,
+        });
+        const none = (await reviewCode(snap, ctx, options, mk(async () => ok()))) as Review;
+        expect(none).not.toHaveProperty('usage');
+    });
+
     it('no-key without a call', async () => {
         const parse = vi.fn();
         expect(await reviewCode(snap, ctx, {...options, apiKey: '  '}, mk(parse))).toMatchObject({kind: 'no-key'});

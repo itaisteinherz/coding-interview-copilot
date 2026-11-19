@@ -5,6 +5,7 @@ import {
     type Phase,
     type Review,
     type Severity,
+    type Usage,
 } from '../shared/types.js';
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -114,9 +115,27 @@ function renderIssues(issues: Issue[], onReveal?: RenderOptions['onReveal']): HT
     return wrap;
 }
 
-function renderReview(review: Review, onReveal?: RenderOptions['onReveal']): HTMLElement {
+const number_ = (n: number) => n.toLocaleString('en-US');
+
+function usageText(usage: Usage, total: Usage | null): string {
+    const part = (n: number, label: string, extra: number, extraLabel: string) =>
+        `${number_(n)} ${label}${extra > 0 ? ` (${number_(extra)} ${extraLabel})` : ''}`;
+    let text = `Tokens: ${part(usage.input, 'in', usage.cached, 'cached')} · ${part(usage.output, 'out', usage.reasoning, 'reasoning')}`;
+    if (total && (['input', 'cached', 'output', 'reasoning'] as const).some(k => total[k] !== usage[k])) {
+        text += ` · Session: ${number_(total.input)} in · ${number_(total.output)} out`;
+    }
+
+    return text;
+}
+
+function renderReview(review: Review, totalUsage: Usage | null, onReveal?: RenderOptions['onReveal']): HTMLElement {
     const wrap = element('div', 'review');
-    wrap.append(element('div', 'score', `${review.score} / 6`), element('p', 'rationale', review.scoreRationale));
+    wrap.append(element('div', 'score', `${review.score} / 6`));
+    if (review.usage) {
+        wrap.append(element('div', 'meta usage', usageText(review.usage, totalUsage)));
+    }
+
+    wrap.append(element('p', 'rationale', review.scoreRationale));
     wrap.append(
         element('div', 'meta', `${review.servedBy} · v${review.reviewedVersionId} · ${new Date(review.reviewedAt).toLocaleTimeString()}`),
     );
@@ -165,7 +184,7 @@ export function render(root: HTMLElement, state: PanelState, options: RenderOpti
     }
 
     if (state.review) {
-        nodes.push(renderReview(state.review, options.onReveal));
+        nodes.push(renderReview(state.review, state.totalUsage, options.onReveal));
     }
 
     root.replaceChildren(...nodes);

@@ -6,6 +6,8 @@ import {
     getSettings,
     originOf,
     saveSettings,
+    REASONING_EFFORTS,
+    type ReasoningEffort,
 } from '../settings.js';
 import {OTHER_MODEL, buildModelOptions} from './models.js';
 
@@ -218,6 +220,13 @@ async function init(): Promise<void> {
     $<HTMLInputElement>('apiKey').value = activeApiKey(s);
     $<HTMLInputElement>('baseUrl').value = s.baseUrl;
     $<HTMLSelectElement>('provider').value = presetFor(s.baseUrl);
+    $<HTMLSelectElement>('reasoningEffort').value = s.reasoningEffort;
+    $('reasoningEffort').addEventListener('change', () => {
+        const v = $<HTMLSelectElement>('reasoningEffort').value as ReasoningEffort;
+        if (REASONING_EFFORTS.includes(v)) {
+            void saveSettings({reasoningEffort: v});
+        }
+    });
 
     $('apiKey').addEventListener('blur', () => {
         void saveKeyFromForm().then(async () => refreshModels());

@@ -13,7 +13,7 @@ const result = $('result');
 const pinned = pinnedTabId(location.search);
 
 const NO_PAD: PanelState = {
-    status: 'no-pad', snapshot: null, review: null, error: null, stale: false, problem: '', progress: null,
+    status: 'no-pad', snapshot: null, review: null, error: null, stale: false, problem: '', progress: null, totalUsage: null,
 };
 
 let latest: PanelState = NO_PAD;

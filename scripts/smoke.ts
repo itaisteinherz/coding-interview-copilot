@@ -14,7 +14,9 @@ const r = await reviewCode(
         code, language: 'python', versionId: 1, capturedAt: Date.now(),
     },
     {problem: 'Two Sum: return indices of two numbers adding to target.', previousQuestions: []},
-    {apiKey, model: process.env.OPENAI_MODEL ?? 'gpt-6.2-astra', baseUrl: process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1'},
+    {
+        apiKey, model: process.env.OPENAI_MODEL ?? 'gpt-6.2-astra', baseUrl: process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1', reasoningEffort: 'medium',
+    },
 );
 console.log(JSON.stringify(r, null, 2));
 if ('kind' in r) {

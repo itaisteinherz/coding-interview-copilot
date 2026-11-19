@@ -1,3 +1,6 @@
+export type ReasoningEffort = 'low' | 'medium' | 'high';
+export const REASONING_EFFORTS: readonly ReasoningEffort[] = ['low', 'medium', 'high'];
+
 export type Settings = {
     /**
   API keys by base-URL origin, so a key is only ever sent to the host it was entered for.
@@ -9,6 +12,7 @@ export type Settings = {
     customOrigins: string[];
     baseUrl: string;
     highlightInEditor: boolean;
+    reasoningEffort: ReasoningEffort;
 };
 
 // Any OpenAI-compatible Responses API works; these presets just fill baseUrl + model in the options page.
@@ -25,6 +29,7 @@ export const DEFAULT_SETTINGS: Settings = {
     customOrigins: [],
     baseUrl: PROVIDER_PRESETS.openai.baseUrl,
     highlightInEditor: true,
+    reasoningEffort: 'medium',
 };
 
 const KEY = 'settings';
@@ -45,6 +50,10 @@ export async function getSettings(): Promise<Settings> {
     const got = await chrome.storage.local.get(KEY);
     const {apiKey: legacy, ...stored} = (got[KEY] as (Partial<Settings> & {apiKey?: string}) | undefined) ?? {};
     const s: Settings = {...DEFAULT_SETTINGS, ...stored, apiKeys: {...stored.apiKeys}};
+    if (!REASONING_EFFORTS.includes(s.reasoningEffort)) {
+        s.reasoningEffort = 'medium';
+    }
+
     // Legacy single key: it was entered for whichever provider was stored, so bind it to that origin.
     const trimmedLegacy = legacy?.trim() ?? '';
     if (legacy !== undefined && trimmedLegacy !== '') {

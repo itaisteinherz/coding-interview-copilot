@@ -5,6 +5,7 @@ export type Severity = 'error' | 'warning' | 'info';
 export type IssueCategory = 'syntax' | 'bug' | 'smell' | 'complexity' | 'style' | 'integrity';
 export type Issue = {line: number | null; endLine: number | null; severity: Severity; category: IssueCategory; message: string};
 export type Question = {question: string; why: string; lines: number[]};
+export type Usage = {input: number; cached: number; output: number; reasoning: number};
 export type Review = {
     score: number;
     scoreRationale: string;
@@ -14,6 +15,7 @@ export type Review = {
     reviewedVersionId: number;
     reviewedAt: number;
     servedBy: string;
+    usage?: Usage;
 };
 export type BridgeMessage =
     | {source: 'coding-interview-copilot-bridge'; type: 'snapshot'; snapshot: Snapshot}
@@ -44,6 +46,10 @@ export type PanelState = {
     error: ReviewError | null;
     stale: boolean;
     problem: string;
+    /**
+    Summed over this tab's successful reviews; null until one reports usage.
+    */
+    totalUsage: Usage | null;
     /**
     Null unless analyzing; `reached` lists every phase accepted so far, in order.
     */
