@@ -379,6 +379,34 @@ describe('provider error pages', () => {
         }
     });
 
+    it('reviewCode tells the user to change the reasoning effort when the model rejects it', async () => {
+        // Together's real answer for DeepSeek-V4.1-Flash with effort "medium".
+        const detail = 'Failed to apply chat template: DeepSeek V4.1 reasoning_effort must be low, high, xhigh, max, or an integer within [1, 100]; got "medium"';
+        const f = stubFetch(() => Response.json({
+            error: {
+                message: detail, type: 'invalid_request_error', param: null, code: null,
+            },
+        }, {status: 400}));
+        try {
+            const r = (await reviewCode(snap, ctx, {...together, model: 'deepseek-ai/DeepSeek-V4.1-Flash'})) as ReviewError;
+            expect(r.kind).toBe('bad-model');
+            expect(r.message).toMatch(/^The model rejected the reasoning effort setting\. Pick another reasoning effort in the extension options\./u);
+            expect(r.message).toContain('got "medium"');
+        } finally {
+            f.restore();
+        }
+    });
+
+    it('reviewCode keeps other 400 errors generic', async () => {
+        const f = stubFetch(() => Response.json({error: {message: 'Input is too long for this model', type: 'invalid_request_error'}}, {status: 400}));
+        try {
+            const r = (await reviewCode(snap, ctx, together)) as ReviewError;
+            expect(r).toEqual({kind: 'network', message: '400 Input is too long for this model'});
+        } finally {
+            f.restore();
+        }
+    });
+
     it('never sends browser cookies to the provider', async () => {
         const f = stubFetch(togetherLike);
         try {
