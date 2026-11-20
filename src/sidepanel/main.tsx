@@ -1,31 +1,22 @@
+import {render as mount} from 'preact';
 import {getSettings} from '../settings.js';
 import type {PanelState} from '../shared/types.js';
 import {renderAsk} from './ask.js';
 import {PanelConnection, pinnedTabId} from './connection.js';
-import {
-    renderHeader,
-    renderStepper,
-    syncAnalyze,
-    tickElapsed,
-} from './header.js';
+import {Header} from './header.js';
 import {HoverSender} from './hover.js';
 import {announcement, render} from './render.js';
 import {renderSetup, syncProblem, type PanelSettings} from './setup.js';
-import {initTabs, renderBadges} from './tabs.js';
+import {TAB_NAMES, TabList, type TabName} from './tabs.js';
 
 const $ = <T extends HTMLElement>(id: string) => document.querySelector<T>(`#${id}`)!;
-const header = {
-    score: $('score'), spark: $('spark'), status: $('status'), scoreLink: $('scoreLink'),
-};
-const analyzeButton = $<HTMLButtonElement>('analyze');
+const top = document.querySelector('header.top')!;
 const problem = $<HTMLTextAreaElement>('problem');
 const problemField = $('problemField');
 const result = $('result');
 const ask = $('ask');
 const setup = $('setup');
 const live = $('live');
-const stepper = $('progress');
-const badges = {review: $('badge-review'), ask: $('badge-ask'), setup: $('badge-setup')};
 
 const pinned = pinnedTabId(location.search);
 
@@ -35,7 +26,6 @@ const NO_PAD: PanelState = {
 
 let latest: PanelState = NO_PAD;
 let settings: PanelSettings | null = null;
-let ticker: ReturnType<typeof setInterval> | undefined;
 
 const analyze = () => {
     conn.send({kind: 'analyze'});
@@ -60,7 +50,41 @@ try {
     // Blocked site data: the selected tab is not remembered
 }
 
-const tabs = initTabs($('tabs'), {storage, key: `cic.panel.tab${pinned === undefined ? '' : `.${pinned}`}`});
+const tabKey = `cic.panel.tab${pinned === undefined ? '' : `.${pinned}`}`;
+let selected: TabName = 'review';
+try {
+    const saved = storage?.getItem(tabKey);
+    selected = TAB_NAMES.find(name => name === saved) ?? 'review';
+} catch {
+    // Fall back to the Review tab
+}
+
+/**
+The header and tab list, and which tab panel shows. Nothing here switches tabs on its own.
+*/
+function renderTop(): void {
+    mount(
+        <>
+            <Header state={latest} onAnalyze={analyze} onOpenHistory={openHistory} onOpenOptions={openOptions}/>
+            <TabList selected={selected} onSelect={select} state={latest}/>
+        </>,
+        top,
+    );
+    for (const name of TAB_NAMES) {
+        $(`panel-${name}`).hidden = name !== selected;
+    }
+}
+
+function select(name: TabName): void {
+    selected = name;
+    try {
+        storage?.setItem(tabKey, name);
+    } catch {
+        // Not remembered; the selection itself still works
+    }
+
+    renderTop();
+}
 
 // Highlights the hovered/focused row's lines in the editor; the worker clears it if this panel goes away.
 const hover = new HoverSender(lines => {
@@ -91,17 +115,15 @@ function show(state: PanelState): void {
         hover.reset();
     }
 
-    renderHeader(header, state);
-    renderStepper(stepper, state);
-    syncAnalyze(analyzeButton, state);
-    renderBadges(badges, state);
+    renderTop();
     render(result, state, {
         ...jump,
         onAnalyze: analyze,
         onOpenOptions: openOptions,
         onOpenHistory: openHistory,
         onShowAsk() {
-            tabs.select('ask', {focus: true});
+            select('ask');
+            $('tab-ask').focus();
         },
     });
     renderAsk(ask, state, {
@@ -115,16 +137,6 @@ function show(state: PanelState): void {
     const said = announcement(state);
     if (live.textContent !== said) {
         live.textContent = said;
-    }
-
-    if (state.status === 'analyzing') {
-        // Ticks touch only the header's elapsed seconds; full renders happen on state pushes.
-        ticker ??= setInterval(() => {
-            tickElapsed(header.status, latest, Date.now());
-        }, 1000);
-    } else if (ticker !== undefined) {
-        clearInterval(ticker);
-        ticker = undefined;
     }
 }
 
@@ -163,13 +175,9 @@ const conn = new PanelConnection({
     },
 });
 
-analyzeButton.addEventListener('click', analyze);
 problem.addEventListener('input', () => {
     conn.setProblem(problem.value);
 });
-$('options').addEventListener('click', openOptions);
-$('history').addEventListener('click', openHistory);
-header.scoreLink.addEventListener('click', openHistory);
 chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && 'settings' in changes) {
         void loadSettings();

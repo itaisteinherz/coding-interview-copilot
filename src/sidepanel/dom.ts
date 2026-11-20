@@ -16,17 +16,6 @@ export function element<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: str
     return node;
 }
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
-
-export function svg(tag: string, attributes: Record<string, string | number>): SVGElement {
-    const node = document.createElementNS(SVG_NS, tag);
-    for (const [name, value] of Object.entries(attributes)) {
-        node.setAttribute(name, String(value));
-    }
-
-    return node;
-}
-
 /**
 Model text with `backtick` spans as <code>; built with DOM nodes only, never parsed as HTML.
 */
