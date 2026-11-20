@@ -1,4 +1,6 @@
 import type {ReviewError} from '../review/client.js';
+import type {ReviewDiff} from './review-diff.js';
+import type {Band} from './score.js';
 
 export type Snapshot = {code: string; language: string; versionId: number; capturedAt: number};
 export type Severity = 'error' | 'warning' | 'info';
@@ -51,6 +53,28 @@ export type RelayRequest =
     | {source: 'coding-interview-copilot-relay'; type: 'hover'; reviewedAt: number; start: null};
 export type RelayMessage = {kind: 'snapshot'; snapshot: Snapshot} | {kind: 'no-editor'} | {kind: 'hello'};
 
+/**
+What the panel's timeline keeps of each review in a tab (the newest one included): enough to draw the sparkline,
+the score change and one line per earlier review, and to match issues and questions without the full review.
+*/
+export type IssueFingerprint = Pick<Issue, 'line' | 'endLine' | 'category' | 'message'>;
+export type TimelineEntry = {
+    /**
+    1 for the tab's first review; keeps counting past the timeline cap.
+    */
+    seq: number;
+    reviewedAt: number;
+    score: number;
+    band: Band;
+    durationMs?: number;
+    issues: IssueFingerprint[];
+    questions: string[];
+    /**
+    Generated locally from the issue diff against the entry before it, e.g. "1 fixed, 1 new".
+    */
+    change: string;
+};
+
 export type PanelState = {
     status: 'no-pad' | 'no-editor' | 'empty' | 'ready' | 'analyzing' | 'error';
     snapshot: Snapshot | null;
@@ -71,6 +95,22 @@ export type PanelState = {
     Null unless analyzing; `reached` lists every phase accepted so far, in order.
     */
     progress: {phase: Phase; reached: Phase[]; phaseStartedAt: number; startedAt: number} | null;
+    /**
+    This tab's reviews, oldest first, the shown review last (capped). Empty before the first review.
+    */
+    timeline: TimelineEntry[];
+    /**
+    The shown review against the one before it; null for a first review.
+    */
+    changes: ReviewDiff | null;
+    /**
+    Questions of the shown review the interviewer ticked as asked (their exact text).
+    */
+    asked: string[];
+    /**
+    The pad's URL as last reported by the tab, to open its session in History.
+    */
+    padUrl: string | null;
 };
 export type PanelToWorker =
     | {kind: 'subscribe'; tabId: number}
@@ -80,5 +120,7 @@ export type PanelToWorker =
     // Panel row under the pointer or keyboard focus; start null clears. Local highlight only, never a scroll.
     | {kind: 'hover'; start: number; end: number}
     | {kind: 'hover'; start: null}
+    // Tick (or untick) one of the shown review's questions as asked.
+    | {kind: 'ask'; question: string; asked: boolean}
     | {kind: 'ping'};
 export type WorkerToPanel = {kind: 'state'; state: PanelState};

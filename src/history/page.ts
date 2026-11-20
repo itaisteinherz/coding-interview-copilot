@@ -29,6 +29,10 @@ export type PageDeps = {
     Session to show first (e.g. from ?session=); else the newest.
     */
     initialId?: string;
+    /**
+    Pad URL whose newest session to show first (the side panel's ?pad=), when no initialId is given.
+    */
+    initialPad?: string;
 };
 
 /**
@@ -58,6 +62,10 @@ export function createHistoryPage(deps: PageDeps) {
         const run = ++renders;
         const index = await loadIndex(deps.storage);
         const metas = sortSessions(Object.values(index));
+        if ((selected === undefined || !Object.hasOwn(index, selected)) && deps.initialPad !== undefined) {
+            selected = metas.find(m => m.padUrl === deps.initialPad)?.id;
+        }
+
         if (selected === undefined || !Object.hasOwn(index, selected)) {
             selected = metas[0]?.id;
         }

@@ -1,6 +1,7 @@
 import {describe, expect, it} from 'vitest';
 import {TabStore} from '../src/background/store.js';
 import type {Review, Snapshot} from '../src/shared/types.js';
+import type {ReviewError} from '../src/review/client.js';
 
 const snap = (versionId: number, code = 'x = 1'): Snapshot => ({
     code, language: 'python', versionId, capturedAt: 0,
@@ -214,5 +215,105 @@ describe('TabStore', () => {
         expect(s.state(1).progress?.phase).toBe('thinking');
         expect(s.finishAnalysis(1, b.requestId, review(1))).toBe(true);
         expect(s.state(1).progress).toBeNull();
+    });
+});
+
+describe('TabStore timeline, changes and asked questions', () => {
+    const issue = (line: number, message: string) => ({
+        line, endLine: null, severity: 'warning' as const, category: 'bug' as const, message,
+    });
+    const reviewWith = (v: number, at: number, score: number, issues: Array<ReturnType<typeof issue>>, qs: string[] = []): Review => ({
+        ...review(v, qs), reviewedAt: at, score, issues, reviewedCode: 'a\nb\nc\nd',
+    });
+    const run = (s: TabStore, r: Review | ReviewError, from = 0, to = 0) => {
+        const a = s.beginAnalysis(1, from) as {requestId: number};
+        s.finishAnalysis(1, a.requestId, r, to);
+    };
+
+    it('starts empty, then records one timeline entry per successful review with its duration and change text', () => {
+        const s = new TabStore();
+        s.onSnapshot(1, snap(1));
+        expect(s.state(1).timeline).toEqual([]);
+        expect(s.state(1).changes).toBeNull();
+        run(s, reviewWith(1, 1000, 3, [issue(2, 'heap grows without bound'), issue(4, 'no guard for k')]), 100, 8100);
+        const first = s.state(1);
+        expect(first.changes).toBeNull(); // First review: nothing to compare with
+        expect(first.timeline).toEqual([{
+            seq: 1,
+            reviewedAt: 1000,
+            score: 3,
+            band: 'mixed',
+            durationMs: 8000,
+            issues: [{
+                line: 2, endLine: null, category: 'bug', message: 'heap grows without bound',
+            }, {
+                line: 4, endLine: null, category: 'bug', message: 'no guard for k',
+            }],
+            questions: [],
+            change: 'first review · 2 issues',
+        }]);
+        run(s, {kind: 'network', message: 'down'}); // Failures add no entry
+        run(s, reviewWith(1, 2000, 4, [issue(2, 'heap grows without a bound'), issue(3, 'returns unsorted output')]));
+        const second = s.state(1);
+        expect(second.timeline.map(entry => [entry.seq, entry.score, entry.change])).toEqual([[1, 3, 'first review · 2 issues'], [2, 4, '1 fixed, 1 new']]);
+        expect(second.changes?.issues).toEqual(['same', 'new']);
+        expect(second.changes?.fixed.map(i => i.message)).toEqual(['no guard for k']);
+    });
+
+    it('caps the timeline at 20 entries but keeps counting reviews', () => {
+        const s = new TabStore();
+        s.onSnapshot(1, snap(1));
+        for (let n = 1; n <= 25; n++) {
+            run(s, reviewWith(1, n, 3, []));
+        }
+
+        const {timeline} = s.state(1);
+        expect(timeline).toHaveLength(20);
+        expect(timeline[0].seq).toBe(6);
+        expect(timeline.at(-1)!.seq).toBe(25);
+    });
+
+    it('ticks questions of the current review; a tick carries over to a matching question in the next review', () => {
+        const s = new TabStore();
+        s.onSnapshot(1, snap(1));
+        run(s, reviewWith(1, 1, 3, [], ['Why a min-heap of size k?', 'What happens with ties?']));
+        expect(s.setAsked(1, 'Why a min-heap of size k?', true)).toBe(true);
+        expect(s.setAsked(1, 'Not a question of this review', true)).toBe(false);
+        expect(s.state(1).asked).toEqual(['Why a min-heap of size k?']);
+        s.setAsked(1, 'What happens with ties?', true);
+        s.setAsked(1, 'What happens with ties?', false);
+        expect(s.state(1).asked).toEqual(['Why a min-heap of size k?']);
+        run(s, reviewWith(1, 2, 4, [], ['What happens with ties', 'Why a min-heap of size k rather than sorting?', 'Can you do it in O(n)?']));
+        const st = s.state(1);
+        expect(st.asked).toEqual(['Why a min-heap of size k rather than sorting?']);
+        expect(st.changes?.newQuestions).toEqual([false, false, true]);
+    });
+
+    it('persists timeline, changes, asked and the pad URL; older records load with empty defaults', () => {
+        const a = new TabStore();
+        a.onSnapshot(1, snap(1), 'https://rustpad.io/#x');
+        run(a, reviewWith(1, 1, 3, [issue(2, 'a b c')], ['q?']));
+        run(a, reviewWith(1, 2, 4, [], ['q?']));
+        a.setAsked(1, 'q?', true);
+        const rec = structuredClone(a.serialize(1))!;
+        const b = new TabStore();
+        b.hydrate(1, rec);
+        const st = b.state(1);
+        expect(st.timeline.map(entry => entry.seq)).toEqual([1, 2]);
+        expect(st.changes?.fixed).toHaveLength(1);
+        expect(st.asked).toEqual(['q?']);
+        expect(st.padUrl).toBe('https://rustpad.io/#x');
+        run(b, reviewWith(1, 3, 5, []));
+        expect(b.state(1).timeline.at(-1)!.seq).toBe(3);
+
+        const {timeline: _t, changes: _c, asked: _a, padUrl: _p, reviewCount: _n, ...old} = rec;
+        const c = new TabStore();
+        c.hydrate(2, old);
+        const legacy = c.state(2);
+        expect(legacy.changes).toBeNull();
+        expect(legacy.asked).toEqual([]);
+        expect(legacy.padUrl).toBeNull();
+        // The review a record from an older version holds becomes the first timeline entry.
+        expect(legacy.timeline.map(entry => [entry.seq, entry.reviewedAt, entry.score])).toEqual([[1, 2, 4]]);
     });
 });

@@ -213,6 +213,27 @@ describe('service worker', () => {
             expect(p2.sent.at(-1)!.state.status).toBe('ready');
         });
 
+        it('ticks, the timeline and the pad URL survive a restart; a tick is pushed to the panel and persisted', async () => {
+            const data = new Map<string, unknown>();
+            const withQuestion = vi.fn(async (s: Snapshot) => ({...review(s.versionId), questions: [{question: 'Why?', why: '', lines: []}]}));
+            const first = boot(data, withQuestion);
+            await first.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 5, 'https://rustpad.io/#pad');
+            const p1 = await subscribe(first, 5);
+            p1.send({kind: 'analyze'});
+            await flush();
+            p1.send({kind: 'ask', question: 'Why?', asked: true});
+            await flush();
+            expect(p1.sent.at(-1)!.state.asked).toEqual(['Why?']);
+            p1.send({kind: 'ask', question: 'Not asked by this review', asked: true});
+            await flush();
+            expect(p1.sent.at(-1)!.state.asked).toEqual(['Why?']);
+            const port = await subscribe(boot(data), 5);
+            const st = port.sent.at(-1)!.state;
+            expect(st.asked).toEqual(['Why?']);
+            expect(st.timeline.map(entry => entry.seq)).toEqual([1]);
+            expect(st.padUrl).toBe('https://rustpad.io/#pad');
+        });
+
         it('a new snapshot after restart keeps the old review and marks it stale', async () => {
             const data = new Map<string, unknown>();
             const first = boot(data);

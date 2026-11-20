@@ -161,7 +161,7 @@ const count = (n: number, word: string) => `${n} ${word}`;
 /**
 One short line for the timeline: "1 fixed, 1 new", "no issue changes", or for a first review its issue count.
 */
-export function changeText(diff: Pick<ReviewDiff, 'issues' | 'fixed'> | null, issueCount = 0): string {
+export function changeText(diff: ReviewDiff | null, issueCount = 0): string {
     if (!diff) {
         return `first review · ${issueCount === 0 ? 'no issues' : `${issueCount} issue${issueCount === 1 ? '' : 's'}`}`;
     }
