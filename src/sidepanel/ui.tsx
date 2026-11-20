@@ -1,6 +1,8 @@
 /**
 Small pieces and formatting helpers shared by the panel's components.
 */
+import type {ComponentChildren} from 'preact';
+
 export type Jump = {
     onReveal(start: number, end: number): void;
     onHover?(source: 'pointer' | 'focus', lines: {start: number; end: number} | null): void;
@@ -13,13 +15,21 @@ export const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export const seconds = (ms: number) => Math.max(0, Math.round(ms / 1000));
 export const lineCount = (code: string) => code.split('\n').length;
 
+type RichTextProps = {
+    text: string;
+    as?: 'span' | 's' | 'p' | 'dd';
+    class?: string;
+    children?: ComponentChildren;
+};
+
 /**
-Model text with `backtick` spans as <code>; rendered as text, never parsed as HTML.
+Model text with `backtick` spans as <code>; rendered as text, never parsed as HTML. `children` follow the text.
 */
-export function RichText({text, as: Tag = 'span', class: cls}: {text: string; as?: 'span' | 's' | 'p' | 'dd'; class?: string}) {
+export function RichText({text, as: Tag = 'span', class: cls, children}: RichTextProps) {
     return (
         <Tag class={cls}>
             {text.split(/`(?<code>[^`]+)`/u).map((part, index) => (index % 2 === 1 ? <code>{part}</code> : part))}
+            {children}
         </Tag>
     );
 }

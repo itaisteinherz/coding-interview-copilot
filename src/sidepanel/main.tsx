@@ -5,7 +5,7 @@ import {renderAsk} from './ask.js';
 import {PanelConnection, pinnedTabId} from './connection.js';
 import {Header} from './header.js';
 import {HoverSender} from './hover.js';
-import {announcement, render} from './render.js';
+import {announcement, ReviewTab} from './review.js';
 import {renderSetup, syncProblem, type PanelSettings} from './setup.js';
 import {TAB_NAMES, TabList, type TabName} from './tabs.js';
 
@@ -106,6 +106,11 @@ const jump = {
     },
 };
 
+function showAsk(): void {
+    select('ask');
+    $('tab-ask').focus();
+}
+
 function show(state: PanelState): void {
     latest = state;
     // Another review (or none): its rows are gone, so is any row the pointer was over.
@@ -116,16 +121,7 @@ function show(state: PanelState): void {
     }
 
     renderTop();
-    render(result, state, {
-        ...jump,
-        onAnalyze: analyze,
-        onOpenOptions: openOptions,
-        onOpenHistory: openHistory,
-        onShowAsk() {
-            select('ask');
-            $('tab-ask').focus();
-        },
-    });
+    mount(<ReviewTab state={state} jump={jump} onAnalyze={analyze} onOpenOptions={openOptions} onOpenHistory={openHistory} onShowAsk={showAsk}/>, result);
     renderAsk(ask, state, {
         jump,
         onAsk(question, isAsked) {

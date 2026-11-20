@@ -1,5 +1,8 @@
+import {act} from '@testing-library/preact';
+import {render as mount} from 'preact';
 import {describe, expect, it} from 'vitest';
-import {announcement, render} from '../src/sidepanel/render.js';
+import {announcement, ReviewTab} from '../src/sidepanel/review.js';
+import type {Jump} from '../src/sidepanel/ui.js';
 import type {PanelState, Review, TimelineEntry} from '../src/shared/types.js';
 
 const review: Review = {
@@ -35,6 +38,26 @@ const base: PanelState = {
 };
 const mk = (p: Partial<PanelState> = {}): PanelState => ({...base, ...p});
 const root = () => document.createElement('div');
+const noop = () => {};
+type Handlers = Partial<Jump> & {onAnalyze?(): void; onOpenOptions?(): void; onOpenHistory?(): void; onShowAsk?(): void};
+
+/**
+Renders the Review tab into `root`; rendering into the same root again is a state push.
+*/
+function render(container: HTMLElement, state: PanelState, handlers: Handlers = {}) {
+    mount(
+        <ReviewTab
+            state={state}
+            jump={{onReveal: handlers.onReveal ?? noop, onHover: handlers.onHover}}
+            onAnalyze={handlers.onAnalyze ?? noop}
+            onOpenOptions={handlers.onOpenOptions ?? noop}
+            onOpenHistory={handlers.onOpenHistory ?? noop}
+            onShowAsk={handlers.onShowAsk ?? noop}
+        />,
+        container,
+    );
+}
+
 const bandFor = (score: number): TimelineEntry['band'] => {
     if (score <= 2) {
         return 'weak';
@@ -180,15 +203,34 @@ describe('review card', () => {
         expect(rows.map(row => row.className)).toEqual(['issue sev-integrity', 'issue sev-error', 'issue sev-warning', 'issue sev-info']);
     });
 
-    it('keeps a group the user collapsed collapsed when the same review is re-rendered', () => {
+    it('keeps a group the user collapsed collapsed across state pushes, for the same and the next review', async () => {
         const r = root();
+        const group = (key: string) => r.querySelector<HTMLDetailsElement>(`details.issue-group.${key}`)!;
         render(r, mk({review}));
-        r.querySelector<HTMLDetailsElement>('details.issue-group.warning')!.open = false;
-        render(r, mk({review, stale: true}));
-        expect(r.querySelector<HTMLDetailsElement>('details.issue-group.warning')!.open).toBe(false);
-        expect(r.querySelector<HTMLDetailsElement>('details.issue-group.error')!.open).toBe(true);
+        await act(async () => {
+            group('info').querySelector('summary')!.click();
+            await new Promise(resolve => {
+                setTimeout(resolve, 0);
+            }); // The toggle event is queued
+        });
+        expect(group('info').open).toBe(false);
+        render(r, mk({
+            review,
+            stale: true,
+            snapshot: {
+                code: 'y', language: 'py', versionId: 4, capturedAt: 1,
+            },
+        }));
+        expect(group('info').open).toBe(false);
+        expect(group('error').open).toBe(true);
         render(r, mk({review: {...review, reviewedAt: review.reviewedAt + 1}}));
-        expect(r.querySelector<HTMLDetailsElement>('details.issue-group.warning')!.open).toBe(true);
+        expect(group('info').open).toBe(false);
+        // A review without info issues drops the group; it comes back collapsed.
+        render(r, mk({review: {...review, reviewedAt: review.reviewedAt + 2, issues: [review.issues[1]]}}));
+        expect(r.querySelector('details.issue-group.info')).toBeNull();
+        render(r, mk({review: {...review, reviewedAt: review.reviewedAt + 3}}));
+        expect(group('info').open).toBe(false);
+        expect(group('warning').open).toBe(true);
     });
 
     it('has no questions (they are on the Ask tab)', () => {
@@ -697,6 +739,32 @@ describe('click to jump', () => {
             render(r, mk({review: legacy as unknown as Review}), t.options);
             r.querySelector('.issue')!.dispatchEvent(new MouseEvent('mouseenter'));
             expect(t.calls).toEqual([]);
+        });
+
+        it('a state push while the pointer is over a row keeps the row and its highlight', () => {
+            const r = root();
+            const t = track();
+            const state = withIssues(issue({}));
+            render(r, state, t.options);
+            const row = r.querySelector<HTMLElement>('.issue[role=button]')!;
+            row.dispatchEvent(new MouseEvent('mouseenter'));
+            render(r, {
+                ...state,
+                stale: true,
+                snapshot: {
+                    code: 'x y', language: 'py', versionId: 9, capturedAt: 1,
+                },
+            }, t.options);
+            render(r, {
+                ...state,
+                stale: true,
+                snapshot: {
+                    code: 'x y z', language: 'py', versionId: 10, capturedAt: 3,
+                },
+            }, t.options);
+            expect(r.querySelector('.issue[role=button]')).toBe(row);
+            expect(r.contains(row)).toBe(true);
+            expect(t.calls).toEqual([['pointer', {start: 9, end: 11}]]);
         });
 
         it('hover alone never reveals (no scroll)', () => {
