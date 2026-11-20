@@ -77,21 +77,16 @@ describe('jumpProps', () => {
         expect(row(track().jump, 9, 9).title).toBe('Show L9 in editor');
     });
 
-    it('click reveals', () => {
-        const t = track();
-        row(t.jump).click();
-        expect(t.calls).toEqual([['reveal', 4, 5]]);
-    });
-
-    it('Enter and Space reveal; Space does not scroll the panel; other keys do nothing', () => {
+    it('click, Enter and Space reveal; Space does not scroll the panel; other keys do nothing', () => {
         const t = track();
         const node = row(t.jump);
+        node.click();
         node.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
         const space = new KeyboardEvent('keydown', {key: ' ', bubbles: true, cancelable: true});
         node.dispatchEvent(space);
         const other = new KeyboardEvent('keydown', {key: 'a', bubbles: true, cancelable: true});
         node.dispatchEvent(other);
-        expect(t.calls).toEqual([['reveal', 4, 5], ['reveal', 4, 5]]);
+        expect(t.calls).toEqual([['reveal', 4, 5], ['reveal', 4, 5], ['reveal', 4, 5]]);
         expect(space.defaultPrevented).toBe(true);
         expect(other.defaultPrevented).toBe(false);
     });

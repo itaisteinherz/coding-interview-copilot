@@ -14,7 +14,7 @@ type Badge = {text: string; cls: string; title: string; label: string};
 Review: the issue count coloured by the worst kind, or a red "!" when the last review failed. Ask: the questions
 not asked yet. Setup: a dot, filled once a problem statement is set.
 */
-export function badgesOf(state: PanelState): Record<TabName, Badge> {
+function badgesOf(state: PanelState): Record<TabName, Badge> {
     const {review} = state;
     let reviewBadge: Badge = {
         text: '', cls: '', title: '', label: 'Review',

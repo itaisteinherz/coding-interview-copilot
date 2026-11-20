@@ -58,6 +58,7 @@ describe('Panel', () => {
         store.hydrate(1, old);
         const {$} = mount(store.state(1));
         expect($('#panel-review .rev p.rationale').textContent).toBe('Old free text.');
+        expect($('#panel-review dl.points')).toBeNull();
         expect($('#score').dataset.score).toBe('4');
     });
 
