@@ -10,7 +10,11 @@
     "lint": "xo",
     "version": "tsx scripts/sync-version.ts && git add static/manifest.json"
   },
+  "dependencies": {
+    "preact": "^10.29.8"
+  },
   "devDependencies": {
+    "@testing-library/preact": "^3.2.6",
     "@types/chrome": "^0.3.7",
     "@types/node": "^26.6.6",
     "@typescript/native": "npm:typescript@^7.0.2",

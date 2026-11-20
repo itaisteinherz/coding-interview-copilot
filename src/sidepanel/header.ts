@@ -1,12 +1,7 @@
 import {bandOf} from '../shared/score.js';
 import {PHASES, type PanelState, type Phase} from '../shared/types.js';
-import {
-    capitalize,
-    element,
-    seconds,
-    shortTime,
-    svg,
-} from './dom.js';
+import {element, svg} from './dom.js';
+import {capitalize, seconds, shortTime} from './ui.js';
 import {
     currentEntry,
     deltaText,

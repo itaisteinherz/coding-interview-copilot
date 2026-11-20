@@ -1,3 +1,5 @@
+import {rangeText, type Jump} from './ui.js';
+
 /**
 DOM helpers shared by the panel's parts. Model text only ever goes in as text nodes.
 */
@@ -41,13 +43,6 @@ export function richText<K extends keyof HTMLElementTagNameMap>(tag: K, cls: str
     return node;
 }
 
-export type Lines = {start: number; end: number};
-export type Reveal = (start: number, end: number) => void;
-export type Hover = (source: 'pointer' | 'focus', lines: Lines | null) => void;
-export type Jump = {onReveal: Reveal; onHover?: Hover};
-
-export const rangeText = (start: number, end: number) => (end > start ? `L${start}–${end}` : `L${start}`);
-
 /**
 Keyboard focus only: a row focused by a click shouldn't stay highlighted once the pointer leaves it.
 */
@@ -62,7 +57,7 @@ function isKeyboardFocus(node: HTMLElement): boolean {
 /**
 Reports `start..end` to `onHover` while the pointer is over `node` or it has keyboard focus (null when that ends).
 */
-function makeHovering(node: HTMLElement, start: number, end: number, onHover: Hover): void {
+function makeHovering(node: HTMLElement, start: number, end: number, onHover: NonNullable<Jump['onHover']>): void {
     const lines = {start, end};
     node.addEventListener('mouseenter', () => {
         onHover('pointer', lines);
@@ -118,9 +113,3 @@ export function lineChip(line: number, jump?: Jump): HTMLElement {
     makeRevealing(ref, line, line, jump);
     return ref;
 }
-
-export const shortTime = (at: number) => new Date(at).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
-export const plural = (n: number, word: string, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
-export const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-export const seconds = (ms: number) => Math.max(0, Math.round(ms / 1000));
-export const lineCount = (code: string) => code.split('\n').length;
