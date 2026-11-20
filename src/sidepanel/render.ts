@@ -161,11 +161,6 @@ function summaryParts(review: Review): Array<[string, string]> {
     return parts;
 }
 
-const summaryText = (review: Review) => {
-    const text = summaryParts(review).map(([, part]) => part).join(' · ');
-    return text === '' ? 'No issues found' : text;
-};
-
 /**
 "3 errors · 4 warnings · … · 4 questions": each issue count scrolls the panel (never the editor) to its section;
 the question count opens the Ask tab.
@@ -208,22 +203,6 @@ const SUMMARY_LABELS: Array<[keyof ReviewSummary, string]> = [
     ['overall', 'Overall'], ['strengths', 'Strengths'], ['weaknesses', 'Issues'], ['complexity', 'Complexity'],
 ];
 
-/**
-The four labelled summary points; a review persisted before they existed shows its free-text rationale.
-*/
-function renderPoints(review: Review): HTMLElement {
-    if (!review.summary) {
-        return richText('p', 'rationale', review.scoreRationale ?? '');
-    }
-
-    const dl = element('dl', 'points');
-    for (const [key, label] of SUMMARY_LABELS) {
-        dl.append(element('dt', undefined, label), richText('dd', undefined, review.summary[key]));
-    }
-
-    return dl;
-}
-
 function renderReview(state: PanelState & {review: Review}, collapsed: Set<string>, options: RenderOptions): HTMLElement {
     const {review, changes} = state;
     const isDimmed = state.stale || state.status === 'analyzing' || state.error !== null;
@@ -258,7 +237,16 @@ function renderReview(state: PanelState & {review: Review}, collapsed: Set<strin
         }
     }
 
-    card.append(head, renderPoints(review), renderCounts(review, card, options));
+    // The four labelled summary points; a review persisted before they existed shows its free-text rationale.
+    let points: HTMLElement = richText('p', 'rationale', review.scoreRationale ?? '');
+    if (review.summary) {
+        points = element('dl', 'points');
+        for (const [key, label] of SUMMARY_LABELS) {
+            points.append(element('dt', undefined, label), richText('dd', undefined, review.summary[key]));
+        }
+    }
+
+    card.append(head, points, renderCounts(review, card, options));
     // A review persisted before highlights existed has no reviewedCode: nothing to map its lines onto.
     const jump = options.onReveal && typeof review.reviewedCode === 'string' ? {onReveal: options.onReveal, onHover: options.onHover} : undefined;
     const issues = renderIssues(state, collapsed, jump);
@@ -534,7 +522,8 @@ export function announcement(state: PanelState): string {
 
     if (state.status === 'ready' && state.review && !state.stale) {
         const {review} = state;
-        return `Review ready: ${review.score} / 6, ${capitalize(bandOf(review.score))}. ${summaryText(review)}`;
+        const counts = summaryParts(review).map(([, part]) => part).join(' · ');
+        return `Review ready: ${review.score} / 6, ${capitalize(bandOf(review.score))}. ${counts === '' ? 'No issues found' : counts}`;
     }
 
     return '';

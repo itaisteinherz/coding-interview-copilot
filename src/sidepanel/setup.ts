@@ -20,17 +20,15 @@ const compactFormat = new Intl.NumberFormat('en-US', {notation: 'compact', maxim
 const compact = (n: number) => compactFormat.format(n).replace('K', 'k');
 
 /**
-Tokens in plain words: "917 tokens (640 of them cached)".
+Tokens in plain words: "917 tokens (640 of them cached)", "1,104 tokens, 397 of them thinking".
 */
-export function sentText(usage: Usage): string {
-    return `${exact(usage.input)} tokens${usage.cached > 0 ? ` (${exact(usage.cached)} of them cached)` : ''}`;
-}
+function tokensText(n: number, part: number, what: 'cached' | 'thinking'): string {
+    if (part === 0) {
+        return `${exact(n)} tokens`;
+    }
 
-/**
-"1,104 tokens, 397 of them thinking".
-*/
-export function receivedText(usage: Usage): string {
-    return `${exact(usage.output)} tokens${usage.reasoning > 0 ? `, ${exact(usage.reasoning)} of them thinking` : ''}`;
+    const ofThem = `${exact(part)} of them ${what}`;
+    return what === 'cached' ? `${exact(n)} tokens (${ofThem})` : `${exact(n)} tokens, ${ofThem}`;
 }
 
 function kv(rows: Array<[string, string, string?]>): HTMLElement {
@@ -82,8 +80,9 @@ export function renderSetup(root: HTMLElement, state: PanelState, options: Setup
         const duration = currentEntry(state)?.durationMs;
         const reviewed = [shortTime(review.reviewedAt), duration === undefined ? '' : `took ${seconds(duration)} s`, `${lineCount(review.reviewedCode ?? '')} lines`]
             .filter(Boolean).join(' · ');
-        const tokens: Array<[string, string]> = review.usage
-            ? [['Sent', sentText(review.usage)], ['Received', receivedText(review.usage)]]
+        const {usage} = review;
+        const tokens: Array<[string, string]> = usage
+            ? [['Sent', tokensText(usage.input, usage.cached, 'cached')], ['Received', tokensText(usage.output, usage.reasoning, 'thinking')]]
             : [['Tokens', 'Not reported by the provider']];
         const rows: Array<[string, string, string?]> = [
             ['Model', review.servedBy.split('/').at(-1) ?? review.servedBy, review.servedBy],

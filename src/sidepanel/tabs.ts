@@ -90,8 +90,6 @@ export function initTabs(list: HTMLElement, {storage, key, onSelect}: {storage?:
 
 export type Badges = {review: HTMLElement; ask: HTMLElement; setup: HTMLElement};
 
-const tabOf = (badge: HTMLElement) => badge.closest<HTMLElement>('[role=tab]');
-
 function setBadge(badge: HTMLElement, cls: string, text: string, label: string): void {
     badge.className = `badge ${cls}`.trim();
     badge.textContent = text;
@@ -132,6 +130,6 @@ export function renderBadges(b: Badges, state: PanelState): void {
     setBadge(b.setup, hasProblem ? 'dotb' : 'dotb off', '', hasProblem ? 'Problem statement set' : 'No problem statement');
     const labels: Array<[HTMLElement, string]> = [[b.review, reviewLabel], [b.ask, askLabel], [b.setup, hasProblem ? 'Setup, problem statement set' : 'Setup']];
     for (const [badge, label] of labels) {
-        tabOf(badge)?.setAttribute('aria-label', label);
+        badge.closest('[role=tab]')?.setAttribute('aria-label', label);
     }
 }
