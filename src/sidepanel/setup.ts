@@ -1,10 +1,6 @@
 import type {PanelState, Usage} from '../shared/types.js';
-import {
-    element,
-    lineCount,
-    seconds,
-    shortTime,
-} from './dom.js';
+import {element} from './dom.js';
+import {lineCount, seconds, shortTime} from './ui.js';
 import {currentEntry, reviewNumber} from './view.js';
 
 export type PanelSettings = {autoAnalyze: boolean; highlightInEditor: boolean};

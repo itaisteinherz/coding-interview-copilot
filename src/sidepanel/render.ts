@@ -6,20 +6,16 @@ import type {
     ReviewSummary,
 } from '../shared/types.js';
 import type {ReviewError} from '../review/client.js';
+import {element, makeRevealing, richText} from './dom.js';
 import {
     capitalize,
-    element,
     lineCount,
-    makeRevealing,
     plural,
     rangeText,
-    richText,
     seconds,
     shortTime,
-    type Hover,
     type Jump,
-    type Reveal,
-} from './dom.js';
+} from './ui.js';
 import {
     currentEntry,
     deltaText,
@@ -427,8 +423,8 @@ function renderGhost(): HTMLElement {
 }
 
 export type RenderOptions = {
-    onReveal?: Reveal;
-    onHover?: Hover;
+    onReveal?: Jump['onReveal'];
+    onHover?: Jump['onHover'];
     onAnalyze?: () => void;
     onOpenOptions?: () => void;
     onOpenHistory?: () => void;

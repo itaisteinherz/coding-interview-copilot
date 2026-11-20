@@ -1,10 +1,6 @@
 import type {PanelState, Question} from '../shared/types.js';
-import {
-    element,
-    lineChip,
-    richText,
-    type Jump,
-} from './dom.js';
+import {element, lineChip, richText} from './dom.js';
+import type {Jump} from './ui.js';
 import {reviewNumber} from './view.js';
 
 export type AskOptions = {

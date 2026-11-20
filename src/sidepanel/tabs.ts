@@ -1,5 +1,5 @@
 import type {PanelState} from '../shared/types.js';
-import {plural} from './dom.js';
+import {plural} from './ui.js';
 import {kindOf, WORST_FIRST} from './view.js';
 
 export const TAB_NAMES = ['review', 'ask', 'setup'] as const;
