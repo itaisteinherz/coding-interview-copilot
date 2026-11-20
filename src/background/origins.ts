@@ -63,16 +63,17 @@ export async function openPadTabIds(origins: string[], c: Pick<InjectorLike, 'pe
 
 /**
  Chrome only injects manifest/registered content scripts into pages loaded after install or update,
- so pads that were already open would stay invisible until reloaded. Inject into them now:
- relay first (so it is listening), then the MAIN-world bridge. Both are once-guarded.
+ so pads that were already open would stay invisible until reloaded. Inject into them now: the
+ MAIN-world bridge first (it replaces one an update left running), then the relay, whose hello and
+ resync then reach the new bridge (highlights re-sent, current code re-posted). Both are once-guarded.
  */
 export async function injectIntoOpenTabs(origins: string[], c: InjectorLike): Promise<void> {
     for (const id of await openPadTabIds(origins, c)) {
         try {
-            // eslint-disable-next-line no-await-in-loop -- relay must be listening before the bridge posts
-            await c.scripting.executeScript({target: {tabId: id}, files: ['src/content/relay.js']});
-            // eslint-disable-next-line no-await-in-loop -- same tab, after the relay
+            // eslint-disable-next-line no-await-in-loop -- the bridge must be in place before the relay's hello
             await c.scripting.executeScript({target: {tabId: id}, files: ['src/page/bridge.js'], world: 'MAIN'});
+            // eslint-disable-next-line no-await-in-loop -- same tab, after the bridge
+            await c.scripting.executeScript({target: {tabId: id}, files: ['src/content/relay.js']});
         } catch {
             // Discarded, crashed or error-page tabs can't be scripted; they get the scripts on next load.
         }

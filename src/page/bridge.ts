@@ -1,6 +1,7 @@
 import type {BridgeMessage, HighlightItem} from '../shared/types.js';
 import {isLineNumber, sanitizeHighlightItems} from '../shared/highlights.js';
 import {makeLineMapper} from '../shared/line-map.js';
+import {BUILD_ID} from '../shared/build.js';
 import {claimOnce} from '../shared/once.js';
 import {noop} from '../shared/noop.js';
 import {
@@ -111,7 +112,10 @@ export function startBridge(
     win: Window & {monaco?: MonacoLike},
     options: {debounceMs?: number; maxWaitMs?: number} = {},
 ): () => void {
-    const release = claimOnce(win, '__codingInterviewCopilotBridge');
+    // Called by a newer build taking over the page; `stop` is defined below, long before that can happen.
+    const release = claimOnce(win, '__codingInterviewCopilotBridge', BUILD_ID, () => {
+        stop();
+    });
     if (!release) {
         return noop;
     }

@@ -1,4 +1,5 @@
 import type {RelayMessage, RelayRequest, WorkerToTab} from '../shared/types.js';
+import {BUILD_ID} from '../shared/build.js';
 import {claimOnce} from '../shared/once.js';
 import {noop} from '../shared/noop.js';
 import {sanitizeHighlightItems} from '../shared/highlights.js';
@@ -40,7 +41,10 @@ export function startRelay(
     send: (message: RelayMessage) => Promise<unknown> | void,
     onWorkerMessage?: (listener: (message: unknown) => void) => () => void,
 ): () => void {
-    const release = claimOnce(win, '__codingInterviewCopilotRelay');
+    // Called by a newer build taking over the page; `stop` is defined below, long before that can happen.
+    const release = claimOnce(win, '__codingInterviewCopilotRelay', BUILD_ID, () => {
+        stop();
+    });
     if (!release) {
         return noop;
     }
@@ -98,11 +102,13 @@ export function startRelay(
     // or updated), its first snapshot was missed: ask for the current state.
     const resync: RelayRequest = {source: 'coding-interview-copilot-relay', type: 'resync'};
     win.postMessage(resync, win.location.origin);
-    return () => {
+    const stop = () => {
         win.removeEventListener('message', onMessage);
-        unsubscribe?.();
         release();
+        unsubscribe?.(); // Last: throws once this instance's extension context is gone
     };
+
+    return stop;
 }
 
 // eslint-disable-next-line unicorn/no-optional-chaining-on-undeclared-variable -- the typeof check guards the bare `chrome` reference
