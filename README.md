@@ -1,3 +1,5 @@
+<img src="assets/icons/icon.svg" width="96" alt="Coding Interview Copilot logo">
+
 # Coding Interview Copilot
 
 A Chrome/Brave extension for interviewers. It reviews the code a candidate writes in a [Rustpad](https://rustpad.io) pad and shows the review in a side panel.
