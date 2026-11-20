@@ -163,13 +163,14 @@ const visibleLines = page => page.evaluate(() => {
 });
 const isVisible = (view, line) => view.ranges.some(([a, b]) => a <= line && line <= b);
 const reviewInPanel = panel => panel.evaluate(() => ({
-    score: document.querySelector('.score')?.textContent ?? '',
-    // The line is compact (↑2.3k · ↓3.1k); its tooltip carries the full wording checked below.
-    usage: document.querySelector('.usage')?.title ?? '',
-    meta: [...document.querySelectorAll('.meta:not(.usage)')].map(m => m.textContent).join(' | '),
-    issues: document.querySelectorAll('.issue').length,
-    issueLines: [...document.querySelectorAll('.issue .line')].map(l => l.textContent),
-    questions: document.querySelectorAll('ul.questions li').length,
+    // The header badge reads "4 → 5 ▲1"; data-score is the shown review's score.
+    score: document.querySelector('#score[data-score]') ? `${document.querySelector('#score').dataset.score} / 6` : '',
+    // Model and tokens live on the Setup tab (rendered even while another tab is shown), in plain words.
+    usage: [...document.querySelectorAll('#setup dl.kv')].map(dl => dl.textContent).join(' | '),
+    meta: document.querySelector('.rev-meta')?.textContent ?? '',
+    issues: document.querySelectorAll('#result .issue:not(.sev-fixed)').length,
+    issueLines: [...document.querySelectorAll('#result .issue:not(.sev-fixed) .line')].map(l => l.textContent),
+    questions: document.querySelectorAll('#ask li.qcard').length,
 }));
 
 /**
@@ -184,7 +185,7 @@ const watchProgress = panel => panel.evaluate(() => {
     document.cicProgressObserver = new MutationObserver(() => {
         const current = document.querySelector('ol.progress li.current');
         const label = current?.title; // Full step name; the visible label is the short one
-        const elapsed = current?.querySelector('.elapsed')?.textContent;
+        const elapsed = document.querySelector('#status.busy .word')?.textContent; // Elapsed seconds show once, in the header
         if (elapsed) {
             root.dataset.elapsed = elapsed;
         }
@@ -372,7 +373,7 @@ async function analyze(panel, n) {
     await sleep(2500);
     const waitFrom = now();
     await panel.waitForFunction(
-        () => !document.querySelector('ol.progress') && (document.querySelector('.alert') || (document.querySelector('.score') && !document.querySelector('.stale'))),
+        () => !document.querySelector('ol.progress') && (document.querySelector('.alert') || (document.querySelector('#score[data-score]') && !document.querySelector('.stale'))),
         {timeout: REVIEW_TIMEOUT, polling: 100},
     );
     const waitTo = now() - 0.6;
@@ -497,8 +498,10 @@ try {
     // Beat 2: switch to the interviewer's screen; problem statement, then Analyze with the progress stepper.
     mark('interviewer');
     await sleep(1500);
+    await panel.click('[role=tab][data-tab=setup]'); // The problem statement lives on the Setup tab
     await panel.click('#problem');
     await panel.type('#problem', PROBLEM, {delay: 25});
+    await panel.click('[role=tab][data-tab=review]');
     await sleep(1000);
     const v1 = await modelField(padA, 'version');
     await analyze(panel, 1);
@@ -563,7 +566,11 @@ try {
     // Beat 6: token usage under the score.
     mark('usage');
     await panel.evaluate(() => window.scrollTo(0, 0));
-    await sleep(3500);
+    await panel.click('[role=tab][data-tab=ask]');
+    await sleep(2000);
+    await panel.click('[role=tab][data-tab=setup]');
+    await sleep(2000);
+    await panel.click('[role=tab][data-tab=review]');
 
     // Beat 7: the candidate fixes the off-by-one; the review is marked out of date.
     mark('fix');
@@ -593,7 +600,7 @@ try {
     check('"out of date" badge appeared after the candidate\'s edit', isStale);
     await sleep(3500);
 
-    // Beat 8: analyze again; markings update and the usage line adds the session total.
+    // Beat 8: analyze again; markings update and the header shows the score change and the card tags NEW, SAME and FIXED.
     const v3 = await modelField(padA, 'version');
     await analyze(panel, 2);
     const v4 = await modelField(padA, 'version');
@@ -620,12 +627,12 @@ try {
 
     check('panel rendered a score like \'3.5 / 6\'', /^\d(?:\.5)? \/ 6$/u.test(state.review1.score), state.review1.score);
     check('panel rendered at least 1 issue and 1 question', state.review1.issues >= 1 && state.review1.questions >= 1, `${state.review1.issues} issues, ${state.review1.questions} questions`);
-    check('usage line under the score', /^Tokens: [\d,]+ in.* · [\d,]+ out/u.test(state.review1.usage), state.review1.usage);
+    check('Setup shows the tokens in plain words', /Sent[\d,]+ tokens.*Received[\d,]+ tokens/u.test(state.review1.usage), state.review1.usage);
     const isMarked = state.decorations1.length === lines1.length && state.interviewerDom1.marks > 0;
     const markDetail = `${state.decorations1.length} decorations, ${lines1.length} issue lines, ${state.interviewerDom1.marks} DOM marks`;
     check('interviewer\'s editor shows one marking per issue with a line (review 1)', isMarked, markDetail);
     check('second review rendered after the fix', /^\d(?:\.5)? \/ 6$/u.test(state.review2.score), state.review2.score);
-    check('usage line shows the session total after the second review', state.review2.usage.includes('Session:'), state.review2.usage);
+    check('Setup shows the session totals after the second review', /Reviews2, since .*Tokens.* sent · .* received/u.test(state.review2.usage), state.review2.usage);
     check('markings updated to the second review', state.decorations2.length === lines2.length, `${JSON.stringify(state.decorations1)} -> ${JSON.stringify(state.decorations2)}`);
 } catch (error) {
     fatal = redact(error?.stack ?? error);
@@ -676,10 +683,10 @@ if (lists.length === 3 && lists.every(Boolean) && marks.end) {
         ['hover', 'jump', 'Issues are highlighted in the interviewer\'s editor; hover to read one'],
         ['jump', 'candidateView', 'Click an issue to jump to it'],
         ['candidateView', 'usage', 'The candidate\'s screen: no markings. They see nothing'],
-        ['usage', 'fix', 'Token usage for this review, under the score'],
+        ['usage', 'fix', 'Questions to ask are on the Ask tab; model and tokens on Setup'],
         ['fix', 'analyze2', 'The candidate fixes a line: the review is marked out of date'],
         ['analyze2', 'review2', 'Analyze again'],
-        ['review2', 'end', 'The markings update; the usage line adds the session total'],
+        ['review2', 'end', 'The markings update; the score change and FIXED tags show what moved'],
     ].filter(([a, b]) => marks[a] !== undefined && marks[b] !== undefined);
     const ts = t => {
         const cs = Math.round(t * 100);
