@@ -168,9 +168,9 @@ const reviewInPanel = panel => panel.evaluate(() => ({
     // Model and tokens live on the Setup tab (rendered even while another tab is shown), in plain words.
     usage: [...document.querySelectorAll('#setup dl.kv')].map(dl => dl.textContent).join(' | '),
     meta: document.querySelector('.rev-meta')?.textContent ?? '',
-    issues: document.querySelectorAll('#result .issue:not(.sev-fixed)').length,
-    issueLines: [...document.querySelectorAll('#result .issue:not(.sev-fixed) .line')].map(l => l.textContent),
-    questions: document.querySelectorAll('#ask li.qcard').length,
+    issues: document.querySelectorAll('#panel-review .issue:not(.sev-fixed)').length,
+    issueLines: [...document.querySelectorAll('#panel-review .issue:not(.sev-fixed) .line')].map(l => l.textContent),
+    questions: document.querySelectorAll('#panel-ask li.qcard').length,
 }));
 
 /**

@@ -1,22 +1,14 @@
-import {render as mount} from 'preact';
+import {render} from 'preact';
 import {getSettings} from '../settings.js';
 import type {PanelState} from '../shared/types.js';
-import {AskTab} from './ask.js';
 import {PanelConnection, pinnedTabId} from './connection.js';
-import {Header} from './header.js';
 import {HoverSender} from './hover.js';
-import {announcement, ReviewTab} from './review.js';
-import {SetupTab, type PanelSettings} from './setup.js';
-import {TAB_NAMES, TabList, type TabName} from './tabs.js';
+import {Panel, type PanelActions} from './panel.js';
+import type {PanelSettings} from './setup.js';
 
-const $ = <T extends HTMLElement>(id: string) => document.querySelector<T>(`#${id}`)!;
-const top = document.querySelector('header.top')!;
-const result = $('result');
-const ask = $('ask');
-const setup = $('panel-setup');
-const live = $('live');
-
+const app = document.querySelector('#app')!;
 const pinned = pinnedTabId(location.search);
+const tabKey = `cic.panel.tab${pinned === undefined ? '' : `.${pinned}`}`;
 
 const NO_PAD: PanelState = {
     status: 'no-pad', snapshot: null, review: null, error: null, stale: false, problem: '', progress: null, totalUsage: null, timeline: [], changes: null, asked: [], padUrl: null,
@@ -25,64 +17,25 @@ const NO_PAD: PanelState = {
 let latest: PanelState = NO_PAD;
 let settings: PanelSettings | null = null;
 
-const analyze = () => {
-    conn.send({kind: 'analyze'});
+const actions: PanelActions = {
+    analyze() {
+        conn.send({kind: 'analyze'});
+    },
+    openOptions() {
+        void chrome.runtime.openOptionsPage();
+    },
+    // The History page, on this pad's newest session when the pad is known.
+    openHistory() {
+        const query = latest.padUrl === null ? '' : `?pad=${encodeURIComponent(latest.padUrl)}`;
+        void chrome.tabs.create({url: chrome.runtime.getURL(`history.html${query}`)});
+    },
+    setProblem(text) {
+        conn.setProblem(text);
+    },
+    ask(question, isAsked) {
+        conn.send({kind: 'ask', question, asked: isAsked});
+    },
 };
-
-const openOptions = () => {
-    void chrome.runtime.openOptionsPage();
-};
-
-/**
-The History page, on this pad's newest session when the pad is known.
-*/
-const openHistory = () => {
-    const query = latest.padUrl === null ? '' : `?pad=${encodeURIComponent(latest.padUrl)}`;
-    void chrome.tabs.create({url: chrome.runtime.getURL(`history.html${query}`)});
-};
-
-let storage: Storage | undefined;
-try {
-    storage = localStorage;
-} catch {
-    // Blocked site data: the selected tab is not remembered
-}
-
-const tabKey = `cic.panel.tab${pinned === undefined ? '' : `.${pinned}`}`;
-let selected: TabName = 'review';
-try {
-    const saved = storage?.getItem(tabKey);
-    selected = TAB_NAMES.find(name => name === saved) ?? 'review';
-} catch {
-    // Fall back to the Review tab
-}
-
-/**
-The header and tab list, and which tab panel shows. Nothing here switches tabs on its own.
-*/
-function renderTop(): void {
-    mount(
-        <>
-            <Header state={latest} onAnalyze={analyze} onOpenHistory={openHistory} onOpenOptions={openOptions}/>
-            <TabList selected={selected} onSelect={select} state={latest}/>
-        </>,
-        top,
-    );
-    for (const name of TAB_NAMES) {
-        $(`panel-${name}`).hidden = name !== selected;
-    }
-}
-
-function select(name: TabName): void {
-    selected = name;
-    try {
-        storage?.setItem(tabKey, name);
-    } catch {
-        // Not remembered; the selection itself still works
-    }
-
-    renderTop();
-}
 
 // Highlights the hovered/focused row's lines in the editor; the worker clears it if this panel goes away.
 const hover = new HoverSender(lines => {
@@ -104,26 +57,6 @@ const jump = {
     },
 };
 
-function renderSetup(): void {
-    mount(
-        <SetupTab
-            state={latest}
-            settings={settings}
-            onProblem={text => {
-                conn.setProblem(text);
-            }}
-            onOpenHistory={openHistory}
-            onOpenOptions={openOptions}
-        />,
-        setup,
-    );
-}
-
-function showAsk(): void {
-    select('ask');
-    $('tab-ask').focus();
-}
-
 function show(state: PanelState): void {
     latest = state;
     // Another review (or none): its rows are gone, so is any row the pointer was over.
@@ -133,23 +66,7 @@ function show(state: PanelState): void {
         hover.reset();
     }
 
-    renderTop();
-    mount(<ReviewTab state={state} jump={jump} onAnalyze={analyze} onOpenOptions={openOptions} onOpenHistory={openHistory} onShowAsk={showAsk}/>, result);
-    mount(
-        <AskTab
-            state={state}
-            jump={jump}
-            onAsk={(question, isAsked) => {
-                conn.send({kind: 'ask', question, asked: isAsked});
-            }}
-        />,
-        ask,
-    );
-    renderSetup();
-    const said = announcement(state);
-    if (live.textContent !== said) {
-        live.textContent = said;
-    }
+    render(<Panel state={state} settings={settings} jump={jump} actions={actions} tabKey={tabKey}/>, app);
 }
 
 async function loadSettings(): Promise<void> {
@@ -160,7 +77,7 @@ async function loadSettings(): Promise<void> {
         settings = null;
     }
 
-    renderSetup();
+    show(latest);
 }
 
 const conn = new PanelConnection({
