@@ -123,14 +123,14 @@ describe('injectIntoOpenTabs', () => {
         expect(c.tabs.query).toHaveBeenCalledWith({url: ['https://rustpad.io/*', 'https://yes.dev/*']});
     });
 
-    it('injects the relay first, then the MAIN-world bridge, into each open pad tab', async () => {
+    it('injects the MAIN-world bridge first, then the relay, into each open pad tab', async () => {
         const c = fakeTabs([4, 9]);
         await injectIntoOpenTabs([], c);
         expect(c.calls).toEqual([
-            {tabId: 4, files: ['src/content/relay.js'], world: undefined},
             {tabId: 4, files: ['src/page/bridge.js'], world: 'MAIN'},
-            {tabId: 9, files: ['src/content/relay.js'], world: undefined},
+            {tabId: 4, files: ['src/content/relay.js'], world: undefined},
             {tabId: 9, files: ['src/page/bridge.js'], world: 'MAIN'},
+            {tabId: 9, files: ['src/content/relay.js'], world: undefined},
         ]);
     });
 

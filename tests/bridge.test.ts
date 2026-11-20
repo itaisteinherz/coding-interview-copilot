@@ -44,6 +44,24 @@ describe('startBridge', () => {
     });
     afterEach(() => vi.useRealTimers());
 
+    it('takes over from a bridge an extension update left running: stops it, then works', () => {
+        const a = makeModel('let x', 'typescript');
+        const {win, postMessage} = makeWin(makeMonaco([a], a).monaco);
+        const oldStop = vi.fn();
+        Object.defineProperty(win, '__codingInterviewCopilotBridge', {value: {build: '0.1.1+1', stop: oldStop}, configurable: true});
+        startBridge(win);
+        expect(oldStop).toHaveBeenCalledTimes(1);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it('stays inert next to a running bridge of the same build', () => {
+        const a = makeModel('let x', 'typescript');
+        const {win, postMessage} = makeWin(makeMonaco([a], a).monaco);
+        startBridge(win);
+        startBridge(win);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+    });
+
     it('posts a snapshot on start with the exact origin', () => {
         const a = makeModel('let x', 'typescript');
         const {win, postMessage} = makeWin(makeMonaco([a], a).monaco);
@@ -768,6 +786,18 @@ describe('bridge hover', () => {
 });
 
 describe('ensureStyle', () => {
+    it('updates a <style> an older build left behind, so the newer rules (e.g. the hovered line) apply', () => {
+        const doc = document.implementation.createHTMLDocument('pad');
+        const stale = doc.createElement('style');
+        stale.id = 'cic-highlight-style';
+        stale.textContent = '.cic-line.cic-info { background-color: red; }';
+        doc.head.append(stale);
+        ensureStyle(doc);
+        const styles = doc.querySelectorAll('style');
+        expect(styles).toHaveLength(1);
+        expect(styles[0].textContent).toContain('.cic-active.cic-info');
+    });
+
     it('adds one <style> to the head, however often it is called', () => {
         const doc = document.implementation.createHTMLDocument('pad');
         ensureStyle(doc);

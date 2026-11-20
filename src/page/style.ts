@@ -52,10 +52,16 @@ const css = [
 ].join('\n');
 
 /**
-Adds the highlight <style> to `doc.head`, once (no-op if it is already there).
+Adds the highlight <style> to `doc.head` once, or brings an existing one up to date (one left by an
+older build when the extension was updated with the pad open lacks newer rules).
 */
 export function ensureStyle(doc: Document): void {
-    if (doc.querySelector(`#${styleId}`)) {
+    const existing = doc.querySelector(`#${styleId}`);
+    if (existing) {
+        if (existing.textContent !== css) {
+            existing.textContent = css;
+        }
+
         return;
     }
 
