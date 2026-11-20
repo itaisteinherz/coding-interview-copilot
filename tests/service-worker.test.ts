@@ -7,7 +7,7 @@ import {
 } from 'vitest';
 import {createBackground, type PortLike} from '../src/background/service-worker.js';
 import {TabStore} from '../src/background/store.js';
-import {DEFAULT_SETTINGS, originOf, type Settings} from '../src/settings.js';
+import {DEFAULT_SETTINGS as SHIPPED_DEFAULTS, originOf, type Settings} from '../src/settings.js';
 import type {ReviewError} from '../src/review/client.js';
 import type {
     PanelToWorker,
@@ -16,6 +16,9 @@ import type {
     WorkerToPanel,
     WorkerToTab,
 } from '../src/shared/types.js';
+
+// These tests drive reviews by hand (auto-analyze tests turn it on explicitly).
+const DEFAULT_SETTINGS = {...SHIPPED_DEFAULTS, autoAnalyze: false};
 
 const snap = (versionId: number): Snapshot => ({
     code: 'x = 1', language: 'python', versionId, capturedAt: 0,
