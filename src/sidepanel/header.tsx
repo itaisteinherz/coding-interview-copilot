@@ -125,7 +125,7 @@ function scoreTitle(state: PanelState): string {
     }
 
     const previous = earlierEntries(state).at(-1);
-    const change = previous ? `, ${review.score === previous.score ? 'same as' : (review.score > previous.score ? 'up from' : 'down from')} ${previous.score}` : '';
+    const change = previous ? `, ${deltaText(previous.score, review.score).word.toLowerCase()} ${previous.score}` : '';
     const scores = state.timeline.map(item => item.score).join(', ');
     return `#${reviewNumber(state)} scored ${review.score}/6 ${capitalize(bandOf(review.score))}${change}. Scores in this tab: ${scores}. ${title}`;
 }

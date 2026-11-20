@@ -302,13 +302,12 @@ function Earlier({state, onOpenHistory}: {state: PanelState; onOpenHistory(): vo
     for (let index = entries.length - 1; index >= 0; index--) {
         const entry = entries[index];
         const before = index > 0 ? entries[index - 1] : undefined;
-        const delta = before === undefined ? {text: '·', dir: 'flat' as const} : deltaText(before.score, entry.score);
-        const word = {flat: 'Same as', up: 'Up from', down: 'Down from'}[delta.dir];
+        const delta = before === undefined ? {text: '·', dir: 'flat' as const, word: ''} : deltaText(before.score, entry.score);
         rows.push(
             <li title={`#${entry.seq} · ${entry.score} / 6 · ${entry.change}`}>
                 <span class='t'>{shortTime(entry.reviewedAt)}</span>
                 <span class={`s ${entry.band}`}>{String(entry.score)}</span>
-                <span class={`d ${delta.dir}`} title={before === undefined ? 'First review in this tab' : `${word} ${before.score}`}>{delta.text.slice(0, 1)}</span>
+                <span class={`d ${delta.dir}`} title={before === undefined ? 'First review in this tab' : `${delta.word} ${before.score}`}>{delta.text.slice(0, 1)}</span>
                 <span class='c'>{entry.change}</span>
             </li>,
         );
@@ -331,7 +330,8 @@ type AlertProps = {
 
 function Alert({state, onAnalyze, onOpenOptions}: AlertProps) {
     const {error} = state;
-    const [headline, action] = ERROR_TEXT[error.kind] ?? ['Review failed'];
+    const headline = errorHeadline(error);
+    const action = ERROR_TEXT[error.kind]?.[1];
     // The provider's text adds detail, unless it only repeats the headline ("No API key set. …").
     let detail: string | undefined = error.message;
     if (error.message.startsWith(headline)) {
