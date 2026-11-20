@@ -64,6 +64,8 @@ End-to-end checks against rustpad.io use a mock LLM. Run them after `npm run bui
 
 `docs/manual-test.md` lists what still needs a manual check.
 
+The icons are drawn in `assets/icons/*.svg`; after editing one, run `node scripts/render-icons.mjs` to redraw `static/icons/*.png`.
+
 ### Releasing
 
 ```sh
