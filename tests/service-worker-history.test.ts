@@ -3,9 +3,12 @@ import {createHistoryRecorder} from '../src/background/history.js';
 import {createBackground, type PortLike} from '../src/background/service-worker.js';
 import {TabStore} from '../src/background/store.js';
 import {createLock, loadIndex, loadSession} from '../src/history/storage.js';
-import {DEFAULT_SETTINGS, originOf} from '../src/settings.js';
+import {DEFAULT_SETTINGS as SHIPPED_DEFAULTS, originOf} from '../src/settings.js';
 import type {PanelToWorker, Snapshot} from '../src/shared/types.js';
 import {fakeStorage, review, snap} from './history-fakes.js';
+
+// These tests drive reviews by hand (auto-analyze tests turn it on explicitly).
+const DEFAULT_SETTINGS = {...SHIPPED_DEFAULTS, autoAnalyze: false};
 
 const flush = async () => {
     for (let i = 0; i < 30; i++) {

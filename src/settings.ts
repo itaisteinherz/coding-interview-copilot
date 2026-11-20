@@ -32,7 +32,7 @@ export const AUTO_SPACING_MS = 5000;
 export const DEFAULT_SETTINGS: Settings = {
     apiKeys: {},
     model: 'gpt-6.2-astra',
-    autoAnalyze: false,
+    autoAnalyze: true,
     customOrigins: [],
     baseUrl: PROVIDER_PRESETS.openai.baseUrl,
     highlightInEditor: true,
