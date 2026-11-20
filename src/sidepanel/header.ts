@@ -109,15 +109,13 @@ const IDLE_WORDS: Partial<Record<PanelState['status'], [string, string]>> = {
     empty: ['Empty pad', 'The pad has no code yet'],
 };
 
-const elapsed = (state: PanelState, now: number) => (state.progress ? seconds(now - state.progress.startedAt) : 0);
-
 /**
 One word (or the elapsed seconds while a review runs) for the header.
 */
 export function statusOf(state: PanelState, now: number): Status {
     const n = reviewNumber(state);
     if (state.status === 'analyzing') {
-        const s = elapsed(state, now);
+        const s = state.progress ? seconds(now - state.progress.startedAt) : 0;
         return {word: `${s}s`, tone: 'busy', title: `Review #${n + 1} running, ${s} s elapsed`};
     }
 
@@ -142,17 +140,13 @@ export function statusOf(state: PanelState, now: number): Status {
         : {word: 'Current', tone: 'ok', title: `#${n} at ${at} matches the pad`};
 }
 
-function renderStatus(node: HTMLElement, state: PanelState, now: number): void {
-    const s = statusOf(state, now);
-    node.className = s.tone === 'busy' ? 'status busy' : 'status';
-    node.title = s.title;
-    node.replaceChildren(element('span', `dot ${s.tone}`), element('span', 'word', s.word));
-}
-
 export function renderHeader(parts: HeaderParts, state: PanelState, now = Date.now()): void {
     renderScore(parts.score, state);
     parts.spark.replaceChildren(sparkline(state));
-    renderStatus(parts.status, state, now);
+    const s = statusOf(state, now);
+    parts.status.className = s.tone === 'busy' ? 'status busy' : 'status';
+    parts.status.title = s.title;
+    parts.status.replaceChildren(element('span', `dot ${s.tone}`), element('span', 'word', s.word));
     const scores = state.timeline.map(item => item.score).join(', ');
     const {review} = state;
     let title = 'Open this session in History';

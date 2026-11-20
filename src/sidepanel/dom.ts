@@ -47,7 +47,6 @@ export type Hover = (source: 'pointer' | 'focus', lines: Lines | null) => void;
 export type Jump = {onReveal: Reveal; onHover?: Hover};
 
 export const rangeText = (start: number, end: number) => (end > start ? `L${start}–${end}` : `L${start}`);
-const revealTitle = (start: number, end: number) => `Show ${rangeText(start, end)} in editor`;
 
 /**
 Keyboard focus only: a row focused by a click shouldn't stay highlighted once the pointer leaves it.
@@ -94,7 +93,7 @@ export function makeRevealing(node: HTMLElement, start: number, end: number, {on
         onReveal(start, end);
     };
 
-    node.title = revealTitle(start, end);
+    node.title = `Show ${rangeText(start, end)} in editor`;
     node.addEventListener('click', reveal);
     node.addEventListener('keydown', event => {
         if (event.key !== 'Enter' && event.key !== ' ') {
