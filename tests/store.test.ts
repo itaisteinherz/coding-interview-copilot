@@ -222,7 +222,7 @@ describe('TabStore timeline, changes and asked questions', () => {
     const issue = (line: number, message: string) => ({
         line, endLine: null, severity: 'warning' as const, category: 'bug' as const, message,
     });
-    const reviewWith = (v: number, at: number, score: number, issues: Array<ReturnType<typeof issue>>, qs: string[] = []): Review => ({
+    const reviewWith = (v: number, at: number, score: number, issues: Array<ReturnType<typeof issue>>, qs: string[] = []): Review => ({ // eslint-disable-line max-params -- a terse fixture builder
         ...review(v, qs), reviewedAt: at, score, issues, reviewedCode: 'a\nb\nc\nd',
     });
     const run = (s: TabStore, r: Review | ReviewError, from = 0, to = 0) => {
