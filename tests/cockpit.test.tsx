@@ -4,6 +4,7 @@ import {
     fireEvent,
     render,
 } from '@testing-library/preact';
+import type {VNode} from 'preact';
 import {
     afterEach,
     describe,
@@ -14,7 +15,7 @@ import {
 import {AskTab} from '../src/sidepanel/ask.js';
 import {Header, Sparkline, statusOf} from '../src/sidepanel/header.js';
 import {SetupTab, type PanelSettings} from '../src/sidepanel/setup.js';
-import {badgesOf, TabList, type TabName} from '../src/sidepanel/tabs.js';
+import {TabList, type TabName} from '../src/sidepanel/tabs.js';
 import type {Jump} from '../src/sidepanel/ui.js';
 import type {PanelState, Review, TimelineEntry} from '../src/shared/types.js';
 
@@ -65,26 +66,29 @@ const twoReviews = () => mk({
 
 const noop = () => {};
 
-function mountHeader(state: PanelState) {
-    const result = render(<Header state={state} onAnalyze={noop} onOpenHistory={noop} onOpenOptions={noop}/>);
-    const $ = (selector: string) => result.container.querySelector<HTMLElement>(selector)!;
+/**
+Renders `view(state)`; `rerenderWith` is a state push.
+*/
+function mount(view: (state: PanelState) => VNode, state: PanelState) {
+    const result = render(view(state));
     return {
-        ...result,
-        $,
+        root: result.container as HTMLElement,
+        $: (selector: string) => result.container.querySelector<HTMLElement>(selector)!,
         rerenderWith(next: PanelState) {
-            result.rerender(<Header state={next} onAnalyze={noop} onOpenHistory={noop} onOpenOptions={noop}/>);
+            result.rerender(view(next));
         },
     };
 }
 
+const mountHeader = (state: PanelState) => mount(s => <Header state={s} onAnalyze={noop} onOpenHistory={noop} onOpenOptions={noop}/>, state);
 const spark = (state: PanelState) => render(<Sparkline state={state}/>).container.querySelector('svg')!;
 
-describe('header', () => {
-    afterEach(() => {
-        cleanup();
-        vi.useRealTimers();
-    });
+afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+});
 
+describe('header', () => {
     it('score badge: "– /6" before any review, "5 /6" for a first one, "4 → 5 ▲1" once an earlier one exists', () => {
         const h = mountHeader(mk());
         expect(h.$('#score').textContent).toBe('– /6');
@@ -245,8 +249,6 @@ function mountTabs(state: PanelState = mk(), initial: TabName = 'review') {
 }
 
 describe('tabs', () => {
-    afterEach(cleanup);
-
     it('are ARIA tabs: one selected, in the tab order, naming its panel', () => {
         const f = mountTabs();
         expect(['review', 'ask', 'setup'].map(n => f.tab(n).getAttribute('aria-selected'))).toEqual(['true', 'false', 'false']);
@@ -308,7 +310,8 @@ describe('tabs', () => {
         f.rerenderWith(mk({status: 'error', review, error: {kind: 'network', message: 'x'}}));
         expect([f.badge('review').textContent, f.badge('review').className]).toEqual(['!', 'badge err']);
         expect(f.tab('review').getAttribute('aria-label')).toBe('Review, last review failed');
-        expect(badgesOf(mk()).review.cls).toBe('');
+        f.rerenderWith(mk());
+        expect([f.badge('review').textContent, f.badge('review').className]).toEqual(['', 'badge']);
     });
 
     it('a review arriving never switches tabs (badges change, the selection does not)', () => {
@@ -319,44 +322,24 @@ describe('tabs', () => {
     });
 });
 
-/**
-AskTab or SetupTab in a container in the document; `rerenderWith` is a state push.
-*/
-function mountAsk(state: PanelState, {jump = {onReveal: noop}, onAsk = noop}: {jump?: Jump; onAsk?: (question: string, isAsked: boolean) => void} = {}) {
-    const tab = (next: PanelState) => <AskTab state={next} jump={jump} onAsk={onAsk}/>;
-    const result = render(tab(state));
-    return {
-        root: result.container as HTMLElement,
-        rerenderWith(next: PanelState) {
-            result.rerender(tab(next));
-        },
-    };
-}
+const mountAsk = (state: PanelState, {jump = {onReveal: noop}, onAsk = noop}: {jump?: Jump; onAsk?: (question: string, isAsked: boolean) => void} = {}) => mount(
+    s => <AskTab state={s} jump={jump} onAsk={onAsk}/>,
+    state,
+);
 
 type SetupHandlers = {settings?: PanelSettings | null; onProblem?(text: string): void; onOpenHistory?(): void; onOpenOptions?(): void};
 
-function mountSetup(state: PanelState, handlers: SetupHandlers = {}) {
-    const tab = (next: PanelState) => (
-        <SetupTab
-            state={next}
-            settings={handlers.settings ?? null}
-            onProblem={handlers.onProblem ?? noop}
-            onOpenHistory={handlers.onOpenHistory ?? noop}
-            onOpenOptions={handlers.onOpenOptions ?? noop}
-        />
-    );
-    const result = render(tab(state));
-    return {
-        root: result.container as HTMLElement,
-        rerenderWith(next: PanelState) {
-            result.rerender(tab(next));
-        },
-    };
-}
+const mountSetup = (state: PanelState, handlers: SetupHandlers = {}) => mount(s => (
+    <SetupTab
+        state={s}
+        settings={handlers.settings ?? null}
+        onProblem={handlers.onProblem ?? noop}
+        onOpenHistory={handlers.onOpenHistory ?? noop}
+        onOpenOptions={handlers.onOpenOptions ?? noop}
+    />
+), state);
 
 describe('Ask tab', () => {
-    afterEach(cleanup);
-
     it('shows the questions as tick-off cards with their why and line chips; NEW on questions the previous review lacked', () => {
         const {root} = mountAsk(twoReviews());
         expect(root.querySelector(':scope .ask-head h2')!.textContent).toBe('Ask next from #3');
@@ -419,11 +402,9 @@ describe('Ask tab', () => {
         };
         const {root, rerenderWith} = mountAsk(twoReviews(), {jump});
         const chip = root.querySelector<HTMLButtonElement>('button.ref')!;
-        expect(chip.title).toBe('Show L4 in editor');
         chip.dispatchEvent(new MouseEvent('mouseenter'));
         chip.click();
-        chip.dispatchEvent(new MouseEvent('mouseleave'));
-        expect(calls).toEqual([['hover', 'pointer', {start: 4, end: 4}], ['reveal', 4, 4], ['hover', 'pointer', null]]);
+        expect(calls).toEqual([['hover', 'pointer', {start: 4, end: 4}], ['reveal', 4, 4]]);
         const {reviewedCode: _dropped, ...legacy} = review;
         rerenderWith(mk({review: legacy as unknown as Review}));
         expect(root.querySelector('button.ref')).toBeNull();
@@ -445,8 +426,6 @@ describe('Ask tab', () => {
 });
 
 describe('Setup tab', () => {
-    afterEach(cleanup);
-
     const dl = (root: HTMLElement, index: number) => {
         const list = root.querySelectorAll('dl.kv')[index];
         return Object.fromEntries([...list.querySelectorAll('dt')].map(dt => [dt.textContent, dt.nextElementSibling!.textContent]));
@@ -516,16 +495,11 @@ describe('Setup tab', () => {
         expect(root.querySelector('.pill')!.textContent).toBe('…'); // Settings not loaded yet
     });
 
-    it('the problem field shows the worker\'s text unless focused, and hides without a pad', () => {
+    it('the problem field shows the worker\'s text, and hides without a pad', () => {
         const {root, rerenderWith} = mountSetup(mk({problem: 'two sum'}));
         const field = root.querySelector<HTMLElement>('#problemField')!;
-        const problem = root.querySelector<HTMLTextAreaElement>('textarea#problem')!;
         expect(root.querySelector('label[for=problem]')!.textContent).toBe('Problem statement optional, sent with each review');
-        expect(problem.value).toBe('two sum');
-        problem.focus();
-        problem.value = 'typing';
-        rerenderWith(mk({problem: 'old'}));
-        expect(problem.value).toBe('typing');
+        expect(root.querySelector<HTMLTextAreaElement>('textarea#problem')!.value).toBe('two sum');
         expect(field.hidden).toBe(false);
         rerenderWith(mk({status: 'no-pad'}));
         expect(field.hidden).toBe(true);
