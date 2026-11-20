@@ -262,7 +262,7 @@ export function createBackground(deps: Deps) {
             result = {kind: 'network' as const, message: error instanceof Error ? error.message : String(error)};
         }
 
-        if (!store.finishAnalysis(tabId, begun.requestId, result)) {
+        if (!store.finishAnalysis(tabId, begun.requestId, result, now())) {
             return;
         }
 
@@ -303,7 +303,7 @@ export function createBackground(deps: Deps) {
             return;
         }
 
-        store.onSnapshot(tabId, message.snapshot);
+        store.onSnapshot(tabId, message.snapshot, padUrl);
         void deps.history?.snapshot(tabId, message.snapshot, {padUrl, problem: store.state(tabId).problem}).catch(noop);
         persist(tabId);
         try {
@@ -404,6 +404,15 @@ export function createBackground(deps: Deps) {
 
             case 'reveal': {
                 sendReveal(tabId, m.start, m.end);
+                break;
+            }
+
+            case 'ask': {
+                if (store.setAsked(tabId, m.question, m.asked)) {
+                    persist(tabId);
+                    push(tabId);
+                }
+
                 break;
             }
         }

@@ -37,7 +37,7 @@ const review: Review = {
     servedBy: 'gpt-test',
 };
 const base: PanelState = {
-    status: 'ready', snapshot: null, review: null, error: null, stale: false, problem: '', progress: null, totalUsage: null,
+    status: 'ready', snapshot: null, review: null, error: null, stale: false, problem: '', progress: null, totalUsage: null, timeline: [], changes: null, asked: [], padUrl: null,
 };
 const mk = (p: Partial<PanelState> = {}): PanelState => ({...base, ...p});
 const root = () => document.createElement('div');

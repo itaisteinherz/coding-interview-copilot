@@ -150,6 +150,37 @@ describe('history page rendering', () => {
         expect(text(detail)).toContain('No sessions yet');
     });
 
+    it('opens on the newest session of the pad given as initialPad (the panel\'s ?pad=), else the newest overall', async () => {
+        const fake = fakeStorage();
+        const a1 = session('a', t0);
+        const a2 = newSession('a2', 'https://rustpad.io/#a', t0 + 7_200_000);
+        addSnapshot(a2, snap('y = 1', 1, t0 + 7_200_000), {now: t0 + 7_200_000});
+        const b = session('b', t0 + 9_000_000);
+        await saveSession(fake.storage, a1, {});
+        await saveSession(fake.storage, a2, {a: metaOf(a1)});
+        await saveSession(fake.storage, b, {a: metaOf(a1), a2: metaOf(a2)});
+        const open = async (initialPad?: string) => {
+            const page = createHistoryPage({
+                storage: fake.storage,
+                lock: createLock(undefined),
+                list: document.createElement('ul'),
+                detail: document.createElement('main'),
+                deleteAll: document.createElement('button'),
+                status: document.createElement('p'),
+                confirm: () => false,
+                download() {},
+                isRecording: async () => true,
+                initialPad,
+            });
+            await page.refresh();
+            return page.selectedId;
+        };
+
+        expect(await open('https://rustpad.io/#a')).toBe('a2');
+        expect(await open('https://rustpad.io/#unknown')).toBe('b');
+        expect(await open()).toBe('b');
+    });
+
     it('src/history never assigns innerHTML (all text goes in as text nodes)', () => {
         for (const f of readdirSync('src/history')) {
             expect(readFileSync(join('src/history', f), 'utf8'), f).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/u);

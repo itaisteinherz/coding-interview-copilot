@@ -23,7 +23,7 @@ const stepper = $('progress');
 const pinned = pinnedTabId(location.search);
 
 const NO_PAD: PanelState = {
-    status: 'no-pad', snapshot: null, review: null, error: null, stale: false, problem: '', progress: null, totalUsage: null,
+    status: 'no-pad', snapshot: null, review: null, error: null, stale: false, problem: '', progress: null, totalUsage: null, timeline: [], changes: null, asked: [], padUrl: null,
 };
 
 let latest: PanelState = NO_PAD;

@@ -5,8 +5,21 @@ import {
     type Phase,
     type Review,
     type Snapshot,
+    type TimelineEntry,
     type Usage,
 } from '../shared/types.js';
+import {
+    changeText,
+    diffReviews,
+    isSameQuestion,
+    type ReviewDiff,
+} from '../shared/review-diff.js';
+import {bandOf} from '../shared/score.js';
+
+/**
+Timeline entries kept per tab (the newest review included); older ones are dropped, the review count goes on.
+*/
+export const MAX_TIMELINE = 20;
 
 type Tab = {
     snapshot: Snapshot | null;
@@ -18,6 +31,15 @@ type Tab = {
     finishedId: number;
     progress: PanelState['progress'];
     totalUsage: Usage;
+    timeline: TimelineEntry[];
+    reviewCount: number;
+    changes: ReviewDiff | null;
+    asked: string[];
+    padUrl: string | null;
+    /**
+    When each in-flight request started, for the review's duration.
+    */
+    starts: Map<number, number>;
 };
 
 /**
@@ -29,11 +51,32 @@ export type PersistedTab = {
     review: Review | null;
     error: ReviewError | null;
     totalUsage?: Usage;
+    // Added with the timeline; missing in records written by older versions.
+    timeline?: TimelineEntry[];
+    reviewCount?: number;
+    changes?: ReviewDiff | null;
+    asked?: string[];
+    padUrl?: string | null;
 };
 
 const noUsage = (): Usage => ({
     input: 0, cached: 0, output: 0, reasoning: 0,
 });
+
+function entryOf(r: Review, seq: number, change: string, durationMs?: number): TimelineEntry {
+    return {
+        seq,
+        reviewedAt: r.reviewedAt,
+        score: r.score,
+        band: bandOf(r.score),
+        ...(durationMs !== undefined && {durationMs}),
+        issues: r.issues.map(({line, endLine, category, message}) => ({
+            line, endLine, category, message,
+        })),
+        questions: r.questions.map(q => q.question),
+        change,
+    };
+}
 
 /**
 True when `r` is a review of the code in `s`: the same version, or the same text under a newer version (e.g. an edit undone).
@@ -46,9 +89,35 @@ export function isReviewOf(r: Review, s: Snapshot): boolean {
 export class TabStore {
     private readonly tabs = new Map<number, Tab>();
 
+    /**
+  Adds `r` to the timeline and compares it with the review it replaces. Ticks carry over to matching questions.
+  */
+    private recordReview(t: Tab, r: Review, durationMs?: number): void {
+        const previous = t.review;
+        t.changes = previous ? diffReviews(previous, r) : null;
+        t.reviewCount = Math.max(t.reviewCount, t.timeline.at(-1)?.seq ?? 0) + 1;
+        t.timeline = [...t.timeline, entryOf(r, t.reviewCount, changeText(t.changes, r.issues.length), durationMs)].slice(-MAX_TIMELINE);
+        const {asked} = t;
+        t.asked = r.questions.map(q => q.question).filter(q => asked.some(a => isSameQuestion(a, q)));
+    }
+
     private fresh(): Tab {
         return {
-            snapshot: null, noEditor: false, review: null, error: null, problem: '', startedId: 0, finishedId: 0, progress: null, totalUsage: noUsage(),
+            snapshot: null,
+            noEditor: false,
+            review: null,
+            error: null,
+            problem: '',
+            startedId: 0,
+            finishedId: 0,
+            progress: null,
+            totalUsage: noUsage(),
+            timeline: [],
+            reviewCount: 0,
+            changes: null,
+            asked: [],
+            padUrl: null,
+            starts: new Map(),
         };
     }
 
@@ -65,7 +134,16 @@ export class TabStore {
     serialize(tabId: number): PersistedTab | undefined {
         const t = this.tabs.get(tabId);
         return t && {
-            snapshot: t.snapshot, noEditor: t.noEditor, review: t.review, error: t.error, totalUsage: t.totalUsage,
+            snapshot: t.snapshot,
+            noEditor: t.noEditor,
+            review: t.review,
+            error: t.error,
+            totalUsage: t.totalUsage,
+            timeline: t.timeline,
+            reviewCount: t.reviewCount,
+            changes: t.changes,
+            asked: t.asked,
+            padUrl: t.padUrl,
         };
     }
 
@@ -77,8 +155,24 @@ export class TabStore {
             return;
         }
 
+        let timeline = Array.isArray(rec.timeline) ? rec.timeline : [];
+        if (rec.review && timeline.at(-1)?.reviewedAt !== rec.review.reviewedAt) {
+            // A record from before the timeline existed: its review becomes the first entry.
+            timeline = [entryOf(rec.review, 1, changeText(null, rec.review.issues.length))];
+        }
+
         this.tabs.set(tabId, {
-            ...this.fresh(), snapshot: rec.snapshot, noEditor: rec.noEditor, review: rec.review, error: rec.error, totalUsage: {...noUsage(), ...rec.totalUsage},
+            ...this.fresh(),
+            snapshot: rec.snapshot,
+            noEditor: rec.noEditor,
+            review: rec.review,
+            error: rec.error,
+            totalUsage: {...noUsage(), ...rec.totalUsage},
+            timeline,
+            reviewCount: Math.max(rec.reviewCount ?? 0, timeline.at(-1)?.seq ?? 0),
+            changes: rec.changes ?? null,
+            asked: Array.isArray(rec.asked) ? rec.asked : [],
+            padUrl: rec.padUrl ?? null,
         });
     }
 
@@ -90,10 +184,13 @@ export class TabStore {
         return this.tabs.has(tabId);
     }
 
-    onSnapshot(tabId: number, s: Snapshot): void {
+    onSnapshot(tabId: number, s: Snapshot, padUrl?: string): void {
         const t = this.tab(tabId);
         t.snapshot = s;
         t.noEditor = false;
+        if (padUrl !== undefined && padUrl !== '') {
+            t.padUrl = padUrl;
+        }
     }
 
     onNoEditor(tabId: number): void {
@@ -114,6 +211,7 @@ export class TabStore {
         }
 
         const requestId = ++t.startedId;
+        t.starts.set(requestId, now);
         t.error = null;
         t.progress = {
             phase: 'sending', reached: ['sending'], phaseStartedAt: now, startedAt: now,
@@ -143,8 +241,10 @@ export class TabStore {
     /**
   Returns false when the result is dropped because a newer request already finished.
   */
-    finishAnalysis(tabId: number, requestId: number, r: Review | ReviewError): boolean {
+    finishAnalysis(tabId: number, requestId: number, r: Review | ReviewError, now = Date.now()): boolean {
         const t = this.tabs.get(tabId);
+        const startedAt = t?.starts.get(requestId);
+        t?.starts.delete(requestId);
         if (!t || requestId <= t.finishedId) {
             return false;
         }
@@ -157,6 +257,7 @@ export class TabStore {
         if ('kind' in r) {
             t.error = r;
         } else {
+            this.recordReview(t, r, startedAt === undefined ? undefined : Math.max(0, now - startedAt));
             t.review = r;
             if (r.usage) {
                 t.totalUsage = {
@@ -170,6 +271,20 @@ export class TabStore {
             t.error = null;
         }
 
+        return true;
+    }
+
+    /**
+  Ticks or unticks one of the shown review's questions; false when the review has no such question.
+  */
+    setAsked(tabId: number, question: string, isAsked: boolean): boolean {
+        const t = this.tabs.get(tabId);
+        if (!t?.review?.questions.some(q => q.question === question)) {
+            return false;
+        }
+
+        const others = t.asked.filter(q => q !== question);
+        t.asked = isAsked ? [...others, question] : others;
         return true;
     }
 
@@ -207,6 +322,10 @@ export class TabStore {
             problem: t.problem,
             totalUsage: Object.values(t.totalUsage).some(n => n > 0) ? {...t.totalUsage} : null,
             progress: status === 'analyzing' ? t.progress : null,
+            timeline: [...t.timeline],
+            changes: t.changes,
+            asked: [...t.asked],
+            padUrl: t.padUrl,
         };
     }
 }
