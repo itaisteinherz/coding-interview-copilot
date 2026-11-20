@@ -1,15 +1,15 @@
-import {describe, expect, it} from 'vitest';
-import {renderAsk} from '../src/sidepanel/ask.js';
+import {act, cleanup, render} from '@testing-library/preact';
 import {
-    renderHeader,
-    renderStepper,
-    sparkline,
-    statusOf,
-    syncAnalyze,
-    tickElapsed,
-} from '../src/sidepanel/header.js';
+    afterEach,
+    describe,
+    expect,
+    it,
+    vi,
+} from 'vitest';
+import {renderAsk} from '../src/sidepanel/ask.js';
+import {Header, Sparkline, statusOf} from '../src/sidepanel/header.js';
 import {renderSetup, syncProblem} from '../src/sidepanel/setup.js';
-import {initTabs, renderBadges} from '../src/sidepanel/tabs.js';
+import {badgesOf, TabList, type TabName} from '../src/sidepanel/tabs.js';
 import type {PanelState, Review, TimelineEntry} from '../src/shared/types.js';
 
 const review: Review = {
@@ -57,52 +57,62 @@ const twoReviews = () => mk({
     changes: {issues: ['same', 'new'], fixed: [], newQuestions: [false, false, true]},
 });
 
-function headerParts() {
+const noop = () => {};
+
+function mountHeader(state: PanelState) {
+    const result = render(<Header state={state} onAnalyze={noop} onOpenHistory={noop} onOpenOptions={noop}/>);
+    const $ = (selector: string) => result.container.querySelector<HTMLElement>(selector)!;
     return {
-        score: document.createElement('span'),
-        spark: document.createElement('span'),
-        status: document.createElement('span'),
-        scoreLink: document.createElement('button'),
+        ...result,
+        $,
+        rerenderWith(next: PanelState) {
+            result.rerender(<Header state={next} onAnalyze={noop} onOpenHistory={noop} onOpenOptions={noop}/>);
+        },
     };
 }
 
+const spark = (state: PanelState) => render(<Sparkline state={state}/>).container.querySelector('svg')!;
+
 describe('header', () => {
+    afterEach(() => {
+        cleanup();
+        vi.useRealTimers();
+    });
+
     it('score badge: "– /6" before any review, "5 /6" for a first one, "4 → 5 ▲1" once an earlier one exists', () => {
-        const h = headerParts();
-        renderHeader(h, mk());
-        expect(h.score.textContent).toBe('– /6');
-        expect(h.score.className).toBe('score none');
-        expect(h.score.dataset.score).toBeUndefined();
-        renderHeader(h, mk({review, timeline: [entry(1, 5, review.reviewedAt)]}));
-        expect(h.score.textContent).toBe('5 /6');
-        expect(h.score.className).toBe('score strong');
-        expect(h.score.dataset.score).toBe('5');
-        renderHeader(h, twoReviews());
-        expect(h.score.textContent).toBe('4→5▲1');
-        expect(h.score.querySelector('.delta')!.className).toBe('delta up');
-        expect(h.scoreLink.title).toBe('#3 scored 5/6 Strong, up from 4. Scores in this tab: 2, 4, 5. Open this session in History');
+        const h = mountHeader(mk());
+        expect(h.$('#score').textContent).toBe('– /6');
+        expect(h.$('#score').className).toBe('score none');
+        expect(h.$('#score').dataset.score).toBeUndefined();
+        h.rerenderWith(mk({review, timeline: [entry(1, 5, review.reviewedAt)]}));
+        expect(h.$('#score').textContent).toBe('5 /6');
+        expect(h.$('#score').className).toBe('score strong');
+        expect(h.$('#score').dataset.score).toBe('5');
+        h.rerenderWith(twoReviews());
+        expect(h.$('#score').textContent).toBe('4→5▲1');
+        expect(h.$('#score .delta').className).toBe('delta up');
+        expect(h.$('#scoreLink').title).toBe('#3 scored 5/6 Strong, up from 4. Scores in this tab: 2, 4, 5. Open this session in History');
     });
 
     it('a drop reads ▼ with the half point, no change reads =', () => {
-        const h = headerParts();
-        renderHeader(h, mk({review: {...review, score: 3.5}, timeline: [entry(1, 4, 1), entry(2, 3.5, review.reviewedAt)]}));
-        expect(h.score.querySelector('.delta')!.textContent).toBe('▼0.5');
-        renderHeader(h, mk({review: {...review, score: 4}, timeline: [entry(1, 4, 1), entry(2, 4, review.reviewedAt)]}));
-        expect(h.score.querySelector('.delta')!.textContent).toBe('=');
+        const h = mountHeader(mk({review: {...review, score: 3.5}, timeline: [entry(1, 4, 1), entry(2, 3.5, review.reviewedAt)]}));
+        expect(h.$('#score .delta').textContent).toBe('▼0.5');
+        h.rerenderWith(mk({review: {...review, score: 4}, timeline: [entry(1, 4, 1), entry(2, 4, review.reviewedAt)]}));
+        expect(h.$('#score .delta').textContent).toBe('=');
     });
 
     it('sparkline: one point per review, oldest to newest, the newest in its band colour; a hollow pending point while analyzing', () => {
-        const spark = sparkline(twoReviews());
-        const points = spark.querySelector('polyline')!.getAttribute('points')!.split(' ').map(p => p.split(',').map(Number));
+        const done = spark(twoReviews());
+        const points = done.querySelector('polyline')!.getAttribute('points')!.split(' ').map(p => p.split(',').map(Number));
         expect(points).toHaveLength(3);
         expect(points[0][0]).toBeLessThan(points[2][0]);
         expect(points[0][1]).toBeGreaterThan(points[2][1]); // Higher score, higher point
-        expect(spark.querySelector('.spark-last')!.getAttribute('class')).toBe('spark-last strong');
-        expect(spark.querySelector('.spark-pending')).toBeNull();
-        const running = sparkline({...twoReviews(), status: 'analyzing', progress: progress('sending', ['sending'])});
+        expect(done.querySelector('.spark-last')!.getAttribute('class')).toBe('spark-last strong');
+        expect(done.querySelector('.spark-pending')).toBeNull();
+        const running = spark({...twoReviews(), status: 'analyzing', progress: progress('sending', ['sending'])});
         expect(running.querySelector('.spark-pending')).not.toBeNull();
-        expect(sparkline(mk()).querySelector('.spark-base')).not.toBeNull();
-        expect(sparkline(mk()).querySelector('circle')).toBeNull();
+        expect(spark(mk()).querySelector('.spark-base')).not.toBeNull();
+        expect(spark(mk()).querySelector('circle')).toBeNull();
     });
 
     it('status: one word, or the elapsed seconds while analyzing', () => {
@@ -120,44 +130,69 @@ describe('header', () => {
         expect(statusOf(mk({review}), 0).tone).toBe('ok');
     });
 
-    it('renders the status with a coloured dot; the tick updates only the seconds', () => {
-        const h = headerParts();
+    it('renders the status with a coloured dot; the ticker counts the seconds while analyzing and stops after', () => {
+        vi.useFakeTimers({now: 1000});
         const state = mk({status: 'analyzing', review, progress: progress('thinking', ['sending', 'thinking'])});
-        renderHeader(h, state, 3000);
-        expect(h.status.className).toBe('status busy');
-        expect(h.status.querySelector('.dot')!.className).toBe('dot busy');
-        const word = h.status.querySelector('.word')!;
-        expect(word.textContent).toBe('2s');
-        tickElapsed(h.status, state, 8000);
-        expect(h.status.querySelector('.word')).toBe(word);
-        expect(word.textContent).toBe('7s');
-        tickElapsed(h.status, mk({review}), 9000);
-        expect(word.textContent).toBe('7s');
+        const h = mountHeader(state);
+        expect(h.$('#status').className).toBe('status busy');
+        expect(h.$('#status .dot').className).toBe('dot busy');
+        const word = h.$('#status .word');
+        expect(word.textContent).toBe('0s');
+        void act(() => {
+            vi.advanceTimersByTime(3000);
+        });
+        expect(h.$('#status .word')).toBe(word);
+        expect(word.textContent).toBe('3s');
+        expect(h.$('#status').title).toBe('Review #2 running, 3 s elapsed');
+        h.rerenderWith(mk({review}));
+        expect(vi.getTimerCount()).toBe(0);
+        expect(word.textContent).toBe('Current');
     });
 
     it('Analyze reads "Analyzing" with a spinner and is busy and disabled while a review runs', () => {
-        const button = document.createElement('button');
-        syncAnalyze(button, mk({review}));
-        expect(button.textContent).toBe('Analyze');
-        expect(button.disabled).toBe(false);
-        expect(button.getAttribute('aria-busy')).toBe('false');
-        syncAnalyze(button, mk({status: 'analyzing', progress: progress('sending', ['sending'])}));
-        expect(button.textContent).toBe('Analyzing');
-        expect(button.querySelector('.spinner')).not.toBeNull();
-        expect(button.disabled).toBe(true);
-        expect(button.getAttribute('aria-busy')).toBe('true');
-        expect(button.title).toBe('A review is running');
+        const h = mountHeader(mk({review}));
+        const button = () => h.$('#analyze') as HTMLButtonElement;
+        expect(button().textContent).toBe('Analyze');
+        expect(button().disabled).toBe(false);
+        expect(button().getAttribute('aria-busy')).toBe('false');
+        h.rerenderWith(mk({status: 'analyzing', progress: progress('sending', ['sending'])}));
+        expect(button().textContent).toBe('Analyzing');
+        expect(button().querySelector('.spinner')).not.toBeNull();
+        expect(button().disabled).toBe(true);
+        expect(button().getAttribute('aria-busy')).toBe('true');
+        expect(button().title).toBe('A review is running');
         for (const status of ['no-pad', 'no-editor', 'empty'] as const) {
-            syncAnalyze(button, mk({status}));
-            expect(button.disabled).toBe(true);
-            expect(button.textContent).toBe('Analyze');
+            h.rerenderWith(mk({status}));
+            expect(button().disabled).toBe(true);
+            expect(button().textContent).toBe('Analyze');
         }
+    });
+
+    it('Analyze, the score, History and Options call their handlers', () => {
+        const calls: string[] = [];
+        const {container} = render(<Header
+            state={mk({review})}
+            onAnalyze={() => {
+                calls.push('analyze');
+            }}
+            onOpenHistory={() => {
+                calls.push('history');
+            }}
+            onOpenOptions={() => {
+                calls.push('options');
+            }}
+        />);
+        for (const id of ['analyze', 'scoreLink', 'history', 'options']) {
+            container.querySelector<HTMLButtonElement>(`#${id}`)!.click();
+        }
+
+        expect(calls).toEqual(['analyze', 'history', 'history', 'options']);
     });
 
     describe('progress bar', () => {
         it('marks done, current, skipped and pending steps with short labels and full titles; no time in it', () => {
-            const root = document.createElement('div');
-            renderStepper(root, mk({status: 'analyzing', progress: progress('writing', ['sending', 'thinking', 'writing'])}));
+            const h = mountHeader(mk({status: 'analyzing', progress: progress('writing', ['sending', 'thinking', 'writing'])}));
+            const root = h.$('#progress');
             const items = [...root.querySelectorAll(':scope ol.progress > li')];
             expect(items.map(li => li.className)).toEqual(['done', 'skipped', 'done', 'current', '']);
             expect(items.map(li => li.querySelector('.label')!.textContent)).toEqual(['Send', 'Start', 'Think', 'Write', 'Check']);
@@ -167,59 +202,58 @@ describe('header', () => {
         });
 
         it('is empty unless analyzing', () => {
-            const root = document.createElement('div');
-            renderStepper(root, mk({status: 'analyzing', progress: progress('sending', ['sending'])}));
-            expect(root.childElementCount).toBe(1);
-            renderStepper(root, mk({review}));
-            expect(root.childElementCount).toBe(0);
+            const h = mountHeader(mk({status: 'analyzing', progress: progress('sending', ['sending'])}));
+            expect(h.$('#progress').childElementCount).toBe(1);
+            h.rerenderWith(mk({review}));
+            expect(h.$('#progress').childNodes).toHaveLength(0); // Matches #progress:empty
         });
     });
 });
 
-function tabsFixture() {
-    document.body.innerHTML = `
-        <div role="tablist" id="list">
-            <button role="tab" data-tab="review" aria-controls="p-review">Review<span class="badge" id="b-review"></span></button>
-            <button role="tab" data-tab="ask" aria-controls="p-ask">Ask<span class="badge" id="b-ask"></span></button>
-            <button role="tab" data-tab="setup" aria-controls="p-setup">Setup<span class="badge" id="b-setup"></span></button>
-        </div>
-        <section role="tabpanel" id="p-review"></section><section role="tabpanel" id="p-ask"></section><section role="tabpanel" id="p-setup"></section>`;
-    const $ = (id: string) => document.querySelector<HTMLElement>(`#${id}`)!;
+/**
+TabList with its selection held the way the panel holds it.
+*/
+function mountTabs(state: PanelState = mk(), initial: TabName = 'review') {
+    let selected = initial;
+    const tabsFor = (next: PanelState) => (
+        <TabList
+            selected={selected}
+            state={next}
+            onSelect={tab => {
+                selected = tab;
+                result.rerender(tabsFor(next));
+            }}
+        />
+    );
+    const result = render(tabsFor(state));
     return {
-        list: $('list'),
-        tab: (name: string) => document.querySelector<HTMLElement>(`[data-tab=${CSS.escape(name)}]`)!,
-        panel: (name: string) => $(`p-${name}`),
-        badges: {review: $('b-review'), ask: $('b-ask'), setup: $('b-setup')},
-    };
-}
-
-function memoryStorage(initial: Record<string, string> = {}) {
-    const data = new Map(Object.entries(initial));
-    return {
-        data,
-        getItem: (k: string) => data.get(k) ?? null,
-        setItem(k: string, v: string) {
-            data.set(k, v);
+        tab: (name: string) => result.container.querySelector<HTMLElement>(`[data-tab=${CSS.escape(name)}]`)!,
+        badge: (name: string) => result.container.querySelector<HTMLElement>(`#badge-${name}`)!,
+        get selected() {
+            return selected;
+        },
+        rerenderWith(next: PanelState) {
+            result.rerender(tabsFor(next));
         },
     };
 }
 
 describe('tabs', () => {
-    it('are ARIA tabs: one selected, in the tab order, its panel shown', () => {
-        const f = tabsFixture();
-        initTabs(f.list, {key: 'k'});
+    afterEach(cleanup);
+
+    it('are ARIA tabs: one selected, in the tab order, naming its panel', () => {
+        const f = mountTabs();
         expect(['review', 'ask', 'setup'].map(n => f.tab(n).getAttribute('aria-selected'))).toEqual(['true', 'false', 'false']);
         expect(['review', 'ask', 'setup'].map(n => f.tab(n).tabIndex)).toEqual([0, -1, -1]);
-        expect(['review', 'ask', 'setup'].map(n => f.panel(n).hidden)).toEqual([false, true, true]);
+        expect(['review', 'ask', 'setup'].map(n => f.tab(n).getAttribute('aria-controls'))).toEqual(['panel-review', 'panel-ask', 'panel-setup']);
         f.tab('setup').click();
+        expect(f.selected).toBe('setup');
         expect(f.tab('setup').getAttribute('aria-selected')).toBe('true');
-        expect(f.panel('setup').hidden).toBe(false);
-        expect(f.panel('review').hidden).toBe(true);
+        expect(f.tab('review').getAttribute('aria-selected')).toBe('false');
     });
 
     it('arrow keys move and wrap, Home and End jump, focus follows', () => {
-        const f = tabsFixture();
-        const tabs = initTabs(f.list, {key: 'k'});
+        const f = mountTabs();
         const press = (key: string) => {
             const event = new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true});
             document.activeElement!.dispatchEvent(event);
@@ -228,74 +262,54 @@ describe('tabs', () => {
 
         f.tab('review').focus();
         expect(press('ArrowRight')).toBe(true);
-        expect(tabs.selected).toBe('ask');
+        expect(f.selected).toBe('ask');
         expect(document.activeElement).toBe(f.tab('ask'));
         press('ArrowRight');
-        press('ArrowRight');
-        expect(tabs.selected).toBe('review');
+        expect(f.selected).toBe('setup');
+        press('ArrowRight'); // Wraps from Setup to Review
+        expect(f.selected).toBe('review');
+        expect(document.activeElement).toBe(f.tab('review'));
         press('ArrowLeft');
-        expect(tabs.selected).toBe('setup');
+        expect(f.selected).toBe('setup');
         press('Home');
-        expect(tabs.selected).toBe('review');
+        expect(f.selected).toBe('review');
+        expect(document.activeElement).toBe(f.tab('review'));
         press('End');
-        expect(tabs.selected).toBe('setup');
+        expect(f.selected).toBe('setup');
+        expect(document.activeElement).toBe(f.tab('setup'));
+        expect(['review', 'ask', 'setup'].map(n => f.tab(n).getAttribute('aria-selected'))).toEqual(['false', 'false', 'true']);
+        expect(['review', 'ask', 'setup'].map(n => f.tab(n).tabIndex)).toEqual([-1, -1, 0]);
         expect(press('a')).toBe(false);
     });
 
-    it('remembers the selected tab per panel and tolerates storage that throws', () => {
-        const storage = memoryStorage({'k.7': 'ask'});
-        const f = tabsFixture();
-        const tabs = initTabs(f.list, {storage, key: 'k.7'});
-        expect(tabs.selected).toBe('ask');
-        f.tab('setup').click();
-        expect(storage.data.get('k.7')).toBe('setup');
-        const broken = {
-            getItem(): string | null {
-                throw new Error('blocked');
-            },
-            setItem() {
-                throw new Error('blocked');
-            },
-        };
-        const g = tabsFixture();
-        const other = initTabs(g.list, {storage: broken, key: 'k'});
-        expect(other.selected).toBe('review');
-        g.tab('ask').click();
-        expect(other.selected).toBe('ask');
-        const h = tabsFixture();
-        expect(initTabs(h.list, {storage: memoryStorage({k: 'bogus'}), key: 'k'}).selected).toBe('review');
-    });
-
     it('badges: Review counts issues coloured by the worst kind, or "!" after a failure; Ask counts what is left; Setup is a dot', () => {
-        const f = tabsFixture();
-        renderBadges(f.badges, mk());
-        expect(f.badges.review.textContent).toBe('');
-        expect(f.badges.ask.textContent).toBe('–');
-        expect(f.badges.setup.className).toBe('badge dotb off');
-        renderBadges(f.badges, mk({review, asked: ['What about ties?'], problem: 'Top k'}));
-        expect([f.badges.review.textContent, f.badges.review.className]).toEqual(['2', 'badge sev-integrity']);
-        expect([f.badges.ask.textContent, f.badges.ask.className]).toEqual(['2', 'badge acc']);
-        expect(f.badges.setup.className).toBe('badge dotb');
+        const f = mountTabs();
+        expect(f.badge('review').textContent).toBe('');
+        expect(f.badge('ask').textContent).toBe('–');
+        expect(f.badge('setup').className).toBe('badge dotb off');
+        f.rerenderWith(mk({review, asked: ['What about ties?'], problem: 'Top k'}));
+        expect([f.badge('review').textContent, f.badge('review').className]).toEqual(['2', 'badge sev-integrity']);
+        expect([f.badge('ask').textContent, f.badge('ask').className]).toEqual(['2', 'badge acc']);
+        expect(f.badge('setup').className).toBe('badge dotb');
         expect(f.tab('review').getAttribute('aria-label')).toBe('Review, 2 issues');
         expect(f.tab('ask').getAttribute('aria-label')).toBe('Ask, 2 questions left');
         expect(f.tab('setup').getAttribute('aria-label')).toBe('Setup, problem statement set');
         const withError = {...review, issues: [...review.issues, {...review.issues[0], severity: 'error' as const}]};
-        renderBadges(f.badges, mk({review: withError}));
-        expect(f.badges.review.className).toBe('badge sev-error');
-        renderBadges(f.badges, mk({review: {...review, issues: []}}));
-        expect([f.badges.review.textContent, f.badges.review.className]).toEqual(['0', 'badge ok']);
-        renderBadges(f.badges, mk({status: 'error', review, error: {kind: 'network', message: 'x'}}));
-        expect([f.badges.review.textContent, f.badges.review.className]).toEqual(['!', 'badge err']);
+        f.rerenderWith(mk({review: withError}));
+        expect(f.badge('review').className).toBe('badge sev-error');
+        f.rerenderWith(mk({review: {...review, issues: []}}));
+        expect([f.badge('review').textContent, f.badge('review').className]).toEqual(['0', 'badge ok']);
+        f.rerenderWith(mk({status: 'error', review, error: {kind: 'network', message: 'x'}}));
+        expect([f.badge('review').textContent, f.badge('review').className]).toEqual(['!', 'badge err']);
         expect(f.tab('review').getAttribute('aria-label')).toBe('Review, last review failed');
+        expect(badgesOf(mk()).review.cls).toBe('');
     });
 
     it('a review arriving never switches tabs (badges change, the selection does not)', () => {
-        const f = tabsFixture();
-        const tabs = initTabs(f.list, {key: 'k'});
-        f.tab('setup').click();
-        renderBadges(f.badges, twoReviews());
-        expect(tabs.selected).toBe('setup');
-        expect(f.panel('setup').hidden).toBe(false);
+        const f = mountTabs(mk(), 'setup');
+        f.rerenderWith(twoReviews());
+        expect(f.selected).toBe('setup');
+        expect(f.tab('setup').getAttribute('aria-selected')).toBe('true');
     });
 });
 

@@ -7,12 +7,12 @@ import {
 import {build} from 'esbuild';
 
 const entries = [
-    'src/page/bridge',
-    'src/content/relay',
-    'src/background/service-worker',
-    'src/sidepanel/main',
-    'src/options/main',
-    'src/history/main',
+    'src/page/bridge.ts',
+    'src/content/relay.ts',
+    'src/background/service-worker.ts',
+    'src/sidepanel/main.tsx',
+    'src/options/main.ts',
+    'src/history/main.ts',
 ];
 
 const {version} = JSON.parse(readFileSync('package.json', 'utf8'));
@@ -23,7 +23,7 @@ rmSync('dist', {recursive: true, force: true});
 mkdirSync('dist', {recursive: true});
 
 await build({
-    entryPoints: entries.map(entry => `${entry}.ts`),
+    entryPoints: entries,
     outdir: 'dist',
     outbase: '.',
     bundle: true,
