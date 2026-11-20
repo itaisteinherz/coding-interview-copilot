@@ -112,7 +112,7 @@ const CODE = [
     'def most_recent(cache, n):',
     '    keys = cache.keys()',
     '    keys.reverse()',
-    '    return keys[0:n]',
+    '    return keys[1:n]', // Off by one, below the fold, so the demo's jump to it really scrolls the editor
     '',
     '',
     'if __name__ == "__main__":',
