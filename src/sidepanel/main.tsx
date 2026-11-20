@@ -1,21 +1,19 @@
 import {render as mount} from 'preact';
 import {getSettings} from '../settings.js';
 import type {PanelState} from '../shared/types.js';
-import {renderAsk} from './ask.js';
+import {AskTab} from './ask.js';
 import {PanelConnection, pinnedTabId} from './connection.js';
 import {Header} from './header.js';
 import {HoverSender} from './hover.js';
 import {announcement, ReviewTab} from './review.js';
-import {renderSetup, syncProblem, type PanelSettings} from './setup.js';
+import {SetupTab, type PanelSettings} from './setup.js';
 import {TAB_NAMES, TabList, type TabName} from './tabs.js';
 
 const $ = <T extends HTMLElement>(id: string) => document.querySelector<T>(`#${id}`)!;
 const top = document.querySelector('header.top')!;
-const problem = $<HTMLTextAreaElement>('problem');
-const problemField = $('problemField');
 const result = $('result');
 const ask = $('ask');
-const setup = $('setup');
+const setup = $('panel-setup');
 const live = $('live');
 
 const pinned = pinnedTabId(location.search);
@@ -106,6 +104,21 @@ const jump = {
     },
 };
 
+function renderSetup(): void {
+    mount(
+        <SetupTab
+            state={latest}
+            settings={settings}
+            onProblem={text => {
+                conn.setProblem(text);
+            }}
+            onOpenHistory={openHistory}
+            onOpenOptions={openOptions}
+        />,
+        setup,
+    );
+}
+
 function showAsk(): void {
     select('ask');
     $('tab-ask').focus();
@@ -122,14 +135,17 @@ function show(state: PanelState): void {
 
     renderTop();
     mount(<ReviewTab state={state} jump={jump} onAnalyze={analyze} onOpenOptions={openOptions} onOpenHistory={openHistory} onShowAsk={showAsk}/>, result);
-    renderAsk(ask, state, {
-        jump,
-        onAsk(question, isAsked) {
-            conn.send({kind: 'ask', question, asked: isAsked});
-        },
-    });
-    renderSetup(setup, state, {settings, onOpenHistory: openHistory, onOpenOptions: openOptions});
-    syncProblem(problemField, problem, state);
+    mount(
+        <AskTab
+            state={state}
+            jump={jump}
+            onAsk={(question, isAsked) => {
+                conn.send({kind: 'ask', question, asked: isAsked});
+            }}
+        />,
+        ask,
+    );
+    renderSetup();
     const said = announcement(state);
     if (live.textContent !== said) {
         live.textContent = said;
@@ -144,7 +160,7 @@ async function loadSettings(): Promise<void> {
         settings = null;
     }
 
-    renderSetup(setup, latest, {settings, onOpenHistory: openHistory, onOpenOptions: openOptions});
+    renderSetup();
 }
 
 const conn = new PanelConnection({
@@ -171,9 +187,6 @@ const conn = new PanelConnection({
     },
 });
 
-problem.addEventListener('input', () => {
-    conn.setProblem(problem.value);
-});
 chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && 'settings' in changes) {
         void loadSettings();
