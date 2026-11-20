@@ -1,4 +1,9 @@
-import {act, cleanup, render} from '@testing-library/preact';
+import {
+    act,
+    cleanup,
+    fireEvent,
+    render,
+} from '@testing-library/preact';
 import {
     afterEach,
     describe,
@@ -6,10 +11,11 @@ import {
     it,
     vi,
 } from 'vitest';
-import {renderAsk} from '../src/sidepanel/ask.js';
+import {AskTab} from '../src/sidepanel/ask.js';
 import {Header, Sparkline, statusOf} from '../src/sidepanel/header.js';
-import {renderSetup, syncProblem} from '../src/sidepanel/setup.js';
+import {SetupTab, type PanelSettings} from '../src/sidepanel/setup.js';
 import {badgesOf, TabList, type TabName} from '../src/sidepanel/tabs.js';
+import type {Jump} from '../src/sidepanel/ui.js';
 import type {PanelState, Review, TimelineEntry} from '../src/shared/types.js';
 
 const review: Review = {
@@ -313,10 +319,46 @@ describe('tabs', () => {
     });
 });
 
+/**
+AskTab or SetupTab in a container in the document; `rerenderWith` is a state push.
+*/
+function mountAsk(state: PanelState, {jump = {onReveal: noop}, onAsk = noop}: {jump?: Jump; onAsk?: (question: string, isAsked: boolean) => void} = {}) {
+    const tab = (next: PanelState) => <AskTab state={next} jump={jump} onAsk={onAsk}/>;
+    const result = render(tab(state));
+    return {
+        root: result.container as HTMLElement,
+        rerenderWith(next: PanelState) {
+            result.rerender(tab(next));
+        },
+    };
+}
+
+type SetupHandlers = {settings?: PanelSettings | null; onProblem?(text: string): void; onOpenHistory?(): void; onOpenOptions?(): void};
+
+function mountSetup(state: PanelState, handlers: SetupHandlers = {}) {
+    const tab = (next: PanelState) => (
+        <SetupTab
+            state={next}
+            settings={handlers.settings ?? null}
+            onProblem={handlers.onProblem ?? noop}
+            onOpenHistory={handlers.onOpenHistory ?? noop}
+            onOpenOptions={handlers.onOpenOptions ?? noop}
+        />
+    );
+    const result = render(tab(state));
+    return {
+        root: result.container as HTMLElement,
+        rerenderWith(next: PanelState) {
+            result.rerender(tab(next));
+        },
+    };
+}
+
 describe('Ask tab', () => {
+    afterEach(cleanup);
+
     it('shows the questions as tick-off cards with their why and line chips; NEW on questions the previous review lacked', () => {
-        const root = document.createElement('div');
-        renderAsk(root, twoReviews());
+        const {root} = mountAsk(twoReviews());
         expect(root.querySelector(':scope .ask-head h2')!.textContent).toBe('Ask next from #3');
         expect(root.querySelector('.asked-count')!.textContent).toBe('0 of 3 asked');
         const cards = [...root.querySelectorAll('li.qcard')];
@@ -329,24 +371,21 @@ describe('Ask tab', () => {
     });
 
     it('no NEW tags on a first review', () => {
-        const root = document.createElement('div');
-        renderAsk(root, mk({review}));
+        const {root} = mountAsk(mk({review}));
         expect(root.querySelector('.st')).toBeNull();
     });
 
     it('ticking reports the question; ticked cards sit at the bottom, marked asked, and the counter counts them', () => {
-        const root = document.createElement('div');
-        document.body.replaceChildren(root);
         const calls: Array<[string, boolean]> = [];
         const onAsk = (q: string, isAsked: boolean) => {
             calls.push([q, isAsked]);
         };
 
-        renderAsk(root, twoReviews(), {onAsk});
+        const {root, rerenderWith} = mountAsk(twoReviews(), {onAsk});
         const box = root.querySelector<HTMLInputElement>(':scope li.qcard input')!;
         box.click();
         expect(calls).toEqual([['Why a heap?', true]]);
-        renderAsk(root, {...twoReviews(), asked: ['Why a heap?']}, {onAsk});
+        rerenderWith({...twoReviews(), asked: ['Why a heap?']});
         const cards = [...root.querySelectorAll('li.qcard')];
         expect(cards.map(c => c.className)).toEqual(['qcard', 'qcard', 'qcard asked']);
         expect(cards[2].querySelector('.q')!.textContent).toBe('Why a heap?· asked');
@@ -357,27 +396,28 @@ describe('Ask tab', () => {
     });
 
     it('keeps keyboard focus on the ticked question across the re-render', () => {
-        const root = document.createElement('div');
-        document.body.replaceChildren(root);
-        renderAsk(root, twoReviews());
+        const {root, rerenderWith} = mountAsk(twoReviews());
         root.querySelectorAll<HTMLInputElement>(':scope li.qcard input')[1].focus();
-        renderAsk(root, {...twoReviews(), asked: ['What about ties?']});
+        rerenderWith({...twoReviews(), asked: ['What about ties?']});
         expect((document.activeElement as HTMLInputElement).dataset.question).toBe('What about ties?');
+        root.querySelector<HTMLInputElement>(':scope li.qcard input')!.focus();
+        rerenderWith({...twoReviews(), asked: ['What about ties?', 'Why a heap?']});
+        expect((document.activeElement as HTMLInputElement).dataset.question).toBe('Why a heap?');
+        rerenderWith({...twoReviews(), asked: ['Why a heap?']});
+        expect((document.activeElement as HTMLInputElement).dataset.question).toBe('Why a heap?');
     });
 
     it('line chips hover and reveal as on the Review tab; plain text without reviewedCode', () => {
-        const root = document.createElement('div');
         const calls: unknown[] = [];
-        renderAsk(root, twoReviews(), {
-            jump: {
-                onReveal(a, b) {
-                    calls.push(['reveal', a, b]);
-                },
-                onHover(source, lines) {
-                    calls.push(['hover', source, lines]);
-                },
+        const jump: Jump = {
+            onReveal(a, b) {
+                calls.push(['reveal', a, b]);
             },
-        });
+            onHover(source, lines) {
+                calls.push(['hover', source, lines]);
+            },
+        };
+        const {root, rerenderWith} = mountAsk(twoReviews(), {jump});
         const chip = root.querySelector<HTMLButtonElement>('button.ref')!;
         expect(chip.title).toBe('Show L4 in editor');
         chip.dispatchEvent(new MouseEvent('mouseenter'));
@@ -385,36 +425,35 @@ describe('Ask tab', () => {
         chip.dispatchEvent(new MouseEvent('mouseleave'));
         expect(calls).toEqual([['hover', 'pointer', {start: 4, end: 4}], ['reveal', 4, 4], ['hover', 'pointer', null]]);
         const {reviewedCode: _dropped, ...legacy} = review;
-        renderAsk(root, mk({review: legacy as unknown as Review}), {jump: {onReveal() {}}});
+        rerenderWith(mk({review: legacy as unknown as Review}));
         expect(root.querySelector('button.ref')).toBeNull();
         expect(root.querySelector('.ref')!.textContent).toBe('L4');
     });
 
     it('empty states: before a review, and a review without questions', () => {
-        const root = document.createElement('div');
-        renderAsk(root, mk());
+        const {root, rerenderWith} = mountAsk(mk());
         expect(root.textContent).toBe('Questions to ask the candidate appear here after the first review.');
-        renderAsk(root, mk({review: {...review, questions: []}}));
+        rerenderWith(mk({review: {...review, questions: []}}));
         expect(root.textContent).toBe('Review #1 has no questions to ask.');
     });
 
     it('renders model text as text', () => {
-        const root = document.createElement('div');
-        renderAsk(root, mk({review: {...review, questions: [{question: '<img src=x onerror=alert(1)>', why: '<b>x</b>', lines: []}]}}));
+        const {root} = mountAsk(mk({review: {...review, questions: [{question: '<img src=x onerror=alert(1)>', why: '<b>x</b>', lines: []}]}}));
         expect(root.querySelector(':scope img, :scope .qcard b')).toBeNull();
         expect(root.querySelector('.why')!.textContent).toBe('<b>x</b>');
     });
 });
 
 describe('Setup tab', () => {
+    afterEach(cleanup);
+
     const dl = (root: HTMLElement, index: number) => {
         const list = root.querySelectorAll('dl.kv')[index];
         return Object.fromEntries([...list.querySelectorAll('dt')].map(dt => [dt.textContent, dt.nextElementSibling!.textContent]));
     };
 
     it('last review: model, when, duration, lines and tokens in plain words', () => {
-        const root = document.createElement('div');
-        renderSetup(root, twoReviews(), {settings: {autoAnalyze: true, highlightInEditor: false}});
+        const {root} = mountSetup(twoReviews(), {settings: {autoAnalyze: true, highlightInEditor: false}});
         expect(root.querySelector('h2')!.textContent).toBe('Last review #3');
         const last = dl(root, 0);
         expect(last.Model).toBe('DeepSeek-V4.1-Flash');
@@ -425,8 +464,7 @@ describe('Setup tab', () => {
     });
 
     it('omits zero cached and thinking parts, and says when the provider reported no usage', () => {
-        const root = document.createElement('div');
-        renderSetup(root, mk({
+        const {root, rerenderWith} = mountSetup(mk({
             review: {
                 ...review,
                 usage: {
@@ -437,22 +475,20 @@ describe('Setup tab', () => {
         expect(dl(root, 0).Sent).toBe('1,104 tokens');
         expect(dl(root, 0).Received).toBe('20 tokens');
         const {usage: _u, ...noUsage} = review;
-        renderSetup(root, mk({review: noUsage}));
+        rerenderWith(mk({review: noUsage}));
         expect(dl(root, 0).Tokens).toBe('Not reported by the provider');
     });
 
     it('this session: review count since the first, and token totals', () => {
-        const root = document.createElement('div');
-        renderSetup(root, twoReviews());
+        const {root} = mountSetup(twoReviews());
         const session = dl(root, 1);
         expect(session.Reviews).toMatch(/^3, since \d{1,2}:\d{2}/u);
         expect(session.Tokens).toBe('5.1k sent · 7.8k received');
     });
 
     it('settings: auto-analyze and highlighting as read-only On/Off pills, plus History and Options buttons', () => {
-        const root = document.createElement('div');
         const calls: string[] = [];
-        renderSetup(root, twoReviews(), {
+        const {root} = mountSetup(twoReviews(), {
             settings: {autoAnalyze: true, highlightInEditor: false},
             onOpenHistory() {
                 calls.push('history');
@@ -474,26 +510,46 @@ describe('Setup tab', () => {
     });
 
     it('before any review', () => {
-        const root = document.createElement('div');
-        renderSetup(root, mk());
+        const {root} = mountSetup(mk());
         expect(root.textContent).toContain('No review yet.');
         expect(root.textContent).toContain('No reviews in this tab yet.');
         expect(root.querySelector('.pill')!.textContent).toBe('…'); // Settings not loaded yet
     });
 
     it('the problem field shows the worker\'s text unless focused, and hides without a pad', () => {
-        const field = document.createElement('div');
-        const problem = document.createElement('textarea');
-        field.append(problem);
-        document.body.replaceChildren(field);
-        syncProblem(field, problem, mk({problem: 'two sum'}));
+        const {root, rerenderWith} = mountSetup(mk({problem: 'two sum'}));
+        const field = root.querySelector<HTMLElement>('#problemField')!;
+        const problem = root.querySelector<HTMLTextAreaElement>('textarea#problem')!;
+        expect(root.querySelector('label[for=problem]')!.textContent).toBe('Problem statement optional, sent with each review');
         expect(problem.value).toBe('two sum');
         problem.focus();
         problem.value = 'typing';
-        syncProblem(field, problem, mk({problem: 'old'}));
+        rerenderWith(mk({problem: 'old'}));
         expect(problem.value).toBe('typing');
         expect(field.hidden).toBe(false);
-        syncProblem(field, problem, mk({status: 'no-pad'}));
+        rerenderWith(mk({status: 'no-pad'}));
         expect(field.hidden).toBe(true);
+    });
+
+    it('typing while state pushes arrive keeps the value, caret and focus; the worker\'s text lands once the field is left', () => {
+        const typed: string[] = [];
+        const {root, rerenderWith} = mountSetup(mk({problem: ''}), {
+            onProblem(text) {
+                typed.push(text);
+            },
+        });
+        const problem = root.querySelector<HTMLTextAreaElement>('#problem')!;
+        problem.focus();
+        fireEvent.input(problem, {target: {value: 'abc'}});
+        problem.setSelectionRange(1, 1);
+        expect(typed).toEqual(['abc']);
+        rerenderWith(mk({problem: 'old'}));
+        expect(root.querySelector('#problem')).toBe(problem);
+        expect(problem.value).toBe('abc');
+        expect(document.activeElement).toBe(problem);
+        expect(problem.selectionStart).toBe(1);
+        problem.blur();
+        rerenderWith(mk({problem: 'new'}));
+        expect(problem.value).toBe('new');
     });
 });

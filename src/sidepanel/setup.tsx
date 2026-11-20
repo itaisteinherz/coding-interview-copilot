@@ -1,0 +1,139 @@
+import type {ComponentChildren} from 'preact';
+import {useLayoutEffect, useRef} from 'preact/hooks';
+import type {PanelState} from '../shared/types.js';
+import {lineCount, seconds, shortTime} from './ui.js';
+import {currentEntry, reviewNumber} from './view.js';
+
+export type PanelSettings = {autoAnalyze: boolean; highlightInEditor: boolean};
+
+const exact = (n: number) => n.toLocaleString('en-US');
+const compactFormat = new Intl.NumberFormat('en-US', {notation: 'compact', maximumFractionDigits: 1});
+const compact = (n: number) => compactFormat.format(n).replace('K', 'k');
+
+/**
+Tokens in plain words: "917 tokens (640 of them cached)", "1,104 tokens, 397 of them thinking".
+*/
+function tokensText(n: number, part: number, what: 'cached' | 'thinking'): string {
+    if (part === 0) {
+        return `${exact(n)} tokens`;
+    }
+
+    const ofThem = `${exact(part)} of them ${what}`;
+    return what === 'cached' ? `${exact(n)} tokens (${ofThem})` : `${exact(n)} tokens, ${ofThem}`;
+}
+
+type Row = [key: string, value: string, title?: string];
+
+function Kv({rows}: {rows: Row[]}) {
+    return (
+        <dl class='kv'>
+            {rows.map(([key, value, title]) => (
+                <>
+                    <dt>{key}</dt>
+                    <dd title={title}>{value}</dd>
+                </>
+            ))}
+        </dl>
+    );
+}
+
+function Section({title, from, children}: {title: string; from?: string; children: ComponentChildren}) {
+    return (
+        <section class='setup-section'>
+            <h2 class='section-title'>{title}{from !== undefined && <> <span class='from'>{from}</span></>}</h2>
+            {children}
+        </section>
+    );
+}
+
+function Pill({isOn, onText = 'On'}: {isOn: boolean | undefined; onText?: string}) {
+    return isOn === undefined ? <span class='pill'>…</span> : <span class={isOn ? 'pill on' : 'pill'}>{isOn ? onText : 'Off'}</span>;
+}
+
+function lastReviewRows(review: NonNullable<PanelState['review']>, durationMs: number | undefined): Row[] {
+    const reviewed = [shortTime(review.reviewedAt), durationMs === undefined ? '' : `took ${seconds(durationMs)} s`, `${lineCount(review.reviewedCode ?? '')} lines`]
+        .filter(Boolean).join(' · ');
+    const {usage} = review;
+    return [
+        ['Model', review.servedBy.split('/').at(-1) ?? review.servedBy, review.servedBy],
+        ['Reviewed', reviewed, `Reviewed version v${review.reviewedVersionId}`],
+        ...(usage
+            ? [['Sent', tokensText(usage.input, usage.cached, 'cached')], ['Received', tokensText(usage.output, usage.reasoning, 'thinking')]] as Row[]
+            : [['Tokens', 'Not reported by the provider']] as Row[]),
+    ];
+}
+
+function sessionRows(state: PanelState, count: number): Row[] {
+    const first = state.timeline[0]?.reviewedAt ?? state.review?.reviewedAt;
+    const rows: Row[] = [['Reviews', `${count}${first === undefined ? '' : `, since ${shortTime(first)}`}`]];
+    const total = state.totalUsage;
+    if (total) {
+        const full = `${exact(total.input)} sent (${exact(total.cached)} cached) · ${exact(total.output)} received (${exact(total.reasoning)} thinking)`;
+        rows.push(['Tokens', `${compact(total.input)} sent · ${compact(total.output)} received`, full]);
+    }
+
+    return rows;
+}
+
+type SetupTabProps = {
+    state: PanelState;
+    settings: PanelSettings | null;
+    onProblem(text: string): void;
+    onOpenHistory(): void;
+    onOpenOptions(): void;
+};
+
+/**
+The Setup tab: the problem statement, the last review's model, timing and tokens, this tab's totals, and the two
+settings that shape the panel (read-only; they are changed in Options). Model and tokens appear only here.
+*/
+export function SetupTab({state, settings, onProblem, onOpenHistory, onOpenOptions}: SetupTabProps) {
+    const problem = useRef<HTMLTextAreaElement>(null);
+    // The worker's text replaces the field's only while the user is not typing in it.
+    useLayoutEffect(() => {
+        const field = problem.current!;
+        if (field.ownerDocument.activeElement !== field && field.value !== state.problem) {
+            field.value = state.problem;
+        }
+    });
+
+    const {review} = state;
+    const count = state.timeline.at(-1)?.seq ?? (review ? 1 : 0);
+    return (
+        <>
+            <div id='problemField' hidden={state.status === 'no-pad' || state.status === 'no-editor'}>
+                <label class='field-label' for='problem'>
+                    Problem statement <span class='opt'>optional, sent with each review</span>
+                </label>
+                <textarea
+                    ref={problem}
+                    id='problem'
+                    placeholder='Paste the interview problem'
+                    rows={4}
+                    onInput={event => {
+                        onProblem(event.currentTarget.value);
+                    }}
+                />
+            </div>
+            <div id='setup'>
+                <Section title='Last review' from={review ? `#${reviewNumber(state)}` : undefined}>
+                    {review ? <Kv rows={lastReviewRows(review, currentEntry(state)?.durationMs)}/> : <p class='hint'>No review yet.</p>}
+                </Section>
+                <Section title='This session'>
+                    {count > 0 ? <Kv rows={sessionRows(state, count)}/> : <p class='hint'>No reviews in this tab yet.</p>}
+                </Section>
+                <Section title='Settings'>
+                    <ul class='settings'>
+                        <li><span>Auto-analyze</span><Pill isOn={settings?.autoAnalyze} onText='On · as the candidate types'/></li>
+                        <li><span>Highlight lines in pad</span><Pill isOn={settings?.highlightInEditor}/></li>
+                    </ul>
+                    <div class='setup-actions'>
+                        <button type='button' class='btn' onClick={onOpenHistory}>History</button>
+                        <button type='button' class='btn' onClick={onOpenOptions}>Options</button>
+                    </div>
+                    <p class='hint'>History: every session with its code snapshots. Options: provider, model, API key, auto-analyze and highlighting.</p>
+                </Section>
+            </div>
+        </>
+    );
+}
