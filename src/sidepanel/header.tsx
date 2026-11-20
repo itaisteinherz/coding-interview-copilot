@@ -147,15 +147,9 @@ function Progress({progress}: {progress: NonNullable<PanelState['progress']>}) {
     return (
         <ol class='progress' aria-label={`Review progress: ${PHASE_LABEL[progress.phase].full}`}>
             {PHASES.map((phase, index) => {
-                let cls = '';
-                if (index === currentIndex) {
-                    cls = 'current';
-                } else if (index < currentIndex) {
-                    cls = progress.reached.includes(phase) ? 'done' : 'skipped';
-                }
-
+                const step = index < currentIndex ? (progress.reached.includes(phase) ? 'done' : 'skipped') : (index === currentIndex ? 'current' : '');
                 return (
-                    <li key={phase} class={cls} title={PHASE_LABEL[phase].full} aria-current={cls === 'current' ? 'step' : undefined}>
+                    <li key={phase} class={step} title={PHASE_LABEL[phase].full} aria-current={step === 'current' ? 'step' : undefined}>
                         <span class='seg'/>
                         <span class='label'>{PHASE_LABEL[phase].short}</span>
                     </li>

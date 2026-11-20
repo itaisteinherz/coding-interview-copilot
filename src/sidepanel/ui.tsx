@@ -2,10 +2,11 @@
 Small pieces and formatting helpers shared by the panel's components.
 */
 import type {ComponentChildren} from 'preact';
+import type {HoverSource, Lines} from './hover.js';
 
 export type Jump = {
     onReveal(start: number, end: number): void;
-    onHover?(source: 'pointer' | 'focus', lines: {start: number; end: number} | null): void;
+    onHover?(source: HoverSource, lines: Lines | null): void;
 };
 
 export const rangeText = (start: number, end: number) => (end > start ? `L${start}–${end}` : `L${start}`);
