@@ -62,8 +62,9 @@ async function typeLines(page, lines, {first}) {
 async function analyze(panel) {
     await panel.click('#analyze');
     await panel.waitForSelector('ol.progress', {timeout: 10_000});
-    await panel.waitForFunction(() => !document.querySelector('ol.progress') && document.querySelector('.score') && !document.querySelector('.stale'), {timeout: 30_000});
-    return panel.$eval('.score', element => element.textContent);
+    await panel.waitForFunction(() => !document.querySelector('ol.progress') && document.querySelector('#score[data-score]') && !document.querySelector('.stale'), {timeout: 30_000});
+    // The header badge reads "4 → 5 ▲1"; its data-score is the shown review's score, written like History writes it.
+    return panel.$eval('#score', element => `${element.dataset.score} / 6`);
 }
 
 const temporaryA = mkdtempSync(path.join(tmpdir(), 'cic-hist-a-'));
@@ -122,10 +123,11 @@ try {
 
     await panel.setViewport({width: 420, height: 300});
     await panel.screenshot({path: path.join(outDir, 'panel-header.png')});
-    // Open the History page from the panel's header link.
-    const historyTarget = A.waitForTarget(t => t.url() === `chrome-extension://${id}/history.html`, {timeout: 10_000});
+    // Open the History page from the panel's header icon: it opens on this pad's session (?pad=).
+    const historyTarget = A.waitForTarget(t => t.url().startsWith(`chrome-extension://${id}/history.html`), {timeout: 10_000});
     await panel.click('#history');
     const target = await historyTarget;
+    check('the panel opens History on this pad (?pad=)', new URL(target.url()).searchParams.get('pad') === pad, target.url());
     const history = await target.page();
     await history.setViewport({width: 1200, height: 900});
     await history.waitForSelector('button.session', {timeout: 10_000});

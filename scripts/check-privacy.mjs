@@ -207,7 +207,10 @@ try {
             subtree: true, childList: true, characterData: true, attributes: true,
         });
     });
+    // The problem statement lives on the Setup tab; back to Review for the issue rows.
+    await panel.click('[role=tab][data-tab=setup]');
     await panel.type('#problem', 'Return indices of two numbers adding to target.');
+    await panel.click('[role=tab][data-tab=review]');
     await sleep(1500);
 
     // A non-default interviewer selection ("seen" on line 2) that apply + reveal must leave alone. Setting it sends
@@ -249,7 +252,7 @@ try {
         }
     }
 
-    await panel.waitForFunction(() => !document.querySelector('ol.progress') && document.querySelector('.score'), {timeout: 15_000});
+    await panel.waitForFunction(() => !document.querySelector('ol.progress') && document.querySelector('#score[data-score]'), {timeout: 15_000});
     const progress = await panel.evaluate(() => ({
         phases: JSON.parse(document.documentElement.dataset.phases),
         sawProgress: document.documentElement.dataset.sawProgress === 'yes',
