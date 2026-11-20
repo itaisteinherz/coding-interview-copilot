@@ -64,6 +64,7 @@ export function Sparkline({state}: {state: PanelState}) {
                 )
                 : (
                     <>
+                        {slots === 1 && <line class='spark-base' x1={3} y1={yOf(last)} x2={xOf(0)} y2={yOf(last)}/>}
                         {scores.length > 1 && <polyline class='spark-line' points={scores.map((s, i) => `${xOf(i)},${yOf(s)}`).join(' ')}/>}
                         {isPending && (
                             <>

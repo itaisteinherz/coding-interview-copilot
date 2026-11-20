@@ -125,6 +125,17 @@ describe('header', () => {
         expect(spark(mk()).querySelector('circle')).toBeNull();
     });
 
+    it('sparkline with one review: a dashed track leads in to the lone point at its height', () => {
+        const one = spark(mk({review, timeline: [entry(1, 5, review.reviewedAt)]}));
+        expect(one.querySelector('polyline')).toBeNull();
+        const track = one.querySelector('.spark-base')!;
+        const dot = one.querySelector('.spark-last')!;
+        expect(Number(track.getAttribute('x1'))).toBeLessThan(Number(dot.getAttribute('cx')));
+        expect(track.getAttribute('x2')).toBe(dot.getAttribute('cx'));
+        expect(track.getAttribute('y1')).toBe(dot.getAttribute('cy'));
+        expect(track.getAttribute('y2')).toBe(dot.getAttribute('cy'));
+    });
+
     it('status: one word, or the elapsed seconds while analyzing', () => {
         const words = (p: Partial<PanelState>, now = 0) => statusOf(mk(p), now).word;
         expect(words({status: 'no-pad'})).toBe('No pad');
