@@ -42,12 +42,6 @@ const KIND_LABEL: Record<Kind, string> = {
 // Sections in the panel: integrity first. The count line counts severities first.
 const SECTION_ORDER: Kind[] = ['integrity', 'error', 'warning', 'info'];
 const SUMMARY_ORDER: Kind[] = ['error', 'warning', 'info', 'integrity'];
-const KIND_COUNT: Record<Kind, (n: number) => string> = {
-    error: n => plural(n, 'error'),
-    warning: n => plural(n, 'warning'),
-    info: n => `${n} info`,
-    integrity: n => `${n} integrity`,
-};
 
 type Tag = 'new' | 'same' | 'fixed';
 type WithReview = PanelState & {review: Review};
@@ -102,20 +96,26 @@ type GroupProps = {
     group: string;
     label: string;
     n: number;
+    /**
+    The groups the user collapsed; the toggle updates it in place (the <details> already shows the change).
+    */
     collapsed: Set<string>;
-    onToggle(group: string, isOpen: boolean): void;
     note?: string;
     children: ComponentChildren;
 };
 
-function IssueGroup({group, label, n, collapsed, onToggle, note, children}: GroupProps) {
+function IssueGroup({group, label, n, collapsed, note, children}: GroupProps) {
     return (
         <details
             class={`issue-group ${group}`}
             data-group={group}
             open={!collapsed.has(group)}
             onToggle={event => {
-                onToggle(group, event.currentTarget.open);
+                if (event.currentTarget.open) {
+                    collapsed.delete(group);
+                } else {
+                    collapsed.add(group);
+                }
             }}
         >
             <summary>
@@ -132,14 +132,10 @@ function IssueGroup({group, label, n, collapsed, onToggle, note, children}: Grou
 The count line's parts in order: [section key, text]. Zero counts are left out.
 */
 function summaryParts(review: Review): Array<[string, string]> {
-    const parts: Array<[string, string]> = [];
-    for (const kind of SUMMARY_ORDER) {
-        const n = review.issues.filter(i => kindOf(i) === kind).length;
-        if (n > 0) {
-            parts.push([kind, KIND_COUNT[kind](n)]);
-        }
-    }
-
+    const parts: Array<[string, string]> = SUMMARY_ORDER
+        .map(kind => [kind, review.issues.filter(i => kindOf(i) === kind).length] as const)
+        .filter(([, n]) => n > 0)
+        .map(([kind, n]) => [kind, kind === 'info' || kind === 'integrity' ? `${n} ${kind}` : plural(n, kind)]);
     if (review.questions.length > 0) {
         parts.push(['questions', plural(review.questions.length, 'question')]);
     }
@@ -200,7 +196,6 @@ type CardProps = {
     state: WithReview;
     jump: Jump;
     collapsed: Set<string>;
-    onToggle(group: string, isOpen: boolean): void;
     onShowAsk(): void;
 };
 
@@ -230,7 +225,7 @@ function CardHead({state}: {state: WithReview}) {
     );
 }
 
-function ReviewCard({state, jump, collapsed, onToggle, onShowAsk}: CardProps) {
+function ReviewCard({state, jump, collapsed, onShowAsk}: CardProps) {
     const {review, changes} = state;
     const isDimmed = state.stale || state.status === 'analyzing' || state.error !== null;
     const n = reviewNumber(state);
@@ -238,9 +233,10 @@ function ReviewCard({state, jump, collapsed, onToggle, onShowAsk}: CardProps) {
     // A review persisted before highlights existed has no reviewedCode: nothing to map its lines onto.
     const rowJump = typeof review.reviewedCode === 'string' ? jump : undefined;
     const hasWorse = review.issues.some(i => kindOf(i) === 'error' || kindOf(i) === 'warning');
+    const tagged = review.issues.map((issue, index) => ({issue, kind: kindOf(issue), tag: changes?.issues[index]}));
     const groups = SECTION_ORDER
-        .map(kind => ({kind, rows: review.issues.map((issue, index) => ({issue, tag: changes?.issues[index]})).filter(({issue}) => kindOf(issue) === kind)}))
-        .filter(({rows}) => rows.length > 0);
+        .map(kind => ({kind, rows: tagged.filter(row => row.kind === kind)}))
+        .filter(group => group.rows.length > 0);
     return (
         <article class={isDimmed ? 'rev dimmed' : 'rev'} aria-label={`Review ${n}${isDimmed ? ', outdated' : ', newest'}`}>
             {state.status === 'analyzing' && <p class='hold'>{`Still showing #${n} until #${n + 1} lands`}</p>}
@@ -268,14 +264,13 @@ function ReviewCard({state, jump, collapsed, onToggle, onShowAsk}: CardProps) {
                             label={KIND_LABEL[kind]}
                             n={rows.length}
                             collapsed={collapsed}
-                            onToggle={onToggle}
                             note={kind === 'info' && !hasWorse ? 'no errors or warnings' : undefined}
                         >
-                            {rows.map(({issue, tag}) => <IssueRow issue={issue} kind={kind} tag={tag} jump={rowJump}/>)}
+                            {rows.map(row => <IssueRow {...row} jump={rowJump}/>)}
                         </IssueGroup>
                     ))}
                     {fixed.length > 0 && (
-                        <IssueGroup key='fixed' group='fixed' label={n > 1 ? `Fixed since #${n - 1}` : 'Fixed'} n={fixed.length} collapsed={collapsed} onToggle={onToggle}>
+                        <IssueGroup key='fixed' group='fixed' label={n > 1 ? `Fixed since #${n - 1}` : 'Fixed'} n={fixed.length} collapsed={collapsed}>
                             {fixed.map(issue => <FixedRow issue={issue}/>)}
                         </IssueGroup>
                     )}
@@ -298,21 +293,19 @@ function Earlier({state, onOpenHistory}: {state: PanelState; onOpenHistory(): vo
         return null;
     }
 
-    const rows = [];
-    for (let index = entries.length - 1; index >= 0; index--) {
-        const entry = entries[index];
+    const rows = entries.map((entry, index) => {
         const before = index > 0 ? entries[index - 1] : undefined;
-        const delta = before === undefined ? {text: '·', dir: 'flat' as const, word: ''} : deltaText(before.score, entry.score);
-        rows.push(
+        const delta = before && deltaText(before.score, entry.score);
+        return (
             <li title={`#${entry.seq} · ${entry.score} / 6 · ${entry.change}`}>
                 <span class='t'>{shortTime(entry.reviewedAt)}</span>
                 <span class={`s ${entry.band}`}>{String(entry.score)}</span>
-                <span class={`d ${delta.dir}`} title={before === undefined ? 'First review in this tab' : `${delta.word} ${before.score}`}>{delta.text.slice(0, 1)}</span>
+                <span class={`d ${delta?.dir ?? 'flat'}`} title={before ? `${delta!.word} ${before.score}` : 'First review in this tab'}>{delta?.text.slice(0, 1) ?? '·'}</span>
                 <span class='c'>{entry.change}</span>
-            </li>,
+            </li>
         );
-    }
-
+    });
+    rows.reverse(); // Newest first
     return (
         <section class='earlier' aria-label='Earlier reviews'>
             <h2 class='section-title'>Earlier <span class='n'>{String(entries.length)}</span></h2>
@@ -321,6 +314,10 @@ function Earlier({state, onOpenHistory}: {state: PanelState; onOpenHistory(): vo
         </section>
     );
 }
+
+const NO_KEY_DETAIL: Partial<Record<ReviewError['kind'], string>> = {
+    'no-key': 'Reviews need an API key. It stays in this browser and is sent only to the provider.',
+};
 
 type AlertProps = {
     state: PanelState & {error: ReviewError};
@@ -333,11 +330,7 @@ function Alert({state, onAnalyze, onOpenOptions}: AlertProps) {
     const headline = errorHeadline(error);
     const action = ERROR_TEXT[error.kind]?.[1];
     // The provider's text adds detail, unless it only repeats the headline ("No API key set. …").
-    let detail: string | undefined = error.message;
-    if (error.message.startsWith(headline)) {
-        detail = error.kind === 'no-key' ? 'Reviews need an API key. It stays in this browser and is sent only to the provider.' : undefined;
-    }
-
+    const detail = error.message.startsWith(headline) ? NO_KEY_DETAIL[error.kind] : error.message;
     return (
         <div class='alert' role='group' aria-label='Review failed'>
             <p class='alert-title'>{headline}</p>
@@ -428,20 +421,7 @@ type ReviewTabProps = {
 The Review tab. Issue groups the user collapsed stay collapsed, for this review and the next ones.
 */
 export function ReviewTab({state, jump, onAnalyze, onOpenOptions, onOpenHistory, onShowAsk}: ReviewTabProps) {
-    const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
-    function onToggle(group: string, isOpen: boolean) {
-        setCollapsed(previous => {
-            const next = new Set(previous);
-            if (isOpen) {
-                next.delete(group);
-            } else {
-                next.add(group);
-            }
-
-            return next;
-        });
-    }
-
+    const [collapsed] = useState(() => new Set<string>());
     const message = STATUS_TEXT[state.status];
     const {review, error} = state;
     const withReview = review ? {...state, review} : undefined;
@@ -460,7 +440,7 @@ export function ReviewTab({state, jump, onAnalyze, onOpenOptions, onOpenHistory,
             {withReview && (
                 <>
                     {state.status === 'analyzing' ? <Pending state={withReview}/> : state.stale && state.snapshot && <Stale state={withReview} onAnalyze={onAnalyze}/>}
-                    <ReviewCard state={withReview} jump={jump} collapsed={collapsed} onToggle={onToggle} onShowAsk={onShowAsk}/>
+                    <ReviewCard state={withReview} jump={jump} collapsed={collapsed} onShowAsk={onShowAsk}/>
                     <Earlier state={state} onOpenHistory={onOpenHistory}/>
                 </>
             )}

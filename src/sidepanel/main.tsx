@@ -5,6 +5,7 @@ import {PanelConnection, pinnedTabId} from './connection.js';
 import {HoverSender} from './hover.js';
 import {Panel, type PanelActions} from './panel.js';
 import type {PanelSettings} from './setup.js';
+import type {Jump} from './ui.js';
 
 const app = document.querySelector('#app')!;
 const pinned = pinnedTabId(location.search);
@@ -37,22 +38,24 @@ const actions: PanelActions = {
     },
 };
 
+const timers = {
+    setTimeout: (fn: () => void, ms: number): unknown => setTimeout(fn, ms),
+    clearTimeout(id: unknown) {
+        clearTimeout(id as ReturnType<typeof setTimeout>);
+    },
+};
+
 // Highlights the hovered/focused row's lines in the editor; the worker clears it if this panel goes away.
 const hover = new HoverSender(lines => {
     conn.send(lines ? {kind: 'hover', start: lines.start, end: lines.end} : {kind: 'hover', start: null});
-}, {
-    setTimeout: (fn, ms) => setTimeout(fn, ms),
-    clearTimeout(id) {
-        clearTimeout(id as ReturnType<typeof setTimeout>);
-    },
-});
+}, timers);
 let shownReview: number | null = null;
 
-const jump = {
-    onReveal(start: number, end: number) {
+const jump: Jump = {
+    onReveal(start, end) {
         conn.send({kind: 'reveal', start, end});
     },
-    onHover(source: 'pointer' | 'focus', lines: {start: number; end: number} | null) {
+    onHover(source, lines) {
         hover.set(source, lines);
     },
 };
@@ -94,10 +97,7 @@ const conn = new PanelConnection({
     onNoTab() {
         show(NO_PAD);
     },
-    setTimeout: (fn, ms) => setTimeout(fn, ms),
-    clearTimeout(id) {
-        clearTimeout(id as ReturnType<typeof setTimeout>);
-    },
+    ...timers,
     setInterval: (fn, ms) => setInterval(fn, ms),
     clearInterval(id) {
         clearInterval(id as ReturnType<typeof setInterval>);
