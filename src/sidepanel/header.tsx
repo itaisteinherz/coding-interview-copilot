@@ -83,8 +83,8 @@ export function Sparkline({state}: {state: PanelState}) {
 type Status = {word: string; tone: 'ok' | 'warn' | 'err' | 'busy' | 'idle'; title: string};
 
 const IDLE_WORDS: Partial<Record<PanelState['status'], [string, string]>> = {
-    'no-pad': ['No pad', 'Open a Rustpad pad in this tab'],
-    'no-editor': ['No editor', 'The Rustpad editor wasn\'t found on this page'],
+    'no-pad': ['No pad', 'Open a pad in this tab (Rustpad or a site added in Options)'],
+    'no-editor': ['No editor', 'No supported editor was found on this page'],
     empty: ['Empty pad', 'The pad has no code yet'],
 };
 
@@ -163,8 +163,8 @@ function Progress({progress}: {progress: NonNullable<PanelState['progress']>}) {
 
 const ANALYZE_DISABLED: Partial<Record<PanelState['status'], string>> = {
     analyzing: 'A review is running',
-    'no-pad': 'Open a Rustpad pad in this tab first',
-    'no-editor': 'The Rustpad editor wasn\'t found on this page',
+    'no-pad': 'Open a pad in this tab first',
+    'no-editor': 'No supported editor was found on this page',
     empty: 'The pad is empty: nothing to review yet',
 };
 

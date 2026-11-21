@@ -1,4 +1,4 @@
-// Self-hosted Rustpad support: user-added origins get the same bridge/relay content scripts
+// Other pad sites: user-added origins get the same bridge/relay content scripts
 // that the manifest declares for rustpad.io, registered dynamically.
 
 /**

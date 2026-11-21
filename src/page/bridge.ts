@@ -14,6 +14,7 @@ import {
     type MonacoLike,
 } from './find-model.js';
 import {ensureStyle, solidColour, type ActiveKind} from './style.js';
+import {findCodeMirror, type CodeEditor} from './codemirror.js';
 
 const POLL_MS = 1000;
 const POLL_LIMIT_MS = 30_000;
@@ -34,36 +35,48 @@ function escapeHover(text: string): string {
         .replaceAll('>', '&gt;');
 }
 
+type IssueKind = HighlightItem['severity'] | 'integrity';
+type MappedItem = {start: number; end: number; kind: IssueKind; message: string};
+
 /**
-Whole-line decorations for `items`, mapped from the reviewed code onto `model`'s live text.
-Items on changed lines are dropped; ranges are clamped to the model's line count.
+`items` mapped from the reviewed code onto the live text `current` (`lineCount` lines).
+Items on changed lines are dropped; ranges are clamped to the line count.
 */
-function toDecorations({reviewedCode, items}: Highlights, model: ModelLike): DecorationLike[] {
-    const map = makeLineMapper(reviewedCode, model.getValue());
-    const lineCount = model.getLineCount();
-    const decorations: DecorationLike[] = [];
+function mapItems({reviewedCode, items}: Highlights, current: string, lineCount: number): MappedItem[] {
+    const map = makeLineMapper(reviewedCode, current);
+    const mapped: MappedItem[] = [];
     for (const item of items) {
         const range = map(item.start, item.end);
         if (!range || range.start > lineCount) {
             continue;
         }
 
-        const kind = item.category === 'integrity' ? 'integrity' : item.severity;
-        decorations.push({
-            range: {
-                startLineNumber: range.start, startColumn: 1, endLineNumber: Math.min(range.end, lineCount), endColumn: 1,
-            },
-            options: {
-                isWholeLine: true,
-                className: `cic-line cic-${kind}`,
-                linesDecorationsClassName: `cic-bar cic-${kind}`,
-                hoverMessage: {value: escapeHover(item.message), isTrusted: false},
-                overviewRuler: {color: solidColour[kind], position: 4},
-            },
+        mapped.push({
+            start: range.start, end: Math.min(range.end, lineCount), kind: item.category === 'integrity' ? 'integrity' : item.severity, message: item.message,
         });
     }
 
-    return decorations;
+    return mapped;
+}
+
+/**
+Whole-line decorations for the highlights, mapped onto `model`'s live text (see mapItems).
+*/
+function toDecorations(highlights: Highlights, model: ModelLike): DecorationLike[] {
+    return mapItems(highlights, model.getValue(), model.getLineCount()).map(({
+        start, end, kind, message,
+    }) => ({
+        range: {
+            startLineNumber: start, startColumn: 1, endLineNumber: end, endColumn: 1,
+        },
+        options: {
+            isWholeLine: true,
+            className: `cic-line cic-${kind}`,
+            linesDecorationsClassName: `cic-bar cic-${kind}`,
+            hoverMessage: {value: escapeHover(message), isTrusted: false},
+            overviewRuler: {color: solidColour[kind], position: 4},
+        },
+    }));
 }
 
 const kindRank = ['integrity', 'error', 'warning', 'info'] as const;
@@ -79,19 +92,26 @@ function activeKind(items: HighlightItem[], {start, end}: Hover): ActiveKind {
 }
 
 /**
+The hovered panel row's lines and colour, mapped like the issues onto `current`; null if its lines changed.
+*/
+function mapHover(highlights: Highlights, hover: Hover, current: string, lineCount: number): {start: number; end: number; kind: ActiveKind} | null {
+    const range = makeLineMapper(highlights.reviewedCode, current)(hover.start, hover.end);
+    return range && range.start <= lineCount ? {start: range.start, end: Math.min(range.end, lineCount), kind: activeKind(highlights.items, hover)} : null;
+}
+
+/**
 The one stronger decoration for the hovered panel row, mapped like the issue decorations; null if its lines changed.
 */
 function toHoverDecoration(highlights: Highlights, hover: Hover, model: ModelLike): DecorationLike | null {
-    const range = makeLineMapper(highlights.reviewedCode, model.getValue())(hover.start, hover.end);
-    const lineCount = model.getLineCount();
-    if (!range || range.start > lineCount) {
+    const mapped = mapHover(highlights, hover, model.getValue(), model.getLineCount());
+    if (!mapped) {
         return null;
     }
 
-    const kind = activeKind(highlights.items, hover);
+    const {start, end, kind} = mapped;
     return {
         range: {
-            startLineNumber: range.start, startColumn: 1, endLineNumber: Math.min(range.end, lineCount), endColumn: 1,
+            startLineNumber: start, startColumn: 1, endLineNumber: end, endColumn: 1,
         },
         options: {
             isWholeLine: true,
@@ -101,12 +121,15 @@ function toHoverDecoration(highlights: Highlights, hover: Hover, model: ModelLik
     };
 }
 
+const lineCountOf = (text: string) => text.split('\n').length;
+
 /**
- Page bridge (MAIN world). Observes Monaco via getters and listeners and posts
- snapshots to the content script. Its only additions to the page are local
- decorations (decorations API) and one <style>; it may scroll the viewer
- (reveal, never on hover). It never touches text, cursor, selection, focus or options.
- Returns a function that stops it.
+ Page bridge (MAIN world). Observes Monaco (window.monaco), else CodeMirror 6 or 5
+ (codemirror.ts), via getters and listeners and posts snapshots to the content script.
+ Its only additions to the page are local decorations (Monaco's decorations API,
+ CodeMirror 5 line classes, the CodeMirror 6 overlay) and one <style>; it may scroll
+ the viewer (reveal, never on hover). It never touches text, cursor, selection, focus
+ or options. Returns a function that stops it.
  */
 export function startBridge(
     win: Window & {monaco?: MonacoLike},
@@ -139,6 +162,9 @@ export function startBridge(
     // The hovered panel row: its own single-decoration collection, so issue decorations are never touched.
     let lastHover: Hover | null = null;
     let hoverDecorations: Decorated | null = null;
+    // A CodeMirror editor, used only when the page has no window.monaco.
+    let code: CodeEditor | null = null;
+    let codeChangeSub: (() => void) | null = null;
 
     const post = (message: BridgeMessage) => {
         win.postMessage(message, origin);
@@ -147,6 +173,11 @@ export function startBridge(
     const postSnapshot = () => {
         clearTimeout(debounceTimer);
         pendingSince = undefined;
+        if (code) {
+            post({source: 'coding-interview-copilot-bridge', type: 'snapshot', snapshot: {...code.read(), capturedAt: Date.now()}});
+            return;
+        }
+
         if (!model || model.isDisposed()) {
             return;
         }
@@ -190,6 +221,17 @@ export function startBridge(
 
     // (Re)maps the last highlights from scratch onto the tracked model, in the editor showing it.
     function applyHighlights(): void {
+        if (code) {
+            const current = code.read().code;
+            const lines = lastHighlights ? mapItems(lastHighlights, current, lineCountOf(current)) : [];
+            if (lines.length > 0) {
+                ensureStyle(win.document);
+            }
+
+            code.setHighlights(lines);
+            return;
+        }
+
         if (!lastHighlights || !model || model.isDisposed()) {
             return;
         }
@@ -212,6 +254,19 @@ export function startBridge(
 
     // (Re)maps the hovered range onto the tracked model; clears it when it no longer applies.
     function applyHover(): void {
+        if (code) {
+            const current = code.read().code;
+            const range = lastHover && lastHighlights?.reviewedAt === lastHover.reviewedAt
+                ? mapHover(lastHighlights, lastHover, current, lineCountOf(current))
+                : null;
+            if (range) {
+                ensureStyle(win.document);
+            }
+
+            code.setHover(range);
+            return;
+        }
+
         const editor = model && !model.isDisposed() ? shownIn(model) : undefined;
         const dec = editor && lastHover && lastHighlights?.reviewedAt === lastHover.reviewedAt
             ? toHoverDecoration(lastHighlights, lastHover, model!)
@@ -283,10 +338,36 @@ export function startBridge(
         attach();
     };
 
+    // CodeMirror has no decorations that follow edits: the highlights are re-mapped onto every change.
+    const connectCode = (editor: CodeEditor) => {
+        code = editor;
+        codeChangeSub = editor.onChange(() => {
+            schedulePost();
+            applyHighlights();
+            applyHover();
+        });
+        clearInterval(pollTimer);
+        postSnapshot();
+    };
+
+    // Monaco first (as before this bridge knew CodeMirror), then CodeMirror.
+    const look = () => {
+        if (!monaco && win.monaco) {
+            connect(win.monaco);
+        } else if (monaco) {
+            attach();
+        } else if (!code) {
+            const editor = findCodeMirror(win.document);
+            if (editor) {
+                connectCode(editor);
+            }
+        }
+    };
+
     // A relay injected after this bridge started (extension installed/updated with the pad open)
     // asks for the current state. Read-only: it only re-posts what the bridge already reports.
     const onResync = () => {
-        if (model && !model.isDisposed()) {
+        if (code !== null || (model && !model.isDisposed())) {
             postSnapshot();
         } else if (hasGivenUp) {
             post({source: 'coding-interview-copilot-bridge', type: 'no-editor'});
@@ -315,6 +396,21 @@ export function startBridge(
     // review named by `reviewedAt`, which must be the one whose highlights the bridge holds; they are
     // mapped onto the live text. No highlights, another review, or an edited range means no reveal.
     const onReveal = ({reviewedAt, start, end}: Record<string, unknown>) => {
+        if (code) {
+            if (!lastHighlights || reviewedAt !== lastHighlights.reviewedAt || !isLineNumber(start) || !isLineNumber(end) || end < start) {
+                return;
+            }
+
+            const current = code.read().code;
+            const range = makeLineMapper(lastHighlights.reviewedCode, current)(start, end);
+            const lineCount = lineCountOf(current);
+            if (range && range.start <= lineCount) {
+                code.reveal(range.start, Math.min(range.end, lineCount));
+            }
+
+            return;
+        }
+
         if (!lastHighlights || !model || reviewedAt !== lastHighlights.reviewedAt || model.isDisposed() || !isLineNumber(start) || !isLineNumber(end) || end < start) {
             return;
         }
@@ -396,26 +492,23 @@ export function startBridge(
         decorations = null;
         hoverDecorations?.collection.clear();
         hoverDecorations = null;
+        codeChangeSub?.();
+        codeChangeSub = null;
+        code?.dispose();
+        code = null;
         lastHover = null;
         lastHighlights = null;
         release();
     };
 
-    if (win.monaco) {
-        connect(win.monaco);
-    }
+    look();
 
-    if (model === null) {
+    if (model === null && code === null) {
         let waited = 0;
         pollTimer = setInterval(() => {
             waited += POLL_MS;
-            if (!monaco && win.monaco) {
-                connect(win.monaco);
-            } else if (monaco) {
-                attach();
-            }
-
-            if (model !== null || waited < POLL_LIMIT_MS) {
+            look();
+            if (model !== null || code !== null || waited < POLL_LIMIT_MS) {
                 return;
             }
 

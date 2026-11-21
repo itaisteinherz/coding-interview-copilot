@@ -8,24 +8,29 @@ import {join} from 'node:path';
 import {describe, expect, it} from 'vitest';
 
 // The safety rule: never change the pad's text, the cursor, selection or focus, or the editor's
-// options, and never cause traffic to Rustpad; only add decorations (decorations API) and one
-// <style> (src/page/style.ts).
+// options, and never cause traffic to the pad's site; only add decorations (Monaco's decorations API,
+// CodeMirror 5 line classes), one <style> (src/page/style.ts) and the CodeMirror 6 highlight layer
+// inside the editor's scroller, never inside its content DOM (src/page/overlay.ts).
 const NAMES = [
     'setValue|applyEdits|pushEditOperations|executeEdits|pushUndoStop|pushStackElement|setModel|setModelLanguage|setEOL|pushEOL',
     'undo|redo|trigger|executeCommand|getAction|run|setSelections?|setPosition|focus|updateOptions|send|click',
+    // CodeMirror 5 and 6 (execCommand is caught anywhere, below)
+    'dispatch|replaceRange|replaceSelection|setCursor|setOption|operation',
 ].join('|');
 // Network: anything that could talk to Rustpad (or anywhere) from the page or content script.
 const NETWORK = String.raw`(?<![\w$])fetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon`;
 const APPEND = /\.append\(/u;
 const FORBIDDEN: RegExp[] = [
     new RegExp(String.raw`\.(?:${NAMES})\s*\(`, 'u'),
-    /dispatchEvent|execCommand|appendChild|insertBefore|innerHTML\s*=|\.prepend\(/u,
+    /dispatchEvent|execCommand|appendChild|insertBefore|innerHTML\s*=|outerHTML\s*=|insertAdjacent|replaceChildren|\.prepend\(/u,
     new RegExp(NETWORK, 'u'),
     // Bracket access, e.g. m["setValue"](...) or window["fetch"](...)
     new RegExp(`\\[\\s*["'\`](?:${NAMES}|fetch)["'\`]\\s*\\]`, 'u'),
 ];
-// The one file allowed to call `.append(` (one <style> on document.head).
+// The files allowed to call `.append(`: one <style> on document.head, and the CodeMirror 6 highlight layer.
 const STYLE_FILE = join('src', 'page', 'style.ts');
+const OVERLAY_FILE = join('src', 'page', 'overlay.ts');
+const APPEND_FILES = new Set([STYLE_FILE, OVERLAY_FILE]);
 
 /**
  Blank out comments, keeping newlines so line numbers stay correct. String
@@ -134,13 +139,31 @@ describe('read-only guard', () => {
             'undo',
             'redo',
             'pushStackElement',
+            'dispatch',
+            'replaceRange',
+            'replaceSelection',
+            'setCursor',
+            'setOption',
+            'operation',
         ];
         for (const name of names) {
             expect(scan(`ed.${name}(x)`), name).toHaveLength(1);
             expect(scan(`ed["${name}"](x)`), name).toHaveLength(1);
         }
 
-        for (const code of ['el.dispatchEvent(e)', 'document.execCommand("x")', 'el.innerHTML = s', 'p.insertBefore(a, b)', 'p.appendChild(a)', 'p.prepend(a)', 'p.append(a)']) {
+        for (const code of [
+            'el.dispatchEvent(e)',
+            'document.execCommand("x")',
+            'cm.execCommand("goDocEnd")',
+            'el.innerHTML = s',
+            'el.outerHTML = s',
+            'el.insertAdjacentHTML("beforeend", s)',
+            'el.replaceChildren(a)',
+            'p.insertBefore(a, b)',
+            'p.appendChild(a)',
+            'p.prepend(a)',
+            'p.append(a)',
+        ]) {
             expect(scan(code), code).toHaveLength(1);
         }
     });
@@ -176,6 +199,10 @@ describe('read-only guard', () => {
             'c.clear();',
             'ed.revealLinesInCenterIfOutsideViewport(1, 2);',
             'ed.revealLinesInCenter(1, 2);',
+            'cm.addLineClass(0, "background", c);',
+            'cm.removeLineClass(h, "background", c);',
+            'cm.scrollIntoView({from, to}, 40);',
+            'view.lineBlockAt(view.state.doc.line(2).from);',
         ].join('\n');
         expect(scan(code)).toEqual([]);
     });
@@ -193,11 +220,24 @@ describe('read-only guard', () => {
         expect(code).toMatch(/\.head\.append\(style\)/u);
     });
 
+    it('src/page/overlay.ts creates only <div>s and appends them only to the scroller or its own layer', () => {
+        const code = stripComments(readFileSync(OVERLAY_FILE, 'utf8'));
+        expect(code).not.toContain('contentDOM');
+        expect(new Set(code.match(/createElement\([^)]*\)/gu))).toEqual(new Set(['createElement(\'div\')']));
+        const targets = [...code.matchAll(/(?<![\w.])(?<target>[\w.]+)\.append\(/gu)].map(m => m.groups!.target);
+        expect(targets.length).toBeGreaterThan(0);
+        expect(new Set(targets)).toEqual(new Set(['scrollDOM', 'layer']));
+    });
+
+    it('scans the CodeMirror adapters and the overlay with the rest of the page world', () => {
+        expect(walk('src/page')).toEqual(expect.arrayContaining([join('src', 'page', 'codemirror.ts'), OVERLAY_FILE]));
+    });
+
     for (const dir of ['src/page', 'src/content']) {
         it(`${dir} contains no editor/DOM mutation calls`, () => {
             expect(walk(dir).length).toBeGreaterThan(0);
             const offenders = walk(dir).flatMap(f =>
-                scan(readFileSync(f, 'utf8'), {allowAppend: f === STYLE_FILE}).map(h => `${f}:${h.line}: ${h.text}`),
+                scan(readFileSync(f, 'utf8'), {allowAppend: APPEND_FILES.has(f)}).map(h => `${f}:${h.line}: ${h.text}`),
             );
             expect(offenders).toEqual([]);
         });
@@ -218,11 +258,13 @@ describe('read-only guard', () => {
                 return;
             }
 
-            // The bridge bundle inlines style.ts: its one `.append(` must put the <style> on the head.
+            // The bridge bundle inlines style.ts and overlay.ts: its `.append(` calls put the <style> on the head
+            // and the highlight layer in the CodeMirror 6 scroller, never in the content DOM.
             const code = stripComments(src);
-            expect(code.match(/\.append\(/gu)).toEqual(['.append(']);
+            expect([...code.matchAll(/(?<![\w.])(?<target>[\w.]+)\.append\(/gu)].map(m => m.groups!.target).sort()).toEqual(['doc.head', 'layer', 'scrollDOM']);
             expect(code).toContain('.head.append(style)');
-            expect(code.match(/createElement\([^)]*\)/gu)).toEqual(['createElement("style")']);
+            expect(code).not.toMatch(/contentDOM\)?\.append/u);
+            expect(new Set(code.match(/createElement\([^)]*\)/gu))).toEqual(new Set(['createElement("style")', 'createElement("div")']));
         });
     }
 });

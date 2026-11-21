@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Monaco pad fixture</title>
+    <style>#editor { width: 900px; height: 300px; border: 1px solid #ccc; }</style>
+</head>
+<body>
+    <div id="editor"></div>
+    <script src="code.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs/loader.js"></script>
+    <script>
+        window.fixture = {changes: 0, ready: false};
+        require.config({paths: {vs: 'https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs'}});
+        require(['vs/editor/editor.main'], () => {
+            const editor = monaco.editor.create(document.querySelector('#editor'), {value: FIXTURE_CODE, language: 'python'});
+            editor.getModel().onDidChangeContent(() => {
+                fixture.changes++;
+            });
+            Object.assign(fixture, {
+                value: () => editor.getModel().getValue(),
+                scrollTop: () => editor.getScrollTop(),
+                ready: true,
+            });
+        });
+    </script>
+</body>
+</html>

@@ -145,14 +145,14 @@
         >
         <ul id="packMsgs" class="pack-msgs"></ul>
 
-        <h2>Self-hosted Rustpad origins</h2>
-        <p class="hint">rustpad.io is built in. Add other Rustpad servers here; the browser will ask permission for each.</p>
+        <h2>Other pad sites</h2>
+        <p class="hint">rustpad.io is built in. Any other site works once added here if its editor is Monaco (exposed as <code>window.monaco</code>) or CodeMirror 5 or 6, such as a self-hosted Rustpad. The browser will ask permission for each.</p>
         <ul id="origins"></ul>
         <div class="row">
             <input
                 id="originInput"
                 type="text"
-                aria-label="Rustpad origin URL"
+                aria-label="Pad site URL"
                 placeholder="https://pad.example.com"
                 spellcheck="false"
             >

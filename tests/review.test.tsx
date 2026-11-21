@@ -354,8 +354,8 @@ describe('count line', () => {
 describe('empty states', () => {
     it.each([
         ['empty', 'The pad is empty.', undefined],
-        ['no-pad', 'Open a Rustpad pad in this tab to start.', 'Pad already open? Reload the tab. Self-hosted Rustpad? Add its origin in Options.'],
-        ['no-editor', 'Couldn\'t find the Rustpad editor on this page', 'Reload the tab once the pad has loaded.'],
+        ['no-pad', 'Open a pad in this tab to start.', 'Pad already open? Reload the tab. Not on rustpad.io? Add the site in Options.'],
+        ['no-editor', 'Couldn\'t find a supported editor on this page', 'Reload the tab once the pad has loaded.'],
     ] as const)('status %s: says so, with a hint where one helps', (status, text, hint) => {
         const r = render(mk({status}));
         expect(r.querySelector('.status-text')!.textContent).toContain(text);
