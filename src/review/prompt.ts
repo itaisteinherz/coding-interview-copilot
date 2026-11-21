@@ -1,5 +1,10 @@
 import type {Pack} from '../shared/pack.js';
-import {normalizeScore, scoreStep, type ScoreScale} from '../shared/score.js';
+import {
+    normalizeScore,
+    scorePenalty,
+    scoreStep,
+    type ScoreScale,
+} from '../shared/score.js';
 import type {Snapshot} from '../shared/types.js';
 
 export type ReviewContext = {problem: string; previousQuestions: string[]; pack: Pack | null};
@@ -54,7 +59,7 @@ line length or brace placement; do not lower the score for them.
 The only exception is indentation that changes what the code does (e.g. in Python), which is a bug.
 Unreadable code is different: cryptic or single-letter names, deeply nested or convoluted logic, several statements
 crammed into one line, or no structure. Report it as an issue with category "smell", severity "warning", and
-lower the score for it (by at least 0.5) even when the code is correct.
+lower the score for it (by at least ${scorePenalty(scale)}) even when the code is correct.
 For an issue spanning several lines, set line to its first line and endLine to its last; otherwise endLine is null.
 Questions: 3-6 questions the interviewer can ask next that probe reasoning (edge cases, complexity, trade-offs,
 testing), never ones that hand the candidate the answer. Do not repeat questions listed as already suggested.`;

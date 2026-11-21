@@ -40,7 +40,7 @@ describe('parsePack', () => {
             'What does a heap of size k give you? Which end do you pop?',
         ]);
         expect(Object.keys(pack.scoring)).toEqual(['1', '2', '3', '4', '5']);
-        expect(pack.scoring[4]).toBe('Heap of size k or bucket sort, correct, clear names, states O(n log k) or O(n).');
+        expect(pack.scoring[4]).toBe('Correct and explains its cost: a full sort, or a heap with minor issues, up to a heap of size k or bucket sort with clear names that states O(n log k) or O(n).');
         expect(pack.questions).toHaveLength(4);
         expect(pack.questions[0]).toBe('What is the time complexity of your solution, and where does it come from?');
     });

@@ -34,6 +34,15 @@ Half points on a range of up to 10 points, whole points on a wider one.
 export const scoreStep = (scale: ScoreScale): number => (scale.max - scale.min <= 10 ? 0.5 : 1);
 
 /**
+The least a readability problem lowers the score: 10% of the range, rounded to the step and at least one step
+(0.5 on 1-6 and 1-5, 10 on 0-100), so rounding to whole points cannot undo it.
+*/
+export function scorePenalty(scale: ScoreScale): number {
+    const step = scoreStep(scale);
+    return Math.max(step, Math.round((scale.max - scale.min) * 0.1 / step) * step);
+}
+
+/**
 Clamp to the scale and round to its step (halves round up); NaN -> min.
 */
 export function normalizeScore(raw: number, scale: ScoreScale): number {

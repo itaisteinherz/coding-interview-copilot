@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {describe, expect, it} from 'vitest';
 import {buildUserMessage, scoreRubric, systemPrompt} from '../src/review/prompt.js';
 import type {Pack} from '../src/shared/pack.js';
@@ -165,6 +166,31 @@ describe('scoreRubric', () => {
         expect(prompt).toContain(`\n${scoreRubric({min: 0, max: 100})}\n`);
         expect(prompt).not.toContain('Score 1-6');
         expect(prompt).toContain('category "integrity"');
-        expect(prompt).toContain('lower the score for it (by at least 0.5)');
+        expect(prompt).toContain('lower the score for it (by at least 10)');
+    });
+});
+
+describe('readability penalty', () => {
+    const rule = (penalty: string) => `lower the score for it (by at least ${penalty}) even when the code is correct.`;
+
+    it('is 0.5 on 1-6, and the 1-6 prompt is byte-identical to the fixed prompt before ranges were configurable', () => {
+        expect(systemPrompt(LEGACY_SCALE)).toContain(rule('0.5'));
+        // SHA-256 and length of the old SYSTEM_PROMPT constant (commit 7570de2).
+        expect(createHash('sha256').update(systemPrompt(LEGACY_SCALE)).digest('hex')).toBe('83aa02c7d381c68141991a1d3c4eed7e7d294225ae4c58aad44191857f11e00f');
+        expect(systemPrompt(LEGACY_SCALE)).toHaveLength(2768);
+    });
+
+    it('is 0.5 on 1-5', () => {
+        expect(systemPrompt(DEFAULT_SCALE)).toContain(rule('0.5'));
+    });
+
+    it('is 10% of the range on 0-100, so whole-point rounding cannot undo it', () => {
+        expect(systemPrompt({min: 0, max: 100})).toContain(rule('10'));
+        expect(systemPrompt({min: 0, max: 100})).not.toContain('0.5');
+    });
+
+    it('is at least one step', () => {
+        expect(systemPrompt({min: 0, max: 2})).toContain(rule('0.5'));
+        expect(systemPrompt({min: 0, max: 12})).toContain(rule('1'));
     });
 });
