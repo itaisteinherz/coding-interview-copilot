@@ -168,3 +168,7 @@ Manual checks:
   request fires when the base URL field loses focus (click out of the field and check the prompt appears once).
 - A real CodeMirror or Monaco pad on another site: add it under "Other pad sites", reload the pad, and confirm the
   panel picks up its code and Analyze works (highlights too).
+- Opt-in per tab: open a pad in a second tab without opening the panel on it, type in it and confirm it is not reviewed
+  (auto-analyze on) and nothing appears in History. Open the panel on that tab: its current code is recorded and
+  reviewed, and later edits keep being reviewed after the panel is closed. Switching the open panel to a non-pad tab
+  (mail, docs) must not review or record that tab.

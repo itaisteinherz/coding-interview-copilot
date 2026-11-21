@@ -335,6 +335,11 @@ export function createBackground(deps: Deps) {
             }
         }
 
+        // A panel left open on a non-pad tab arms nothing; the tab is armed once it turns out to be a pad.
+        if (!store.isArmed(tabId) && (ports.get(tabId)?.size ?? 0) > 0) {
+            store.arm(tabId);
+        }
+
         if (store.isArmed(tabId)) {
             void deps.history?.snapshot(tabId, message.snapshot, {padUrl, problem: store.state(tabId, packs).problem}).catch(noop);
         }
@@ -412,25 +417,45 @@ export function createBackground(deps: Deps) {
         }
     }
 
+    function didArmPad(id: number): boolean {
+        const {padUrl, snapshot} = store.state(id, packs);
+        return (padUrl !== null || snapshot !== null) && store.arm(id);
+    }
+
     async function subscribePanel(port: PortLike, previous: number | null, id: number): Promise<void> {
         if (previous !== null) {
             ports.get(previous)?.delete(port);
         }
 
+        const gen = removals.get(id) ?? 0;
         await ensureLoaded(id);
-        // Opening the copilot on a tab is what allows its code to be sent for review or recorded; the flag outlives the panel.
-        const isNewlyArmed = store.arm(id);
+        if ((removals.get(id) ?? 0) !== gen) {
+            return;
+        } // Tab was closed while its record loaded
+
+        // Opening the copilot on a pad is what allows its code to be sent for review or recorded; the flag outlives the panel.
+        // The panel follows the active tab, so a tab that is no pad (yet) is armed when its first snapshot arrives.
+        let isNewlyArmed = didArmPad(id);
         if (isNewlyArmed) {
             persist(id);
         }
 
         // Before the port can receive a push: a restarted worker has no packs yet and would show the pack as none.
         await refreshPacks();
+        if ((removals.get(id) ?? 0) !== gen) {
+            return;
+        } // Tab was closed while the packs loaded
+
         if (!ports.has(id)) {
             ports.set(id, new Set());
         }
 
         ports.get(id)!.add(port);
+        if (didArmPad(id)) { // A snapshot may have arrived while the packs loaded
+            isNewlyArmed = true;
+            persist(id);
+        }
+
         const {padUrl} = store.state(id, packs);
         if (padUrl !== null && store.state(id, packs).problem === '') {
             await loadPadProblem(id, padUrl, true);

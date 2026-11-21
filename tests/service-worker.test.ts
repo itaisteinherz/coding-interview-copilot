@@ -425,9 +425,8 @@ describe('service worker', () => {
             });
             const p = fakePort();
             bg.onPanelConnect(p.port);
-            p.send({kind: 'subscribe', tabId: 1});
-            await flush();
             await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1, PAD);
+            p.send({kind: 'subscribe', tabId: 1}); // Arms the pad tab at once
             await flush();
             await bg.onRelayMessage({kind: 'snapshot', snapshot: {...snap(2), code: 'x = 2'}}, 1, PAD);
             await flush();
@@ -535,6 +534,35 @@ describe('service worker', () => {
             await second.onRelayMessage({kind: 'snapshot', snapshot: snap(2)}, 5);
             await flush();
             expect(rc).toHaveBeenCalledTimes(1);
+        });
+
+        it('a tab removed while its record loads is not re-created or persisted by a panel subscribe', async () => {
+            let release: () => void = () => {};
+            // eslint-disable-next-line unicorn/prefer-promise-with-resolvers -- not in the project's TypeScript lib
+            const gate = new Promise<void>(resolve => {
+                release = resolve;
+            });
+            const saveTab = vi.fn(async () => {});
+            const bg = createBackground({
+                store: new TabStore(),
+                getSettings: async () => ({...DEFAULT_SETTINGS}),
+                reviewCode: vi.fn() as never,
+                async loadTab() {
+                    await gate;
+                    return {
+                        snapshot: snap(1), noEditor: false, review: null, error: null,
+                    };
+                },
+                saveTab,
+            });
+            const p = fakePort();
+            bg.onPanelConnect(p.port);
+            p.send({kind: 'subscribe', tabId: 5});
+            bg.onTabRemoved(5);
+            release();
+            await flush();
+            expect(saveTab).not.toHaveBeenCalled();
+            expect(p.sent).toEqual([]);
         });
 
         it('a fresh worker shows the previous review and snapshot, and Analyze needs no new snapshot', async () => {
@@ -877,6 +905,55 @@ describe('service worker', () => {
             await edit(2, 'b');
             await advance(5000);
             expect(starts.map(s => s.code)).toEqual(['a', 'b']);
+        });
+
+        it('a panel on a tab that is no pad does not arm it', async () => {
+            const {
+                store, starts, open, advance,
+            } = clock({}, undefined, false);
+            await open(5); // The panel follows the active tab, e.g. a mail tab with no editor
+            expect(store.isArmed(5)).toBe(false);
+            await advance(30_000);
+            expect(starts).toHaveLength(0);
+            expect(store.has(5)).toBe(false);
+        });
+
+        it('a tab that loads a pad while its panel is connected is armed and reviewed', async () => {
+            const {
+                store, starts, edit, open, advance,
+            } = clock({}, undefined, false);
+            await open(5);
+            await edit(1, 'a', 5);
+            expect(store.isArmed(5)).toBe(true);
+            await advance(5000);
+            expect(starts.map(s => s.code)).toEqual(['a']);
+        });
+
+        it('a pad tab a panel subscribes to is armed', async () => {
+            const {
+                store, starts, edit, open,
+            } = clock({}, undefined, false);
+            await edit(1, 'a', 6);
+            expect(store.isArmed(6)).toBe(false);
+            await open(6);
+            expect(store.isArmed(6)).toBe(true);
+            expect(starts.map(s => s.code)).toEqual(['a']);
+        });
+
+        it('the armed flag is cleared when the tab is removed, and kept across a pad change', async () => {
+            const {
+                bg, store, starts, edit, open, advance,
+            } = clock();
+            await open(1);
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: code(1, 'a')}, 1, 'https://rustpad.io/#one');
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: code(2, 'b')}, 1, 'https://rustpad.io/#two');
+            expect(store.isArmed(1)).toBe(true);
+            bg.onTabRemoved(1);
+            expect(store.isArmed(1)).toBe(false);
+            starts.length = 0;
+            await edit(3, 'c', 1); // The panel was subscribed to the old tab record only
+            await advance(30_000);
+            expect(store.isArmed(1)).toBe(false);
         });
 
         it('turning auto-analyze on does not review tabs no panel was opened on', async () => {
