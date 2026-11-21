@@ -19,7 +19,6 @@ const NAMES = [
 ].join('|');
 // Network: anything that could talk to Rustpad (or anywhere) from the page or content script.
 const NETWORK = String.raw`(?<![\w$])fetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon`;
-const APPEND = /\.append\(/u;
 const FORBIDDEN: RegExp[] = [
     new RegExp(String.raw`\.(?:${NAMES})\s*\(`, 'u'),
     /dispatchEvent|execCommand|appendChild|insertBefore|innerHTML\s*=|outerHTML\s*=|insertAdjacent|replaceChildren|\.prepend\(/u,
@@ -27,10 +26,30 @@ const FORBIDDEN: RegExp[] = [
     // Bracket access, e.g. m["setValue"](...) or window["fetch"](...)
     new RegExp(`\\[\\s*["'\`](?:${NAMES}|fetch)["'\`]\\s*\\]`, 'u'),
 ];
-// The files allowed to call `.append(`: one <style> on document.head, and the CodeMirror 6 highlight layer.
+// Writes to page nodes: forbidden unless a file is allowed one below. CodeMirror 6 reads changes to its
+// content DOM back into the document, so any of these on the wrong node could edit the candidate's code.
+const DOM_WRITES: Record<string, RegExp> = {
+    append: /\.append\(/u,
+    textContent: /textContent\s*=(?!=)/u,
+    nodeValue: /nodeValue\s*=(?!=)/u,
+    removeChild: /removeChild/u,
+    replaceChild: /replaceChild(?!ren)/u,
+    remove: /\.remove\(/u,
+    replaceWith: /replaceWith/u,
+    before: /\.before\(/u,
+    after: /\.after\(/u,
+    setAttribute: /setAttribute/u,
+};
 const STYLE_FILE = join('src', 'page', 'style.ts');
 const OVERLAY_FILE = join('src', 'page', 'overlay.ts');
-const APPEND_FILES = new Set([STYLE_FILE, OVERLAY_FILE]);
+const CODEMIRROR_FILE = join('src', 'page', 'codemirror.ts');
+// The only DOM writes allowed, per file, all on elements the extension created itself (checked below).
+const ALLOWED: Record<string, string[]> = {
+    // Its one <style>: appended to the head, its CSS text set or brought up to date.
+    [STYLE_FILE]: ['append', 'textContent'],
+    // The CodeMirror 6 highlight layer: appended to the scroller, its boxes replaced, removed when empty.
+    [OVERLAY_FILE]: ['append', 'remove'],
+};
 
 /**
  Blank out comments, keeping newlines so line numbers stay correct. String
@@ -81,10 +100,11 @@ function stripComments(src: string): string {
  caught. Remaining limits: computed names (`m[name](...)`, `const f = "setValue";
  m[f]()`), aliasing (`const {setValue} = m`), and anything built dynamically.
  */
-function scan(src: string, {allowAppend = false} = {}): Array<{line: number; text: string}> {
+function scan(src: string, {allow = []}: {allow?: string[]} = {}): Array<{line: number; text: string}> {
     const code = stripComments(src);
     const hits: Array<{line: number; text: string}> = [];
-    for (const re of allowAppend ? FORBIDDEN : [...FORBIDDEN, APPEND]) {
+    const writes = Object.entries(DOM_WRITES).filter(([name]) => !allow.includes(name)).map(([, re]) => re);
+    for (const re of [...FORBIDDEN, ...writes]) {
         const g = new RegExp(re.source, 'gu');
         for (const m of code.matchAll(g)) {
             const line = code.slice(0, m.index).split('\n').length;
@@ -93,6 +113,13 @@ function scan(src: string, {allowAppend = false} = {}): Array<{line: number; tex
     }
 
     return hits;
+}
+
+/**
+What `.<method>(` is called on, e.g. `doc.head` for `doc.head.append(style)` (`layer?` for `layer?.remove()`).
+*/
+function targetsOf(code: string, method: string): string[] {
+    return [...code.matchAll(new RegExp(String.raw`(?<![\w.?])(?<target>[\w.?]+?)\.${method}\(`, 'gu'))].map(m => m.groups!.target);
 }
 
 function walk(dir: string): string[] {
@@ -163,6 +190,15 @@ describe('read-only guard', () => {
             'p.appendChild(a)',
             'p.prepend(a)',
             'p.append(a)',
+            'view.contentDOM.textContent = ""',
+            'node.nodeValue = "x"',
+            'p.removeChild(a)',
+            'p.replaceChild(a, b)',
+            'el.remove()',
+            'el.replaceWith(a)',
+            'el.before(a)',
+            'el.after(a)',
+            'el.setAttribute("contenteditable", "false")',
         ]) {
             expect(scan(code), code).toHaveLength(1);
         }
@@ -207,9 +243,11 @@ describe('read-only guard', () => {
         expect(scan(code)).toEqual([]);
     });
 
-    it('allows `.append(` only when asked (style.ts)', () => {
-        expect(scan('doc.head.append(style)', {allowAppend: true})).toEqual([]);
+    it('allows a DOM write only when asked, and still reads text and compares it', () => {
+        expect(scan('doc.head.append(style)', {allow: ['append']})).toEqual([]);
         expect(scan('doc.head.append(style)')).toHaveLength(1);
+        expect(scan('layer.remove(); style.textContent = css', {allow: ['remove']})).toHaveLength(1);
+        expect(scan('const t = el.textContent; if (el.textContent !== css || el.textContent === t) {}')).toEqual([]);
     });
 
     it('src/page/style.ts creates only a <style> and appends it to the head', () => {
@@ -224,9 +262,28 @@ describe('read-only guard', () => {
         const code = stripComments(readFileSync(OVERLAY_FILE, 'utf8'));
         expect(code).not.toContain('contentDOM');
         expect(new Set(code.match(/createElement\([^)]*\)/gu))).toEqual(new Set(['createElement(\'div\')']));
-        const targets = [...code.matchAll(/(?<![\w.])(?<target>[\w.]+)\.append\(/gu)].map(m => m.groups!.target);
-        expect(targets.length).toBeGreaterThan(0);
-        expect(new Set(targets)).toEqual(new Set(['scrollDOM', 'layer']));
+        expect(new Set(targetsOf(code, 'append'))).toEqual(new Set(['scroller', 'layer']));
+        // Removes only its own layer and the layer's boxes.
+        expect(new Set(targetsOf(code, 'remove'))).toEqual(new Set(['layer?', 'layer.lastElementChild']));
+    });
+
+    it('the overlay is only ever made on a CodeMirror 6 scroller', () => {
+        const calls = walk('src/page').flatMap(f => [...stripComments(readFileSync(f, 'utf8')).matchAll(/(?<!function )makeOverlay\((?<args>[^)]*)\)/gu)]
+            .map(m => m.groups!.args));
+        expect(calls.length).toBeGreaterThan(0);
+        expect(new Set(calls)).toEqual(new Set(['view.scrollDOM']));
+    });
+
+    it('src/page/codemirror.ts only reads the CodeMirror 6 content DOM (language, left edge) and observes it', () => {
+        const code = stripComments(readFileSync(CODEMIRROR_FILE, 'utf8'));
+        const all = code.match(/contentDOM/gu) ?? [];
+        const allowed = [
+            /readonly contentDOM: \{/gu, // The narrow type itself
+            /contentDOM\??\.(?:dataset|offsetLeft)\b(?![\w.]*\s*=(?!=))/gu,
+            /observe\(view\.contentDOM\b/gu,
+        ].flatMap(re => code.match(re) ?? []);
+        expect(all.length).toBeGreaterThan(0);
+        expect(allowed).toHaveLength(all.length);
     });
 
     it('scans the CodeMirror adapters and the overlay with the rest of the page world', () => {
@@ -237,7 +294,7 @@ describe('read-only guard', () => {
         it(`${dir} contains no editor/DOM mutation calls`, () => {
             expect(walk(dir).length).toBeGreaterThan(0);
             const offenders = walk(dir).flatMap(f =>
-                scan(readFileSync(f, 'utf8'), {allowAppend: APPEND_FILES.has(f)}).map(h => `${f}:${h.line}: ${h.text}`),
+                scan(readFileSync(f, 'utf8'), {allow: ALLOWED[f]}).map(h => `${f}:${h.line}: ${h.text}`),
             );
             expect(offenders).toEqual([]);
         });
@@ -253,7 +310,7 @@ describe('read-only guard', () => {
 
             const src = readFileSync(bundle, 'utf8');
             const isBridge = bundle.endsWith('bridge.js');
-            expect(scan(src, {allowAppend: isBridge}).map(h => `${bundle}:${h.line}: ${h.text}`)).toEqual([]);
+            expect(scan(src, {allow: isBridge ? [...ALLOWED[STYLE_FILE], ...ALLOWED[OVERLAY_FILE]] : []}).map(h => `${bundle}:${h.line}: ${h.text}`)).toEqual([]);
             if (!isBridge) {
                 return;
             }
@@ -261,9 +318,11 @@ describe('read-only guard', () => {
             // The bridge bundle inlines style.ts and overlay.ts: its `.append(` calls put the <style> on the head
             // and the highlight layer in the CodeMirror 6 scroller, never in the content DOM.
             const code = stripComments(src);
-            expect([...code.matchAll(/(?<![\w.])(?<target>[\w.]+)\.append\(/gu)].map(m => m.groups!.target).sort()).toEqual(['doc.head', 'layer', 'scrollDOM']);
+            expect(targetsOf(code, 'append').sort()).toEqual(['doc.head', 'layer', 'scroller']);
             expect(code).toContain('.head.append(style)');
             expect(code).not.toMatch(/contentDOM\)?\.append/u);
+            expect(targetsOf(code, 'remove').sort()).toEqual(['layer.lastElementChild', 'layer?']);
+            expect([...code.matchAll(/(?<![\w.])(?<target>[\w.]+)\.textContent\s*=(?!=)/gu)].map(m => m.groups!.target).sort()).toEqual(['existing', 'style']);
             expect(new Set(code.match(/createElement\([^)]*\)/gu))).toEqual(new Set(['createElement("style")', 'createElement("div")']));
         });
     }

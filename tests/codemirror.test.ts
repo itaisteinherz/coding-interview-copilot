@@ -180,6 +180,21 @@ describe('CodeMirror 6', () => {
         expect(f.boxes()).toEqual([[7, 20, 'cic-line cic-warning']]);
     });
 
+    it('repositions the boxes when CodeMirror redraws its content without a doc change (lines measured on scroll)', async () => {
+        const f = makeCm6(doc, CODE);
+        const ed = findCodeMirror(doc)!;
+        const cb = vi.fn<() => void>();
+        ed.onChange(cb);
+        ed.setHighlights([mark(15, 15)]);
+        expect(f.boxes()).toEqual([[280, 20, 'cic-line cic-warning']]);
+        // Lines above 15 turned out taller once measured: CodeMirror redraws, the doc is the same object.
+        f.view.lineBlockAt.mockImplementation(() => ({top: 410, height: 20}));
+        f.contentDOM.append(doc.createElement('div'));
+        await flush();
+        expect(f.boxes()).toEqual([[410, 20, 'cic-line cic-warning']]);
+        expect(cb).not.toHaveBeenCalled();
+    });
+
     it('reveal centres an off-screen range by scrolling the scroller, and leaves a visible one alone', () => {
         const f = makeCm6(doc, CODE); // 20 px lines, a 100 px scroller
         const ed = findCodeMirror(doc)!;

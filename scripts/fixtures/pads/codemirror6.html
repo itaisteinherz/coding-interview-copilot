@@ -44,6 +44,7 @@
             doc: FIXTURE_CODE,
             extensions: [
                 lineNumbers(),
+                EditorView.lineWrapping,
                 python(),
                 EditorView.updateListener.of(update => {
                     if (update.docChanged) {
