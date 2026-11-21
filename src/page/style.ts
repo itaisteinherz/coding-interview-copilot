@@ -1,5 +1,6 @@
-// The only DOM the extension adds to the pad: one <style> with the highlight colours.
-// The decorations themselves go through Monaco's decorations API (see bridge.ts).
+// One <style> with the highlight colours. The highlights themselves are Monaco decorations, CodeMirror 5
+// line classes (on the line's background element) or boxes in the CodeMirror 6 overlay (overlay.ts),
+// all carrying the same `cic-line`/`cic-active` and kind classes.
 
 export const styleId = 'cic-highlight-style';
 
@@ -49,6 +50,9 @@ const css = [
         `.monaco-editor.vs-dark .cic-active.cic-${name} { background-color: rgba(${tintRgb}, ${activeDarkAlpha}); box-shadow: inset 3px 0 0 rgb(${lighten(rgb)}); }`,
         `.cic-bar-active.cic-${name} { background-color: rgb(${rgb}); }`,
     ]),
+    // The CodeMirror 6 overlay: behind the text in the scroller (its own stacking context), never in the way of the pointer.
+    '.cic-overlay { position: absolute; top: 0; left: 0; right: 0; height: 0; z-index: -1; pointer-events: none; }',
+    '.cic-overlay > div { position: absolute; right: 0; }',
 ].join('\n');
 
 /**

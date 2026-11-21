@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>CodeMirror 5 pad fixture</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/codemirror.min.css">
+    <style>.CodeMirror { width: 900px; height: 300px; border: 1px solid #ccc; }</style>
+</head>
+<body>
+    <div id="editor"></div>
+    <script src="code.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/codemirror.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/mode/python/python.min.js"></script>
+    <script>
+        const cm = CodeMirror(document.querySelector('#editor'), {value: FIXTURE_CODE, mode: 'python', lineNumbers: true});
+        window.fixture = {
+            changes: 0,
+            value: () => cm.getValue(),
+            scrollTop: () => cm.getScrollInfo().top,
+            ready: true,
+        };
+        cm.on('change', () => {
+            fixture.changes++;
+        });
+    </script>
+</body>
+</html>

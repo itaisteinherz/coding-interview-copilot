@@ -32,8 +32,8 @@ import {
 
 const STATUS_TEXT: Partial<Record<PanelState['status'], [text: string, hint?: string]>> = {
     empty: ['The pad is empty. Analyze becomes available once the candidate writes code.'],
-    'no-pad': ['Open a Rustpad pad in this tab to start.', 'Pad already open? Reload the tab. Self-hosted Rustpad? Add its origin in Options.'],
-    'no-editor': ['Couldn\'t find the Rustpad editor on this page.', 'Reload the tab once the pad has loaded.'],
+    'no-pad': ['Open a pad in this tab to start.', 'Pad already open? Reload the tab. Not on rustpad.io? Add the site in Options.'],
+    'no-editor': ['Couldn\'t find a supported editor on this page.', 'Reload the tab once the pad has loaded.'],
 };
 
 const KIND_LABEL: Record<Kind, string> = {

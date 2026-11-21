@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>CodeMirror 6 pad fixture</title>
+    <style>.cm-editor { width: 900px; height: 300px; border: 1px solid #ccc; }</style>
+    <script>
+        // Every package pinned to one exact version, so the page has one instance of each module.
+        // ?view=6.38.8 loads a build from before 6.39, which exposes the view as `cmView` instead of `cmTile`.
+        const npm = (name, version, file = 'dist/index.js') => [name, `https://cdn.jsdelivr.net/npm/${name}@${version}/${file}`];
+        const viewVersion = /^[\d.]+$/u.test(new URLSearchParams(location.search).get('view') ?? '')
+            ? new URLSearchParams(location.search).get('view')
+            : '6.43.15';
+        const importMap = document.createElement('script');
+        importMap.type = 'importmap';
+        importMap.textContent = JSON.stringify({imports: Object.fromEntries([
+            npm('@codemirror/state', '6.7.6'),
+            npm('@codemirror/view', viewVersion),
+            npm('@codemirror/language', '6.13.1'),
+            npm('@codemirror/lang-python', '6.2.1'),
+            npm('@codemirror/autocomplete', '6.20.4'),
+            npm('@codemirror/streamparser', '6.0.0'),
+            npm('@lezer/common', '1.5.5'),
+            npm('@lezer/highlight', '1.2.5'),
+            npm('@lezer/lr', '1.4.12'),
+            npm('@lezer/python', '1.1.19'),
+            npm('style-mod', '4.1.3', 'src/style-mod.js'),
+            npm('w3c-keyname', '2.2.8', 'index.js'),
+            npm('crelt', '1.0.7', 'index.js'),
+            npm('@marijn/find-cluster-break', '1.0.4', 'src/index.js'),
+        ])});
+        document.currentScript.after(importMap);
+    </script>
+</head>
+<body>
+    <div id="editor"></div>
+    <script src="code.js"></script>
+    <script type="module">
+        import {EditorView, lineNumbers} from '@codemirror/view';
+        import {python} from '@codemirror/lang-python';
+
+        window.fixture = {changes: 0};
+        const view = new EditorView({
+            doc: FIXTURE_CODE,
+            extensions: [
+                lineNumbers(),
+                python(),
+                EditorView.updateListener.of(update => {
+                    if (update.docChanged) {
+                        fixture.changes++;
+                    }
+                }),
+            ],
+            parent: document.querySelector('#editor'),
+        });
+        Object.assign(fixture, {
+            value: () => view.state.doc.toString(),
+            scrollTop: () => view.scrollDOM.scrollTop,
+            ready: true,
+        });
+    </script>
+</body>
+</html>

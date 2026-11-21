@@ -40,7 +40,7 @@ In the extension's **Options** (the ⚙ in the panel header):
 - **Local models:** Ollama or LM Studio, no key needed; the browser asks to reach the app. If Ollama answers 403, start it with `OLLAMA_ORIGINS=chrome-extension://*`.
 - **Model and reasoning effort:** effort is low by default. Higher is slower and costlier, but may catch subtler issues.
 - **Toggles:** Auto-analyze, Highlight in editor and Record code history are all on by default. Each automatic review is a paid API call.
-- **Self-hosted Rustpad:** add your own origins next to the built-in rustpad.io.
+- **Other pads:** add a site next to the built-in rustpad.io. It works if its editor is Monaco exposed as `window.monaco` (a self-hosted Rustpad, say) or CodeMirror 5 or 6. Pads that bundle Monaco without exposing it are not supported yet.
 
 ## Usage
 
@@ -66,6 +66,7 @@ End-to-end checks against rustpad.io use a mock LLM. Run them after `npm run bui
 |---|---|
 | `node scripts/check-privacy.mjs` | the candidate sees nothing, and Rustpad receives nothing |
 | `node scripts/check-history.mjs` | history recording and export |
+| `node scripts/check-pads.mjs` | Monaco, CodeMirror 5 and CodeMirror 6 pads on a local site: highlights, hover and jump, text untouched |
 | `node scripts/demo.mjs` | the full flow; records the demo (set `TOGETHER_API_KEY` for a live model) |
 
 `docs/manual-test.md` lists what still needs a manual check.

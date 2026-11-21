@@ -9,6 +9,7 @@ import {
 import {startBridge} from '../src/page/bridge.js';
 import {ensureStyle} from '../src/page/style.js';
 import {makeModel, makeMonaco} from './fake-monaco.js';
+import {installResizeObserver, makeCm5, makeCm6} from './fake-codemirror.js';
 
 function makeWin(monaco?: unknown) {
     const postMessage = vi.fn();
@@ -839,5 +840,135 @@ describe('ensureStyle', () => {
 
         expect(alpha('.cic-active.cic-ref')).toBeGreaterThan(0);
         expect(css).toMatch(/\.cic-active\.cic-error \{[^}]*box-shadow: inset/u);
+    });
+});
+
+describe('bridge on a CodeMirror pad (no window.monaco)', () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.setSystemTime(1000);
+        installResizeObserver();
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+    });
+
+    const LONG = Array.from({length: 20}, (_, n) => `line ${n + 1}`).join('\n');
+    const hover = (start: unknown, end: unknown, reviewedAt: unknown = 1) => ({
+        source: relay, type: 'hover', reviewedAt, start, end,
+    });
+    const reveal = (start: unknown, end: unknown, reviewedAt: unknown = 1) => ({
+        source: relay, type: 'reveal', reviewedAt, start, end,
+    });
+
+    function setupCm6(code = LONG) {
+        const w = makeWin(undefined);
+        const f = makeCm6(w.win.document, code);
+        const stop = startBridge(w.win);
+        return {f, stop, ...w};
+    }
+
+    it('posts a snapshot of a CodeMirror 6 view on start, then debounced snapshots of its changes', async () => {
+        const {f, postMessage} = setupCm6('x = 1');
+        expect(msgs(postMessage)).toEqual([{
+            source: 'coding-interview-copilot-bridge',
+            type: 'snapshot',
+            snapshot: {
+                code: 'x = 1', language: 'python', versionId: 1, capturedAt: 1000,
+            },
+        }]);
+        postMessage.mockClear();
+        f._edit('x = 12');
+        await vi.advanceTimersByTimeAsync(749);
+        expect(postMessage).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(msgs(postMessage).map(m => [m.snapshot.code, m.snapshot.versionId])).toEqual([['x = 12', 2]]);
+    });
+
+    it('finds a CodeMirror 6 view that appears after the bridge started', () => {
+        const {win, postMessage} = makeWin(undefined);
+        startBridge(win);
+        vi.advanceTimersByTime(3000);
+        makeCm6(win.document, 'late');
+        vi.advanceTimersByTime(1000);
+        expect(msgs(postMessage).map(m => m.snapshot.code)).toEqual(['late']);
+        vi.advanceTimersByTime(60_000);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it('applies highlights mapped onto the edited text, and re-maps them when the text changes', async () => {
+        const {f, deliver, win} = setupCm6();
+        f._edit('new 1\nnew 2\n' + LONG);
+        await vi.advanceTimersByTimeAsync(0);
+        deliver(highlights(LONG, [item(2, 3), item(5, 5, {severity: 'error'})]));
+        // Lines 2-3 and 5 are now 4-5 and 7 (20 px each, from 0).
+        expect(f.boxes()).toEqual([[60, 40, 'cic-line cic-warning'], [120, 20, 'cic-line cic-error']]);
+        expect(win.document.querySelectorAll('style#cic-highlight-style')).toHaveLength(1);
+        f._edit(LONG.replace('line 5', 'line five'));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(f.boxes()).toEqual([[20, 40, 'cic-line cic-warning']]); // Line 5 changed: dropped
+    });
+
+    it('hovers only for the review whose highlights it holds', () => {
+        const {f, deliver} = setupCm6();
+        deliver(highlights(LONG, [item(2, 3)], 7));
+        deliver(hover(2, 3, 6));
+        expect(f.boxes().filter(b => String(b[2]).includes('cic-active'))).toEqual([]);
+        deliver(hover(2, 3, 7));
+        expect(f.boxes().filter(b => String(b[2]).includes('cic-active'))).toEqual([[20, 40, 'cic-active cic-warning']]);
+        deliver(hover(null, null, 6));
+        expect(f.boxes().filter(b => String(b[2]).includes('cic-active'))).toEqual([]);
+    });
+
+    it('reveals only for the review whose highlights it holds, on the mapped lines', async () => {
+        const {f, deliver} = setupCm6();
+        f._edit('new 1\nnew 2\n' + LONG);
+        await vi.advanceTimersByTimeAsync(0);
+        deliver(reveal(13, 14, 7)); // No highlights yet
+        deliver(highlights(LONG, [item(13, 14)], 7));
+        deliver(reveal(13, 14, 6));
+        expect(f.scrollDOM.scrollTop).toBe(0);
+        deliver(reveal(13, 14, 7)); // Now lines 15-16: 280..320, centred in 100 px
+        expect(f.scrollDOM.scrollTop).toBe(250);
+    });
+
+    it('drives a CodeMirror 5 instance: snapshot, highlights and reveal', () => {
+        const {win, postMessage, deliver} = makeWin(undefined);
+        const f = makeCm5(win.document, LONG, {name: 'python'});
+        startBridge(win);
+        expect(msgs(postMessage)[0].snapshot).toEqual({
+            code: LONG, language: 'python', versionId: 1, capturedAt: 1000,
+        });
+        deliver(highlights(LONG, [item(2, 2)]));
+        deliver(hover(2, 2));
+        expect(f.classes()).toEqual(['2|background|cic-active cic-warning', '2|background|cic-line cic-warning']);
+        deliver(reveal(2, 2));
+        expect(f.cm.scrollIntoView.mock.calls).toEqual([[{from: {line: 1, ch: 0}, to: {line: 1, ch: 0}}, 40]]);
+    });
+
+    it('stop removes the overlay and the change listener', async () => {
+        const {
+            f, deliver, postMessage, stop,
+        } = setupCm6();
+        deliver(highlights(LONG, [item(2, 3)]));
+        postMessage.mockClear();
+        stop();
+        expect(f.scrollDOM.querySelector('.cic-overlay')).toBeNull();
+        f._edit('after stop');
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(postMessage).not.toHaveBeenCalled();
+    });
+
+    it('posts no-editor after the poll limit when the page has no editor at all', () => {
+        const {win, postMessage} = makeWin(undefined);
+        const content = win.document.createElement('div');
+        content.className = 'cm-content'; // Looks like CodeMirror 6, but no view is reachable
+        win.document.body.append(content);
+        startBridge(win);
+        vi.advanceTimersByTime(29_999);
+        expect(postMessage).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(1);
+        expect(msgs(postMessage)).toEqual([{source: 'coding-interview-copilot-bridge', type: 'no-editor'}]);
     });
 });
