@@ -69,7 +69,7 @@ describe('Panel', () => {
         }) as PersistedTab;
         const store = new TabStore();
         store.hydrate(1, old);
-        const {$} = mount(store.state(1));
+        const {$} = mount(store.state(1, []));
         expect($('#panel-review .rev p.rationale').textContent).toBe('Old free text.');
         expect($('#panel-review dl.points')).toBeNull();
         expect($('#score').dataset.score).toBe('4');
@@ -155,8 +155,22 @@ describe('Panel', () => {
             expect(hints[1].textContent).toBe('Hint 2Then <b>keep</b> only k');
             expect(section.querySelector('b')).toBeNull();
             expect([...section.querySelectorAll(':scope .pack-questions li')].map(li => li.textContent)).toEqual(['What if nums is a stream?', 'How would you test it?']);
+            // The questions have their own caption, so they don't read as part of the last hint.
+            const list = $('#panel-ask .pack-questions');
+            expect(document.querySelector(`#${list.getAttribute('aria-labelledby')!}`)!.textContent).toBe('Questions');
             // The review's own questions are still there.
             expect($('#panel-ask .qlist').textContent).toContain('Why a heap?');
+        });
+
+        it('a newly chosen pack\'s hints start collapsed', () => {
+            localStorage.setItem(KEY, 'ask');
+            const {container, rerender} = mount({...ready, pack});
+            const opened = container.querySelector<HTMLDetailsElement>(':scope #panel-ask details')!;
+            opened.open = true;
+            rerender(<Panel state={{...ready, pack: other}} settings={null} packs={[pack, other]} jump={{onReveal: noop}} actions={actions} tabKey={KEY}/>);
+            const hints = [...container.querySelectorAll<HTMLDetailsElement>(':scope #panel-ask details')];
+            expect(hints).toHaveLength(2);
+            expect(hints.some(d => d.open)).toBe(false);
         });
 
         it('the Ask tab shows the pack before the first review too, and nothing without a pack', () => {

@@ -79,7 +79,8 @@ export function parsePack(markdown: string, id: string): Pack | {error: string} 
         }
 
         if (title === undefined && !isInFence && line.startsWith('# ')) {
-            title = line.slice(2).trim();
+            const heading = line.slice(2).trim();
+            title = heading === '' ? undefined : heading; // An empty `# ` line is not the title
             continue;
         }
 
@@ -90,7 +91,7 @@ export function parsePack(markdown: string, id: string): Pack | {error: string} 
         current?.push(line);
     }
 
-    if (title === undefined || title === '') {
+    if (title === undefined) {
         return {error: 'The pack has no title (a line starting with \'# \').'};
     }
 

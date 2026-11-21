@@ -112,7 +112,7 @@ describe('question pack in the prompt', () => {
         expect(m).not.toMatch(/reference_solution|known_pitfalls|scoring_rubric/u);
     });
 
-    it('without a pack, the message is the same as with an empty one', () => {
+    it('without a pack, the message is unchanged', () => {
         const without = buildUserMessage(snap('a\nb'), {problem: 'P', previousQuestions: ['q'], pack: null});
         expect(without).toBe([
             '<problem>\nP\n</problem>',

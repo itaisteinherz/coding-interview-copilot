@@ -316,7 +316,7 @@ export class TabStore {
     /**
   `packs` are the stored packs: a pack id that is not among them (deleted) reads as no pack.
   */
-    state(tabId: number, packs: Pack[] = []): PanelState {
+    state(tabId: number, packs: Pack[]): PanelState {
         const t = this.tabs.get(tabId) ?? this.fresh();
         let status: PanelState['status'];
         if (t.noEditor) {
