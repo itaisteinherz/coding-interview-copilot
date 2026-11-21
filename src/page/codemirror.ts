@@ -1,10 +1,11 @@
-import {makeOverlay, type OverlayBox} from './overlay.js';
+import {makeOverlay, type OverlayBox, type ScrollerLike} from './overlay.js';
 import type {ActiveKind} from './style.js';
 
 // CodeMirror 5 and 6 adapters for the page bridge. Like find-model.ts, the structural types expose ONLY
 // getters, listeners, line classes (CodeMirror 5) and scrolling this viewer, so the compiler rejects any
 // call that edits the text or moves the cursor, selection or focus. CodeMirror 6 is never sent a
-// transaction (no `dispatch`) and its content DOM is only read and observed, never changed.
+// transaction (no `dispatch`). Its content DOM is typed as two read-only values (cast to a Node only to
+// observe it), and its scroller as scroll position and size: only overlay.ts holds it as an element.
 
 type IssueKind = 'integrity' | 'error' | 'warning' | 'info';
 type LineMark = {start: number; end: number; kind: IssueKind; message: string};
@@ -37,8 +38,8 @@ type Cm6DocLike = {toString(): string; readonly lines: number; line(n: number): 
 type Cm6ViewLike = {
     readonly state: {readonly doc: Cm6DocLike};
     // Read (language, left edge) and observed only.
-    readonly contentDOM: Node & {readonly dataset: DOMStringMap; readonly offsetLeft: number};
-    readonly scrollDOM: HTMLElement;
+    readonly contentDOM: {readonly dataset: Readonly<Record<string, string | undefined>>; readonly offsetLeft: number};
+    readonly scrollDOM: ScrollerLike;
     readonly documentTop: number;
     lineBlockAt(pos: number): {top: number; height: number};
 };
@@ -50,7 +51,7 @@ const isFn = (v: unknown) => typeof v === 'function';
 
 function isCm6View(v: unknown): v is Cm6ViewLike {
     const view = v as Partial<Cm6ViewLike> | undefined;
-    return isFn(view?.lineBlockAt) && isFn(view?.state?.doc?.line) && Boolean(view?.scrollDOM) && Boolean(view?.contentDOM);
+    return isFn(view?.lineBlockAt) && isFn(view?.state?.doc?.line) && Boolean(view?.scrollDOM) && typeof view?.contentDOM?.offsetLeft === 'number';
 }
 
 function isCm5(v: unknown): v is Cm5Like {
@@ -165,7 +166,6 @@ function cm6Editor(view: Cm6ViewLike): CodeEditor {
     const listeners = new Set<() => void>();
     let mutations: MutationObserver | null = null;
     let docPoll: ReturnType<typeof setInterval> | undefined;
-    let resize: ResizeObserver | null = null;
 
     const versionId = () => {
         if (view.state.doc !== versionDoc) {
@@ -186,25 +186,23 @@ function cm6Editor(view: Cm6ViewLike): CodeEditor {
         return {top: first.top + offset, bottom: last.top + last.height + offset};
     };
 
-    const render = () => {
+    const layout = (): OverlayBox[] => {
         const {lines} = view.state.doc;
         const marks = [
             ...issues.map(l => ({...l, className: lineClass(l.kind)})),
             ...(hover ? [{...hover, className: activeClass(hover.kind)}] : []),
         ].filter(m => m.start <= lines);
         const left = marks.length > 0 ? view.contentDOM.offsetLeft : 0;
-        const boxes: OverlayBox[] = marks.map(m => {
+        return marks.map(m => {
             const {top, bottom} = span(m.start, m.end);
             return {
                 top, height: bottom - top, left, className: m.className,
             };
         });
-        if (!resize && boxes.length > 0) {
-            resize = new ResizeObserver(render);
-            resize.observe(view.scrollDOM);
-        }
+    };
 
-        overlay.render(boxes);
+    const render = () => {
+        overlay.render(layout);
     };
 
     const checkDoc = () => {
@@ -233,8 +231,16 @@ function cm6Editor(view: Cm6ViewLike): CodeEditor {
         onChange(cb) {
             if (!mutations) {
                 notifiedDoc = view.state.doc;
-                mutations = new MutationObserver(checkDoc);
-                mutations.observe(view.contentDOM, {characterData: true, childList: true, subtree: true});
+                // A redraw without a doc change can still move lines: heights outside the viewport are
+                // estimates until CodeMirror measures them (after a scroll, say), so the boxes follow it.
+                mutations = new MutationObserver(() => {
+                    if (view.state.doc !== notifiedDoc) {
+                        checkDoc();
+                    } else if (hover !== null || issues.length > 0) {
+                        render();
+                    }
+                });
+                mutations.observe(view.contentDOM as unknown as Node, {characterData: true, childList: true, subtree: true});
                 docPoll = setInterval(checkDoc, DOC_POLL_MS);
             }
 
@@ -272,11 +278,9 @@ function cm6Editor(view: Cm6ViewLike): CodeEditor {
         dispose() {
             listeners.clear();
             stopWatching();
-            resize?.disconnect();
-            resize = null;
             issues = [];
             hover = null;
-            overlay.render([]);
+            render();
         },
     };
 }

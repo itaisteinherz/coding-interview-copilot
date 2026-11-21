@@ -7,7 +7,8 @@ window.FIXTURE_CODE = [
     '            if nums[i] + nums[j] == target:',
     '                return [i, j]',
     '    return None',
-    ...Array.from({length: 27}, (_, n) => `filler_${n + 1} = ${n + 1}`),
+    // Some long lines: the CodeMirror 6 fixture wraps them, so their heights are estimates until measured.
+    ...Array.from({length: 27}, (_, n) => `filler_${n + 1} = ${n + 1}${n % 3 === 2 ? `  # ${'a long comment that wraps '.repeat(12)}` : ''}`),
     'def main():',
     '    print(two_sum([2, 7, 11, 15], 9))',
     ...Array.from({length: 4}, (_, n) => `tail_${n + 1} = ${n + 1}`),

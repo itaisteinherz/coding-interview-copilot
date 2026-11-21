@@ -57,7 +57,9 @@ const PADS = [
 ];
 
 // The marked line ranges in the page, [start, end] sorted, for marks whose class contains `className`.
-function marksOf(page, editorKind, className) {
+async function marksOf(page, editorKind, className) {
+    // In front, as the interviewer's pad tab is: CodeMirror 6 draws the lines it scrolled to on an animation frame.
+    await page.bringToFront();
     return page.evaluate((editor, which) => {
         if (editor === 'monaco') {
             return window.monaco.editor.getModels()[0].getAllDecorations()
@@ -91,7 +93,7 @@ function marksOf(page, editorKind, className) {
             return ranges(lines);
         }
 
-        // CodeMirror 6: which line(s) each overlay box covers, from the real layout of the lines it sits on.
+        // CodeMirror 6: which line(s) each overlay box covers, from CodeMirror's own layout of the lines it sits on.
         const content = document.querySelector('.cm-content');
         const view = content.cmTile?.view ?? content.cmView?.rootView?.view ?? content.cmView?.view;
         const lines = [];
@@ -112,6 +114,24 @@ function marksOf(page, editorKind, className) {
 
         return ranges(lines);
     }, editorKind, className);
+}
+
+// CodeMirror 6: the L35–36 issue box and the drawn .cm-line elements of lines 35 and 36, as [top, bottom] in px.
+// Drawn lines are measured, so a box placed from estimated heights that were not updated shows up here.
+async function drawnL3536(page) {
+    await page.bringToFront();
+    return page.evaluate(() => {
+        const content = document.querySelector('.cm-content');
+        const view = content.cmTile?.view ?? content.cmView?.rootView?.view ?? content.cmView?.view;
+        const edges = element => {
+            const r = element.getBoundingClientRect();
+            return [Math.round(r.top), Math.round(r.bottom)];
+        };
+
+        const box = document.querySelector('.cm-scroller > .cic-overlay > .cic-line.cic-warning');
+        const lines = [...content.querySelectorAll(':scope > .cm-line')].filter(l => [35, 36].includes(view.state.doc.lineAt(view.posAtDOM(l)).number));
+        return {box: box && edges(box), lines: lines.map(l => edges(l))};
+    });
 }
 
 async function rowFor(panel, label) {
@@ -211,19 +231,28 @@ try {
         const style = await page.evaluate(() => Boolean(document.querySelector('#cic-highlight-style')));
         check(`${pad.name}: the highlight <style> is in the page`, style);
 
+        await panel.bringToFront();
         const row45 = await rowFor(panel, 'L4–5');
         await row45.hover();
         const active = await waitFor(() => marksOf(page, pad.editor, 'cic-active'), [[4, 5]]);
         check(`${pad.name}: hovering the L4–5 row adds the active highlight`, JSON.stringify(active) === '[[4,5]]', JSON.stringify(active));
+        await panel.bringToFront();
         await panel.mouse.move(5, 5);
         const cleared = await waitFor(() => marksOf(page, pad.editor, 'cic-active'), []);
         check(`${pad.name}: leaving the row clears it`, cleared.length === 0, JSON.stringify(cleared));
 
         const scrollBefore = await page.evaluate(() => window.fixture.scrollTop());
+        await panel.bringToFront();
         const row3536 = await rowFor(panel, 'L35–36');
         await row3536.click();
         const scrollAfter = await waitFor(() => page.evaluate(() => window.fixture.scrollTop() > 0), true);
         check(`${pad.name}: clicking the L35–36 row scrolls the editor`, scrollBefore === 0 && scrollAfter, `${scrollBefore} -> ${await page.evaluate(() => window.fixture.scrollTop())}`);
+        if (pad.editor === 'cm6') {
+            await sleep(500);
+            const {box, lines} = await drawnL3536(page);
+            const fits = box && lines.length === 2 && Math.abs(box[0] - lines[0][0]) <= 1 && Math.abs(box[1] - lines[1][1]) <= 1;
+            check(`${pad.name}: after the scroll the L35–36 box sits exactly on the drawn (wrapped, measured) lines`, fits, JSON.stringify({box, lines}));
+        }
 
         await sleep(500);
         const after = await page.evaluate(() => ({value: window.fixture.value(), changes: window.fixture.changes}));
