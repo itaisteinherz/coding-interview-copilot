@@ -347,6 +347,8 @@ export function createBackground(deps: Deps) {
             if (saved === undefined || saved === '') {
                 if (!shouldKeepTyped) {
                     store.setProblem(tabId, '');
+                } else if (store.state(tabId).problem !== '') {
+                    void deps.savePad?.(padUrl, {problem: store.state(tabId).problem})?.catch(noop);
                 }
             } else if (!shouldKeepTyped || store.state(tabId).problem === '') {
                 store.setProblem(tabId, saved);

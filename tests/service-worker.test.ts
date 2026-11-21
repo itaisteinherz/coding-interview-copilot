@@ -229,6 +229,25 @@ describe('service worker', () => {
             expect(await problemOf(1)).toBe('A');
         });
 
+        it('text typed before the pad URL is known is kept and saved when it arrives', async () => {
+            const {bg, pads, setProblem, problemOf} = padSetup();
+            await setProblem(1, 'Typed early');
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1, PAD);
+            await flush();
+            expect(await problemOf(1)).toBe('Typed early');
+            expect(pads.get(PAD)).toEqual({problem: 'Typed early'});
+        });
+
+        it('text typed before the pad URL is known wins over an existing record without overwriting it', async () => {
+            const {bg, pads, setProblem, problemOf} = padSetup();
+            pads.set(PAD, {problem: 'Stored'});
+            await setProblem(1, 'Typed early');
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1, PAD);
+            await flush();
+            expect(await problemOf(1)).toBe('Typed early');
+            expect(pads.get(PAD)).toEqual({problem: 'Stored'});
+        });
+
         it('removing a tab keeps its pad\'s problem', async () => {
             const {bg, pads, setProblem} = padSetup();
             await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1, PAD);
