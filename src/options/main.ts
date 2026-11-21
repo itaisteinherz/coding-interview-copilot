@@ -1,6 +1,6 @@
 import {isBuiltinPattern, toMatchPattern} from '../background/origins.js';
 import {checkKey, listModels} from '../review/client.js';
-import {addPack, getPacks, removePack} from '../packs.js';
+import {addPacks, getPacks, removePack} from '../packs.js';
 import {
     PROVIDER_PRESETS,
     activeApiKey,
@@ -237,6 +237,13 @@ async function renderPacks(): Promise<void> {
         const li = document.createElement('li');
         const span = document.createElement('span');
         span.textContent = pack.title;
+        if (pack.source !== undefined) {
+            const from = document.createElement('span');
+            from.className = 'from';
+            from.textContent = pack.source;
+            span.append(' ', from);
+        }
+
         const rm = document.createElement('button');
         rm.type = 'button';
         rm.textContent = 'Delete';
@@ -250,20 +257,29 @@ async function renderPacks(): Promise<void> {
 }
 
 /**
-Imports each chosen file; a file that does not parse is listed with the parser's message.
+"Imported "A"." for one problem, "Imported 3 problems: "A", "B", "C"." for several.
+*/
+export function importedText(titles: string[]): string {
+    const quoted = titles.map(t => `"${t}"`).join(', ');
+    return titles.length === 1 ? `Imported ${quoted}.` : `Imported ${titles.length} problems: ${quoted}.`;
+}
+
+/**
+Imports each chosen file with all its problems; a file with a problem that does not parse is listed with the parser's
+message, and none of its problems are imported.
 */
 async function importPacks(input: HTMLInputElement): Promise<void> {
     const messages = $('packMsgs');
     messages.textContent = '';
     for (const file of input.files ?? []) {
         // eslint-disable-next-line no-await-in-loop -- one at a time, so the stored list is read after the previous write
-        const result = await addPack(await file.text());
+        const result = await addPacks(await file.text(), file.name);
         const li = document.createElement('li');
         const name = document.createElement('span');
         name.textContent = file.name;
         const message = document.createElement('span');
         message.className = 'error' in result ? 'msg error' : 'msg ok';
-        message.textContent = 'error' in result ? result.error : `Imported "${result.title}".`;
+        message.textContent = 'error' in result ? result.error : importedText(result.map(p => p.title));
         li.append(name, message);
         messages.append(li);
     }

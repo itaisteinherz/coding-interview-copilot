@@ -52,7 +52,7 @@ In the extension's **Options** (the ⚙ in the panel header):
 5. The header shows how long it's been since the first review.
 6. Afterwards, open **History** (the clock icon, or click the score) to replay the session or export it.
 
-**Question packs.** A pack is a Markdown file with the problem and, optionally, a reference solution, pitfalls, hints, a scoring rubric and questions. Import packs in **Options**, then pick one on **Setup**: it fills in the problem, guides the review, and adds its hints and questions to **Ask**. See [`docs/question-pack-example.md`](docs/question-pack-example.md).
+**Question packs.** A pack is a Markdown file with one or more problems, each starting at a `# Title` line, with the problem and, optionally, a reference solution, pitfalls, hints, a scoring rubric and questions. Import packs in **Options**, then pick a problem on **Setup**: it fills in the problem, guides the review, and adds its hints and questions to **Ask**. Only the picked problem is sent to the model. See [`docs/question-pack-example.md`](docs/question-pack-example.md).
 
 ## Development
 

@@ -1,11 +1,16 @@
 import type {ScoreScale} from './score.js';
 
 /**
-A question pack: one interview problem with what the interviewer knows about it, imported as Markdown.
+One interview problem from a question pack, with what the interviewer knows about it. A pack is a Markdown file
+with one or more problems; each is stored, listed and picked on its own.
 */
 export type Pack = {
     id: string;
     title: string;
+    /**
+    The name of the file it was imported from, without `.md`; absent for problems imported before packs could hold several.
+    */
+    source?: string;
     problem: string;
     reference: string;
     pitfalls: string[];
@@ -17,7 +22,14 @@ export type Pack = {
     questions: string[];
 };
 
+/**
+The longest one problem may be.
+*/
 export const MAX_PACK_CHARS = 50_000;
+/**
+The longest pack file may be.
+*/
+export const MAX_FILE_CHARS = 500_000;
 
 const FENCE = /^\s*(?:```|~~~)/u;
 const LIST_ITEM = /^\s*(?:[*+-]|\d+[).])\s(?<text>.*)$/u;
@@ -62,13 +74,35 @@ function parseScoring(lines: string[]): {rubric: Pack['scoring']} | {error: stri
     return {rubric};
 }
 
+const TITLE = /^# \S/u;
+
 /**
-Parses a pack. `# ` is the title, `## ` starts a section (case-insensitive; unknown ones are ignored).
+A pack file's problems, as Markdown: each starts at a `# Title` line outside a code fence and runs to the next.
+Text before the first title is dropped; a file with no title comes back whole, so parsing reports the missing title.
+*/
+export function splitProblems(markdown: string): string[] {
+    const problems: string[][] = [];
+    let isInFence = false;
+    for (const line of markdown.split(/\r?\n/u)) {
+        if (!isInFence && TITLE.test(line)) {
+            problems.push([]);
+        } else if (FENCE.test(line)) {
+            isInFence = !isInFence;
+        }
+
+        problems.at(-1)?.push(line);
+    }
+
+    return problems.length === 0 ? [markdown] : problems.map(lines => lines.join('\n'));
+}
+
+/**
+Parses one problem. `# ` is the title, `## ` starts a section (case-insensitive; unknown ones are ignored).
 Headings inside code fences are text, so a reference solution may contain `# comments`.
 */
 export function parsePack(markdown: string, id: string): Pack | {error: string} {
     if (markdown.length > MAX_PACK_CHARS) {
-        return {error: 'The pack is longer than 50,000 characters.'};
+        return {error: 'It is longer than 50,000 characters.'};
     }
 
     let title: string | undefined;
@@ -103,7 +137,7 @@ export function parsePack(markdown: string, id: string): Pack | {error: string} 
     const text = (name: string) => (sections.get(name) ?? []).join('\n').trim();
     const problem = text('problem');
     if (problem === '') {
-        return {error: 'The pack has no \'## Problem\' section.'};
+        return {error: 'It has no \'## Problem\' section.'};
     }
 
     const scoring = parseScoring(sections.get('scoring') ?? []);

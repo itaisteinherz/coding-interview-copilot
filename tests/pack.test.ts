@@ -5,8 +5,16 @@ import {
     expect,
     it,
 } from 'vitest';
-import {MAX_PACK_CHARS, parsePack, type Pack} from '../src/shared/pack.js';
-import {addPack, getPacks, removePack} from '../src/packs.js';
+import {
+    MAX_FILE_CHARS,
+    MAX_PACK_CHARS,
+    parsePack,
+    splitProblems,
+    type Pack,
+} from '../src/shared/pack.js';
+import {addPacks, getPacks, removePack} from '../src/packs.js';
+import {packGroups} from '../src/sidepanel/setup.js';
+import {importedText} from '../src/options/main.js';
 
 const example = readFileSync('docs/question-pack-example.md', 'utf8');
 
@@ -61,7 +69,7 @@ describe('parsePack', () => {
     });
 
     it('rejects a pack without a Problem section', () => {
-        expect(parsePack('# T\n## Hints\n- one', 'x')).toEqual({error: 'The pack has no \'## Problem\' section.'});
+        expect(parsePack('# T\n## Hints\n- one', 'x')).toEqual({error: 'It has no \'## Problem\' section.'});
     });
 
     it('rejects a scoring line without a whole score from 0 to 100', () => {
@@ -77,7 +85,7 @@ describe('parsePack', () => {
 
     it('rejects a pack longer than MAX_PACK_CHARS', () => {
         const long = `# T\n## Problem\n${'x'.repeat(MAX_PACK_CHARS)}`;
-        expect(parsePack(long, 'x')).toEqual({error: 'The pack is longer than 50,000 characters.'});
+        expect(parsePack(long, 'x')).toEqual({error: 'It is longer than 50,000 characters.'});
     });
 
     it('ignores unknown sections and matches section names case-insensitively', () => {
@@ -94,6 +102,48 @@ describe('parsePack', () => {
 
     it('accepts scoring lines as "5: text" and "- 5: text"', () => {
         expect(parsed('# T\n## Problem\nP\n## Scoring\n5: plain\n- 6: bulleted').scoring).toEqual({5: 'plain', 6: 'bulleted'});
+    });
+});
+
+describe('splitProblems', () => {
+    it('starts a problem at each title outside a code fence and drops text before the first', () => {
+        const file = 'intro\n# A\n## Problem\nPA\n```python\n# not a title\n```\n#hashtag\n# B\n## Problem\nPB';
+        expect(splitProblems(file)).toEqual([
+            '# A\n## Problem\nPA\n```python\n# not a title\n```\n#hashtag',
+            '# B\n## Problem\nPB',
+        ]);
+    });
+
+    it('keeps a file without a title whole, and does not split on an empty title line', () => {
+        expect(splitProblems('no title\nhere')).toEqual(['no title\nhere']);
+        expect(splitProblems('# \n# A\n## Problem\nP')).toEqual(['# A\n## Problem\nP']);
+    });
+
+    it('splits the example pack into one problem', () => {
+        expect(splitProblems(example)).toEqual([example]);
+    });
+});
+
+describe('packGroups', () => {
+    const pack = (id: string, source?: string): Pack => ({
+        id, title: id, problem: 'p', reference: '', pitfalls: [], hints: [], scoring: {}, questions: [], ...(source !== undefined && {source}),
+    });
+
+    it('groups a file\'s problems where its first one was, and leaves single problems ungrouped', () => {
+        const groups = packGroups([pack('old'), pack('a1', 'A'), pack('solo', 'S'), pack('a2', 'A'), pack('b1', 'B'), pack('b2', 'B')]);
+        expect(groups.map(g => [g.source, g.packs.map(p => p.id)])).toEqual([
+            [undefined, ['old']],
+            ['A', ['a1', 'a2']],
+            [undefined, ['solo']],
+            ['B', ['b1', 'b2']],
+        ]);
+    });
+});
+
+describe('importedText', () => {
+    it('names one problem, or counts and names several', () => {
+        expect(importedText(['A'])).toBe('Imported "A".');
+        expect(importedText(['A', 'B'])).toBe('Imported 2 problems: "A", "B".');
     });
 });
 
@@ -117,10 +167,10 @@ describe('pack storage', () => {
         expect(await getPacks()).toEqual([]);
     });
 
-    it('adds a pack under a new id, lists it, and removes it', async () => {
-        const added = await addPack(example);
+    it('adds a one-problem pack under a new id, lists it, and removes it', async () => {
+        const added = await addPacks(example);
         expect('error' in added).toBe(false);
-        const {id} = added as Pack;
+        const [{id}] = added as Pack[];
         expect(id).toMatch(/^[\d\-a-f]{36}$/u);
         expect(data.packs).toEqual([{id, markdown: example}]);
         const packs = await getPacks();
@@ -129,9 +179,34 @@ describe('pack storage', () => {
         expect(await getPacks()).toEqual([]);
     });
 
-    it('stores nothing for a pack that does not parse', async () => {
-        expect(await addPack('no title')).toEqual({error: 'The pack has no title (a line starting with \'# \').'});
+    it('stores each problem of a file on its own, with the file name, in order', async () => {
+        const file = 'Notes for the interviewers.\n\n# One\n## Problem\nP1\n\n# Two\n## Problem\nP2\n## Hints\n- h\n';
+        const added = await addPacks(file, 'Arrays.md') as Pack[];
+        expect(added.map(p => [p.title, p.problem, p.source])).toEqual([['One', 'P1', 'Arrays'], ['Two', 'P2', 'Arrays']]);
+        expect((data.packs as any[]).map(entry => [entry.markdown, entry.source])).toEqual([
+            ['# One\n## Problem\nP1\n', 'Arrays'],
+            ['# Two\n## Problem\nP2\n## Hints\n- h\n', 'Arrays'],
+        ]);
+        const listed = await getPacks();
+        expect(listed.map(p => [p.title, p.source, p.hints])).toEqual([['One', 'Arrays', []], ['Two', 'Arrays', ['h']]]);
+        await removePack(added[0].id);
+        const left = await getPacks();
+        expect(left.map(p => p.title)).toEqual(['Two']);
+    });
+
+    it('stores none of a file\'s problems when one does not parse, and names it', async () => {
+        expect(await addPacks('# One\n## Problem\nP1\n# Two\n## Hints\n- h\n')).toEqual({error: 'Problem 2, "Two": It has no \'## Problem\' section.'});
+        expect(await addPacks('# Solo\n## Hints\n- h\n')).toEqual({error: '"Solo": It has no \'## Problem\' section.'});
         expect(data.packs).toBeUndefined();
+    });
+
+    it('stores nothing for a file without a title', async () => {
+        expect(await addPacks('no title')).toEqual({error: 'The pack has no title (a line starting with \'# \').'});
+        expect(data.packs).toBeUndefined();
+    });
+
+    it('rejects a file longer than MAX_FILE_CHARS', async () => {
+        expect(await addPacks(`# T\n## Problem\n${'x'.repeat(MAX_FILE_CHARS)}`)).toEqual({error: 'The file is longer than 500,000 characters.'});
     });
 
     it('skips stored entries that no longer parse', async () => {

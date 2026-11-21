@@ -1,6 +1,14 @@
-import {parsePack, type Pack} from './shared/pack.js';
+import {
+    MAX_FILE_CHARS,
+    parsePack,
+    splitProblems,
+    type Pack,
+} from './shared/pack.js';
 
-type StoredPack = {id: string; markdown: string};
+/**
+One stored problem: its own Markdown, and the file it came from.
+*/
+type StoredPack = {id: string; markdown: string; source?: string};
 
 const KEY = 'packs';
 
@@ -11,14 +19,14 @@ async function stored(): Promise<StoredPack[]> {
 }
 
 /**
-The imported packs, in import order. The Markdown is parsed on every read; entries that no longer parse are skipped.
+The imported problems, in import order. The Markdown is parsed on every read; entries that no longer parse are skipped.
 */
 export async function getPacks(): Promise<Pack[]> {
     const packs: Pack[] = [];
-    for (const {id, markdown} of await stored()) {
+    for (const {id, markdown, source} of await stored()) {
         const pack = parsePack(markdown, id);
         if (!('error' in pack)) {
-            packs.push(pack);
+            packs.push(source === undefined ? pack : {...pack, source});
         }
     }
 
@@ -26,16 +34,30 @@ export async function getPacks(): Promise<Pack[]> {
 }
 
 /**
-Stores the pack under a new id if it parses; otherwise returns the parser's error and stores nothing.
+Stores every problem in a pack file, each under a new id, or none of them: if one does not parse, the error names it.
+`source` is the file's name; `.md` is dropped.
 */
-export async function addPack(markdown: string): Promise<Pack | {error: string}> {
-    const pack = parsePack(markdown, crypto.randomUUID());
-    if ('error' in pack) {
-        return pack;
+export async function addPacks(markdown: string, source?: string): Promise<Pack[] | {error: string}> {
+    if (markdown.length > MAX_FILE_CHARS) {
+        return {error: 'The file is longer than 500,000 characters.'};
     }
 
-    await chrome.storage.local.set({[KEY]: [...await stored(), {id: pack.id, markdown}]});
-    return pack;
+    const name = source?.replace(/\.(?:md|markdown)$/iu, '');
+    const problems = splitProblems(markdown);
+    const added: Array<{pack: Pack; entry: StoredPack}> = [];
+    for (const [index, text] of problems.entries()) {
+        const pack = parsePack(text, crypto.randomUUID());
+        if ('error' in pack) {
+            const title = /^# (?<title>.+)$/mu.exec(text)?.groups?.title.trim();
+            const which = title === undefined ? '' : `${problems.length > 1 ? `Problem ${index + 1}, ` : ''}"${title}": `;
+            return {error: `${which}${pack.error}`};
+        }
+
+        added.push({pack: name === undefined ? pack : {...pack, source: name}, entry: {id: pack.id, markdown: text, ...(name !== undefined && {source: name})}});
+    }
+
+    await chrome.storage.local.set({[KEY]: [...await stored(), ...added.map(a => a.entry)]});
+    return added.map(a => a.pack);
 }
 
 export async function removePack(id: string): Promise<void> {
