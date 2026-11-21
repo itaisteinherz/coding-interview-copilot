@@ -4,6 +4,7 @@ import {
     PROVIDER_PRESETS,
     activeApiKey,
     getSettings,
+    isLocal,
     originOf,
     saveSettings,
     REASONING_EFFORTS,
@@ -11,7 +12,7 @@ import {
 } from '../settings.js';
 import {bindSettingCheckbox} from './checkboxes.js';
 import {OTHER_MODEL, buildModelOptions} from './models.js';
-import {syncBaseUrlField} from './provider.js';
+import {localPermissionPattern, syncBaseUrlField, syncKeyField} from './provider.js';
 
 const $ = <T extends HTMLElement>(id: string) => document.querySelector<T>(`#${id}`)!;
 const setMessage = (id: string, text: string, cls = '') => {
@@ -24,14 +25,16 @@ type PresetKey = keyof typeof PROVIDER_PRESETS;
 const presetFor = (baseUrl: string): PresetKey | 'custom' =>
     (Object.keys(PROVIDER_PRESETS) as PresetKey[]).find(k => PROVIDER_PRESETS[k].baseUrl === baseUrl) ?? 'custom';
 
+const BAD_BASE_URL = 'Base URL must be a valid https:// URL (http:// only for localhost).';
+
 /**
-Base URLs must be https and parseable; returns the cleaned URL or null.
+Base URLs must be parseable and https, except for a server on this computer; returns the cleaned URL or null.
 */
 function cleanBaseUrl(v: string): string | null {
     try {
         const u = new URL(v.trim());
         // eslint-disable-next-line regexp/no-super-linear-move -- input is one user-typed URL; the quadratic worst case is irrelevant
-        return u.protocol === 'https:' ? v.trim().replace(/\/+$/u, '') : null;
+        return u.protocol === 'https:' || (u.protocol === 'http:' && isLocal(u.href)) ? v.trim().replace(/\/+$/u, '') : null;
     } catch {
         return null;
     }
@@ -69,7 +72,7 @@ async function refreshModels(saved = currentModel()): Promise<void> {
     const request = ++modelRequest;
     const baseUrl = cleanBaseUrl($<HTMLInputElement>('baseUrl').value);
     const apiKey = $<HTMLInputElement>('apiKey').value.trim();
-    if (baseUrl === null || baseUrl === '' || apiKey === '') {
+    if (baseUrl === null || baseUrl === '' || (apiKey === '' && !isLocal(baseUrl))) {
         renderModels(null, saved);
         setMessage('modelMsg', 'Add a valid base URL and API key to load the available models.');
         return;
@@ -110,17 +113,47 @@ Switching provider/base URL: persist it and show the key stored for the new orig
 async function applyBaseUrl(url: string, model?: string): Promise<void> {
     await saveSettings(model === undefined ? {baseUrl: url} : {baseUrl: url, model});
     $<HTMLInputElement>('apiKey').value = activeApiKey(await getSettings());
+    syncKeyFieldTo(url);
+}
+
+function syncKeyFieldTo(baseUrl: string): void {
+    syncKeyField({
+        label: $('apiKeyLabel'), input: $<HTMLInputElement>('apiKey'), test: $<HTMLButtonElement>('test'), note: $('localNote'),
+    }, baseUrl);
+}
+
+/**
+Local servers are not in the manifest's host permissions, so the browser asks for each one.
+Called first in the user's gesture, which the permission prompt needs.
+*/
+async function requestLocalAccess(url: string): Promise<void> {
+    const pattern = localPermissionPattern(url);
+    if (pattern === null) {
+        return;
+    }
+
+    let isGranted = false;
+    try {
+        isGranted = await chrome.permissions.request({origins: [pattern]});
+    } catch {
+        // No user gesture or a bad pattern: reported below like a refusal.
+    }
+
+    if (!isGranted) {
+        setMessage('baseUrlMsg', `Allow access to ${pattern} so the extension can reach the local app.`, 'error');
+    }
 }
 
 // eslint-disable-next-line unicorn/consistent-boolean-name -- an action that reports whether it saved, not a predicate
 async function saveBaseUrl(): Promise<boolean> {
     const url = cleanBaseUrl($<HTMLInputElement>('baseUrl').value);
     if (url === null || url === '') {
-        setMessage('baseUrlMsg', 'Base URL must be a valid https:// URL.', 'error');
+        setMessage('baseUrlMsg', BAD_BASE_URL, 'error');
         return false;
     }
 
     setMessage('baseUrlMsg', '');
+    void requestLocalAccess(url);
     await applyBaseUrl(url);
     // A typed URL that matches a preset switches to that provider; Custom stays editable until then.
     if (presetFor(url) !== 'custom') {
@@ -198,7 +231,7 @@ async function addOrigin(): Promise<void> {
 async function testKey(): Promise<void> {
     const baseUrl = cleanBaseUrl($<HTMLInputElement>('baseUrl').value);
     if (baseUrl === null || baseUrl === '') {
-        setMessage('testMsg', 'Base URL must be a valid https:// URL.', 'error');
+        setMessage('testMsg', BAD_BASE_URL, 'error');
         return;
     }
 
@@ -228,6 +261,7 @@ async function init(): Promise<void> {
     $<HTMLInputElement>('baseUrl').value = s.baseUrl;
     $<HTMLSelectElement>('provider').value = presetFor(s.baseUrl);
     syncBaseUrlField($<HTMLInputElement>('baseUrl'), presetFor(s.baseUrl));
+    syncKeyFieldTo(s.baseUrl);
     $<HTMLSelectElement>('reasoningEffort').value = s.reasoningEffort;
     bindSettingCheckbox($<HTMLInputElement>('autoAnalyze'), 'autoAnalyze', s, saveSettings);
     bindSettingCheckbox($<HTMLInputElement>('highlightInEditor'), 'highlightInEditor', s, saveSettings);
@@ -274,6 +308,7 @@ async function init(): Promise<void> {
         const p = PROVIDER_PRESETS[k as PresetKey];
         $<HTMLInputElement>('baseUrl').value = p.baseUrl;
         setMessage('baseUrlMsg', '');
+        void requestLocalAccess(p.baseUrl);
         void applyBaseUrl(p.baseUrl, p.model).then(async () => refreshModels(p.model));
     });
     $('test').addEventListener('click', () => {

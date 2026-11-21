@@ -44,6 +44,9 @@
             <select id="provider">
                 <option value="openai">OpenAI</option>
                 <option value="together">Together AI</option>
+                <option value="anthropic">Anthropic</option>
+                <option value="ollama">Ollama (local)</option>
+                <option value="lmstudio">LM Studio (local)</option>
                 <option value="custom">Custom</option>
             </select>
             <label for="baseUrl">Base URL</label>
@@ -56,7 +59,7 @@
             <!-- eslint-disable-next-line @html-eslint/require-content -- status line filled at runtime by setMessage() -->
             <p id="baseUrlMsg" class="msg"></p>
         </div>
-        <label for="apiKey">API key</label>
+        <label id="apiKeyLabel" for="apiKey">API key</label>
         <div class="row">
             <input
                 id="apiKey"
@@ -67,6 +70,12 @@
             >
             <button id="test" type="button">Test key</button>
         </div>
+        <!-- -->
+        <p
+            id="localNote"
+            class="hint"
+            hidden
+        ></p>
         <!-- eslint-disable-next-line @html-eslint/require-content -- status line filled at runtime by setMessage() -->
         <p id="testMsg" class="msg"></p>
         <label for="model">Model</label>
@@ -93,7 +102,7 @@
             <option value="high">High</option>
         </select>
         <p class="hint">Lower is faster and cheaper; higher may catch subtler issues.</p>
-        <p class="hint">The provider must support the OpenAI Responses API. Your key is stored only in this browser.</p>
+        <p class="hint">A custom provider must support the OpenAI Responses API. Your key is stored only in this browser.</p>
 
         <h2>Review</h2>
         <label class="check">

@@ -1,38 +1,37 @@
 import OpenAI from 'openai';
-import {normalizeScore} from '../shared/score.js';
-import {type ReasoningEffort, originOf} from '../settings.js';
+import {
+    type ReasoningEffort,
+    isAnthropic,
+    isLocal,
+    originOf,
+} from '../settings.js';
 import type {
-    Issue,
     Phase,
     Review,
-    ReviewSummary,
     Snapshot,
     Usage,
 } from '../shared/types.js';
+import {checkKeyWithClaude, listClaudeModels, reviewWithClaude} from './anthropic.js';
+import {
+    MAX_CODE_CHARS,
+    type ReviewError,
+    buildReview,
+    safeMessage,
+} from './output.js';
 import {SYSTEM_PROMPT, buildUserMessage, type ReviewContext} from './prompt.js';
 import {REVIEW_FORMAT} from './schema.js';
 
-export type ReviewError = {
-    kind: 'no-key' | 'auth' | 'rate-limit' | 'network' | 'bad-model' | 'refusal' | 'incomplete' | 'bad-output' | 'too-large';
-    message: string;
-};
-
-const MAX_CODE_CHARS = 100_000;
-const MAX_MESSAGE_CHARS = 200;
+export type {ReviewError} from './output.js';
 
 /**
- Error text shown in the UI. Some providers (Together) answer unknown routes with their website's
- HTML page, which can embed the signed-in user's web session, so HTML is never passed through.
- */
-function safeMessage(error: unknown): string {
-    const message = error instanceof Error ? error.message : String(error);
-    if (/<!doctype html|<html[\s>]/iu.test(message)) {
-        const status = error instanceof OpenAI.APIError && error.status !== undefined ? `${error.status} ` : '';
-        return `${status}The provider returned a web page instead of an API response.`;
-    }
+A local server (Ollama, LM Studio) takes no key; the SDK needs one, so it gets a placeholder.
+*/
+const LOCAL_KEY = 'local';
 
-    return message.length > MAX_MESSAGE_CHARS ? `${message.slice(0, MAX_MESSAGE_CHARS)}…` : message;
-}
+/**
+No key is needed for a local server; every other provider needs one.
+*/
+const isMissingKey = (o: {apiKey: string; baseUrl: string}): boolean => o.apiKey.trim() === '' && !isLocal(o.baseUrl);
 
 /**
 One client per call; `credentials: 'omit'` keeps the user's provider web cookies off API requests.
@@ -41,7 +40,7 @@ function makeClient(options: {apiKey: string; baseUrl: string}): OpenAI {
     // DangerouslyAllowBrowser is required in an extension service worker. It is acceptable
     // because the key is the user's own and never leaves their machine except to the configured OpenAI-compatible provider.
     return new OpenAI({
-        apiKey: options.apiKey,
+        apiKey: options.apiKey.trim() === '' && isLocal(options.baseUrl) ? LOCAL_KEY : options.apiKey,
         // eslint-disable-next-line @typescript-eslint/naming-convention -- OpenAI SDK option name
         baseURL: options.baseUrl,
         dangerouslyAllowBrowser: true,
@@ -134,23 +133,6 @@ function openAiCacheKey(o: {baseUrl: string; cacheKey?: string}): string | undef
     return o.cacheKey !== undefined && o.cacheKey !== '' && originOf(o.baseUrl) === 'https://api.openai.com' ? o.cacheKey : undefined;
 }
 
-/**
- Keeps issue lines inside the reviewed code (1..lineCount). Models sometimes report lines past the end
- (e.g. endLine 13 on a 12-line file), and such a range can't be mapped onto the editor, so it was never
- highlighted. An endLine past the end is clamped to the last line; a start line outside the code drops
- the line (the issue stays, as a general one); an endLine before the start line is dropped.
- */
-function clampIssueLines(issues: Issue[], lineCount: number): Issue[] {
-    return issues.map(i => {
-        if (i.line === null || !Number.isSafeInteger(i.line) || i.line < 1 || i.line > lineCount) {
-            return {...i, line: null, endLine: null};
-        }
-
-        const endLine = i.endLine === null || i.endLine < i.line ? null : Math.min(i.endLine, lineCount);
-        return {...i, endLine};
-    });
-}
-
 const NOT_FOUND_RETRY_MS = 500;
 
 /**
@@ -162,27 +144,6 @@ function isTransientNotFound(error: unknown): boolean {
     return error instanceof OpenAI.NotFoundError && error.code !== 'model_not_found' && !/<html|model/iu.test(error.message);
 }
 
-const MIN_OVERALL_CHARS = 15;
-const hasNoWords = (t: string): boolean => !/[\p{Letter}\p{Number}]/u.test(t);
-// Seen live on GLM-5.3-Flash: the issue list serialized into a summary point.
-const isJsonLike = (t: string): boolean => /^\s*[[{]\s*["[{]/u.test(t);
-
-/**
- Spots schema-valid but useless output, seen live on GLM-5.3 with the strict schema (3 of 12 runs):
- a summary of "...", questions of "...?", an issue list written as JSON into a summary point. Deliberately narrow so a real review is never rejected:
- a text only counts as junk when it has no letters or digits at all; the overall point must also be at
- least a short sentence and not mostly dots. The other points may be terse ("None yet.", "O(n)").
- */
-function isDegenerate(p: {summary: ReviewSummary; issues: Array<{message: string}>; questions: Array<{question: string}>}): boolean {
-    const overall = p.summary.overall.trim();
-    const dots = overall.replaceAll(/[^.…]/gu, '').length;
-    return overall.length < MIN_OVERALL_CHARS
-        || dots * 2 >= overall.replaceAll(/\s/gu, '').length
-        || Object.values(p.summary).some(t => hasNoWords(t) || isJsonLike(t))
-        || p.issues.some(i => hasNoWords(i.message))
-        || p.questions.some(q => hasNoWords(q.question));
-}
-
 export async function reviewCode(
     s: Snapshot,
     ctx: ReviewContext,
@@ -191,12 +152,16 @@ export async function reviewCode(
     },
     client?: OpenAI,
 ): Promise<Review | ReviewError> {
-    if (options.apiKey.trim() === '') {
+    if (isMissingKey(options)) {
         return {kind: 'no-key', message: 'No API key set. Add one in the extension options.'};
     }
 
     if (s.code.length > MAX_CODE_CHARS) {
         return {kind: 'too-large', message: `Code is ${s.code.length} characters; the limit is ${MAX_CODE_CHARS}.`};
+    }
+
+    if (isAnthropic(options.baseUrl)) {
+        return reviewWithClaude(s, ctx, options);
     }
 
     const c = client ?? makeClient(options);
@@ -264,26 +229,7 @@ export async function reviewCode(
     }
 
     const p = response.output_parsed;
-    if (!p) {
-        return {kind: 'bad-output', message: 'The model returned no structured review.'};
-    }
-
-    if (isDegenerate(p)) {
-        return {kind: 'bad-output', message: 'The model returned an incomplete review; try again.'};
-    }
-
-    const usage = mapUsage(response.usage);
-    return {
-        score: normalizeScore(p.score),
-        summary: p.summary,
-        issues: clampIssueLines(p.issues, s.code.split('\n').length),
-        questions: p.questions,
-        reviewedCode: s.code,
-        reviewedVersionId: s.versionId,
-        reviewedAt: Date.now(),
-        servedBy: response.model,
-        ...(usage && {usage}),
-    };
+    return p ? buildReview(s, p, response.model, mapUsage(response.usage)) : {kind: 'bad-output', message: 'The model returned no structured review.'};
 }
 
 /**
@@ -295,8 +241,12 @@ export async function checkKey(
     options: {apiKey: string; model: string; baseUrl: string},
     client?: OpenAI,
 ): Promise<ReviewError | null> {
-    if (options.apiKey.trim() === '') {
+    if (isMissingKey(options)) {
         return {kind: 'no-key', message: 'No API key set.'};
+    }
+
+    if (isAnthropic(options.baseUrl)) {
+        return checkKeyWithClaude(options);
     }
 
     const c = client ?? makeClient(options);
@@ -343,8 +293,12 @@ export async function listModels(
     options: {apiKey: string; baseUrl: string},
     client?: OpenAI,
 ): Promise<ReviewError | {models: string[]}> {
-    if (options.apiKey.trim() === '') {
+    if (isMissingKey(options)) {
         return {kind: 'no-key', message: 'No API key set.'};
+    }
+
+    if (isAnthropic(options.baseUrl)) {
+        return listClaudeModels(options);
     }
 
     const c = client ?? makeClient(options);
