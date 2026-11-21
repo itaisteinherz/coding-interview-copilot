@@ -102,6 +102,32 @@ describe('settings', () => {
         await saveSettings({model: 'm'});
         expect('autoIdleMs' in ((await chrome.storage.local.get('settings')) as any).settings).toBe(false);
     });
+    it('applies two saves that run at the same time, so neither update is lost', async () => {
+        await Promise.all([saveSettings({model: 'm'}), saveSettings({autoAnalyze: false})]);
+        const s = await getSettings();
+        expect(s.model).toBe('m');
+        expect(s.autoAnalyze).toBe(false);
+    });
+    it('a failed save does not block the next one, and rejects only for its own caller', async () => {
+        const realSet = chrome.storage.local.set;
+        let isFirstWrite = true;
+        chrome.storage.local.set = async (o: Record<string, unknown>) => {
+            if (isFirstWrite) {
+                isFirstWrite = false;
+                throw new Error('quota');
+            }
+
+            return realSet(o);
+        };
+
+        const failed = saveSettings({model: 'bad'});
+        const next = saveSettings({autoAnalyze: false});
+        await expect(failed).rejects.toThrow('quota');
+        await expect(next).resolves.toBeUndefined();
+        const s = await getSettings();
+        expect(s.model).toBe('gpt-6.2-astra');
+        expect(s.autoAnalyze).toBe(false);
+    });
     it('exposes provider presets', () => {
         expect(PROVIDER_PRESETS.openai).toMatchObject({baseUrl: 'https://api.openai.com/v1', model: 'gpt-6.2-astra'});
         expect(PROVIDER_PRESETS.together).toMatchObject({baseUrl: 'https://api.together.ai/v1', model: 'zai-org/GLM-5.3-Flash'});
