@@ -404,12 +404,14 @@ export function reviewRequestBody(s: Snapshot, ctx: ReviewContext, options: {mod
     /* eslint-disable @typescript-eslint/naming-convention -- Claude API field names */
     return {
         model: options.model,
-        system: systemPrompt(options.scale),
+        // The cache marker sits on the system prompt, which is the same for every review on a score range, so later
+        // reviews read it from the cache. A marker on the whole request (top-level cache_control) caches up to the
+        // code, which changes every review: each review then paid for a cache write and never read it back.
+        system: [{type: 'text', text: systemPrompt(options.scale), cache_control: {type: 'ephemeral'}}],
         messages: [{role: 'user', content: buildUserMessage(s, ctx)}],
         max_tokens: 16_000,
         stream: true,
         output_config: {effort: options.reasoningEffort, format: REVIEW_OUTPUT_FORMAT},
-        cache_control: {type: 'ephemeral'},
         ...(FALLBACK_MODELS.has(options.model) && {fallbacks: 'default'}),
     };
     /* eslint-enable @typescript-eslint/naming-convention */
