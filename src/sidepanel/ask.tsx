@@ -1,3 +1,4 @@
+import type {Pack} from '../shared/pack.js';
 import type {PanelState, Question} from '../shared/types.js';
 import {LineChip, RichText, type Jump} from './ui.js';
 import {reviewNumber} from './view.js';
@@ -48,9 +49,43 @@ type AskTabProps = {
 };
 
 /**
-The Ask tab: the shown review's questions as tick-off cards. Ticked cards move to the bottom, dimmed.
+The selected pack's hints (each collapsed until opened) and its prepared questions, as text.
+*/
+function PackSection({pack}: {pack: Pack}) {
+    return (
+        <section class='pack'>
+            <h2 class='section-title'>From the question pack <span class='from'>{pack.title}</span></h2>
+            {pack.hints.map((hint, index) => (
+                <details class='pack-hint'>
+                    <summary>{`Hint ${index + 1}`}</summary>
+                    <RichText as='p' text={hint}/>
+                </details>
+            ))}
+            {pack.questions.length > 0 && (
+                <ul class='pack-questions'>
+                    {pack.questions.map(q => <li><RichText text={q}/></li>)}
+                </ul>
+            )}
+        </section>
+    );
+}
+
+/**
+The Ask tab: the shown review's questions as tick-off cards, then the selected question pack's hints and questions.
 */
 export function AskTab({state, jump, onAsk}: AskTabProps) {
+    return (
+        <>
+            <ReviewQuestions state={state} jump={jump} onAsk={onAsk}/>
+            {state.pack && <PackSection pack={state.pack}/>}
+        </>
+    );
+}
+
+/**
+The shown review's questions as tick-off cards. Ticked cards move to the bottom, dimmed.
+*/
+function ReviewQuestions({state, jump, onAsk}: AskTabProps) {
     const {review} = state;
     if (!review) {
         return <p class='empty-state muted'>Questions to ask the candidate appear here after the first review.</p>;

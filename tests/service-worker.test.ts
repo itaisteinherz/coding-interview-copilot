@@ -9,6 +9,7 @@ import {createBackground, type PadRecord, type PortLike} from '../src/background
 import {TabStore} from '../src/background/store.js';
 import {DEFAULT_SETTINGS as SHIPPED_DEFAULTS, originOf, type Settings} from '../src/settings.js';
 import type {ReviewError} from '../src/review/client.js';
+import type {Pack} from '../src/shared/pack.js';
 import type {
     PanelToWorker,
     Review,
@@ -108,7 +109,7 @@ describe('service worker', () => {
         p.send({kind: 'set-problem', text: 'prob'});
         p.send({kind: 'analyze'});
         await flush();
-        expect(rc).toHaveBeenCalledWith(snap(3), {problem: 'prob', previousQuestions: []}, {
+        expect(rc).toHaveBeenCalledWith(snap(3), {problem: 'prob', previousQuestions: [], pack: null}, {
             apiKey: 'k', model: 'm1', baseUrl: 'https://api.together.ai/v1', reasoningEffort: 'low', cacheKey: 'cic-tab-7', onPhase: expect.any(Function),
         });
         const states = p.sent.map(m => m.state.status);
@@ -255,6 +256,162 @@ describe('service worker', () => {
             bg.onTabRemoved(1);
             await flush();
             expect(pads.get(PAD)).toEqual({problem: 'Two sum'});
+        });
+    });
+
+    describe('question packs', () => {
+        const PAD = 'https://rustpad.io/#abc';
+        const pack: Pack = {
+            id: 'p1', title: 'Top k', problem: 'Return the k most frequent.', reference: 'heap', pitfalls: [], hints: ['Count first'], scoring: {}, questions: ['Why a heap?'],
+        };
+
+        // One storage stub (pads, tabs, packs) shared by every worker booted over it, as after a restart.
+        function packSetup() {
+            const pads = new Map<string, PadRecord>();
+            const tabs = new Map<number, unknown>();
+            const packs: Pack[] = [pack];
+            const rc = vi.fn(async (s: Snapshot) => review(s.versionId));
+            const boot = () => createBackground({
+                store: new TabStore(),
+                getSettings: async () => ({...DEFAULT_SETTINGS, apiKeys: {'https://api.openai.com': 'k'}}),
+                reviewCode: rc,
+                getPacks: async () => [...packs],
+                loadPad: async url => pads.get(url),
+                async savePad(url, rec) {
+                    pads.set(url, rec);
+                },
+                loadTab: async id => tabs.get(id) as never,
+                async saveTab(id, rec) {
+                    // eslint-disable-next-line unicorn/prefer-structured-clone -- deliberately a JSON round trip, standing in for persisting to storage
+                    tabs.set(id, JSON.parse(JSON.stringify(rec)));
+                },
+            });
+            const subscribe = async (bg: ReturnType<typeof boot>, tabId: number) => {
+                const p = fakePort();
+                bg.onPanelConnect(p.port);
+                p.send({kind: 'subscribe', tabId});
+                await flush();
+                return p;
+            };
+
+            return {
+                boot, subscribe, pads, packs, rc,
+            };
+        }
+
+        it('set-pack stores the pack in the tab and the pad record and sets the problem to the pack\'s', async () => {
+            const {boot, subscribe, pads} = packSetup();
+            const bg = boot();
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1, PAD);
+            const p = await subscribe(bg, 1);
+            expect(p.sent.at(-1)!.state.pack).toBeNull();
+            p.send({kind: 'set-pack', packId: 'p1'});
+            await flush();
+            const st = p.sent.at(-1)!.state;
+            expect(st.pack).toEqual(pack);
+            expect(st.problem).toBe('Return the k most frequent.');
+            expect(pads.get(PAD)).toEqual({problem: 'Return the k most frequent.', packId: 'p1'});
+            // Editing the problem keeps the pack in the record, and None keeps the problem.
+            p.send({kind: 'set-problem', text: 'Edited'});
+            await flush();
+            expect(pads.get(PAD)).toEqual({problem: 'Edited', packId: 'p1'});
+            p.send({kind: 'set-pack', packId: null});
+            await flush();
+            expect(p.sent.at(-1)!.state.pack).toBeNull();
+            expect(p.sent.at(-1)!.state.problem).toBe('Edited');
+            expect(pads.get(PAD)).toStrictEqual({problem: 'Edited'});
+        });
+
+        it('a review started with a pack passes it in ctx.pack', async () => {
+            const {boot, subscribe, rc} = packSetup();
+            const bg = boot();
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1, PAD);
+            const p = await subscribe(bg, 1);
+            p.send({kind: 'set-pack', packId: 'p1'});
+            await flush();
+            p.send({kind: 'analyze'});
+            await flush();
+            expect(rc).toHaveBeenCalledWith(snap(1), {problem: 'Return the k most frequent.', previousQuestions: [], pack}, expect.anything());
+        });
+
+        it('a new tab on the same pad URL gets the pack back', async () => {
+            const {boot, subscribe} = packSetup();
+            const bg = boot();
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1, PAD);
+            const chooser = await subscribe(bg, 1);
+            chooser.send({kind: 'set-pack', packId: 'p1'});
+            await flush();
+            bg.onTabRemoved(1);
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 2, PAD);
+            const later = await subscribe(bg, 2);
+            const st = later.sent.at(-1)!.state;
+            expect(st.pack).toEqual(pack);
+            expect(st.problem).toBe('Return the k most frequent.');
+        });
+
+        it('a pack deleted from storage reads as null, in the state and in the review', async () => {
+            const {
+                boot, subscribe, packs, rc,
+            } = packSetup();
+            const bg = boot();
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1, PAD);
+            const chooser = await subscribe(bg, 1);
+            chooser.send({kind: 'set-pack', packId: 'p1'});
+            await flush();
+            packs.length = 0;
+            const p = await subscribe(bg, 1);
+            expect(p.sent.at(-1)!.state.pack).toBeNull();
+            p.send({kind: 'analyze'});
+            await flush();
+            expect((rc.mock.calls[0] as any)[1].pack).toBeNull();
+        });
+
+        it('choosing a pack that is no longer stored changes nothing', async () => {
+            const {boot, subscribe, pads} = packSetup();
+            const bg = boot();
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1, PAD);
+            const p = await subscribe(bg, 1);
+            p.send({kind: 'set-pack', packId: 'gone'});
+            await flush();
+            expect(p.sent.at(-1)!.state.pack).toBeNull();
+            expect(pads.has(PAD)).toBe(false);
+        });
+
+        it('the tab shows as analyzing while the packs are read, so a new snapshot starts no second review', async () => {
+            const pending: Array<(packs: Pack[]) => void> = [];
+            const rc = vi.fn(async (s: Snapshot) => review(s.versionId));
+            const bg = createBackground({
+                store: new TabStore(),
+                getSettings: async () => ({...DEFAULT_SETTINGS, autoAnalyze: true, apiKeys: {'https://api.openai.com': 'k'}}),
+                reviewCode: rc,
+                getPacks: async () => new Promise<Pack[]>(resolve => {
+                    pending.push(resolve);
+                }),
+                setTimeout: () => 0,
+                clearTimeout() {},
+            });
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1, PAD);
+            await flush();
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: {...snap(2), code: 'x = 2'}}, 1, PAD);
+            await flush();
+            for (const resolve of pending) {
+                resolve([pack]);
+            }
+
+            await flush();
+            expect(rc).toHaveBeenCalledTimes(1);
+        });
+
+        it('a worker restart hydrates the tab\'s pack', async () => {
+            const {boot, subscribe, pads} = packSetup();
+            const first = boot();
+            await first.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 5, PAD);
+            const chooser = await subscribe(first, 5);
+            chooser.send({kind: 'set-pack', packId: 'p1'});
+            await flush();
+            pads.clear(); // Only the persisted tab can bring the pack back
+            const restarted = await subscribe(boot(), 5);
+            expect(restarted.sent.at(-1)!.state.pack).toEqual(pack);
         });
     });
 

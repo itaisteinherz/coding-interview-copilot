@@ -13,7 +13,7 @@ const r = await reviewCode(
     {
         code, language: 'python', versionId: 1, capturedAt: Date.now(),
     },
-    {problem: 'Two Sum: return indices of two numbers adding to target.', previousQuestions: []},
+    {problem: 'Two Sum: return indices of two numbers adding to target.', previousQuestions: [], pack: null},
     {
         apiKey, model: process.env.OPENAI_MODEL ?? 'gpt-6.2-astra', baseUrl: process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1', reasoningEffort: 'medium',
     },

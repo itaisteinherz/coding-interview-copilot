@@ -2,6 +2,7 @@ import {describe, expect, it} from 'vitest';
 import {TabStore} from '../src/background/store.js';
 import type {Review, Snapshot} from '../src/shared/types.js';
 import type {ReviewError} from '../src/review/client.js';
+import type {Pack} from '../src/shared/pack.js';
 
 const snap = (versionId: number, code = 'x = 1'): Snapshot => ({
     code, language: 'python', versionId, capturedAt: 0,
@@ -315,5 +316,39 @@ describe('TabStore timeline, changes and asked questions', () => {
         expect(legacy.padUrl).toBeNull();
         // The review a record from an older version holds becomes the first timeline entry.
         expect(legacy.timeline.map(entry => [entry.seq, entry.reviewedAt, entry.score])).toEqual([[1, 2, 4]]);
+    });
+});
+
+describe('TabStore question pack', () => {
+    const pack: Pack = {
+        id: 'p1', title: 'Top k', problem: 'P', reference: '', pitfalls: [], hints: [], scoring: {}, questions: [],
+    };
+
+    it('resolves the tab\'s pack id against the given packs', () => {
+        const s = new TabStore();
+        s.onSnapshot(1, snap(1));
+        expect(s.state(1, [pack]).pack).toBeNull();
+        s.setPack(1, 'p1');
+        expect(s.packId(1)).toBe('p1');
+        expect(s.state(1, [pack]).pack).toEqual(pack);
+        expect(s.state(1, []).pack).toBeNull(); // Deleted from storage
+        s.setPack(1, null);
+        expect(s.state(1, [pack]).pack).toBeNull();
+    });
+
+    it('persists the pack id; a record from before packs hydrates without one', () => {
+        const a = new TabStore();
+        a.onSnapshot(1, snap(1));
+        a.setPack(1, 'p1');
+        const rec = structuredClone(a.serialize(1))!;
+        expect(rec.packId).toBe('p1');
+        const b = new TabStore();
+        b.hydrate(1, rec);
+        expect(b.packId(1)).toBe('p1');
+        const {packId: _, ...old} = rec;
+        const c = new TabStore();
+        c.hydrate(2, old);
+        expect(c.packId(2)).toBeNull();
+        expect(c.state(2, [pack]).pack).toBeNull();
     });
 });

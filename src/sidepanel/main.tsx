@@ -1,5 +1,7 @@
 import {render} from 'preact';
+import {getPacks} from '../packs.js';
 import {getSettings} from '../settings.js';
+import type {Pack} from '../shared/pack.js';
 import type {PanelState} from '../shared/types.js';
 import {PanelConnection, pinnedTabId} from './connection.js';
 import {HoverSender} from './hover.js';
@@ -12,11 +14,12 @@ const pinned = pinnedTabId(location.search);
 const tabKey = `cic.panel.tab${pinned === undefined ? '' : `.${pinned}`}`;
 
 const NO_PAD: PanelState = {
-    status: 'no-pad', snapshot: null, review: null, error: null, stale: false, problem: '', progress: null, totalUsage: null, timeline: [], changes: null, asked: [], padUrl: null,
+    status: 'no-pad', snapshot: null, review: null, error: null, stale: false, problem: '', progress: null, totalUsage: null, timeline: [], changes: null, asked: [], padUrl: null, pack: null,
 };
 
 let latest: PanelState = NO_PAD;
 let settings: PanelSettings | null = null;
+let packs: Pack[] = [];
 
 const actions: PanelActions = {
     analyze() {
@@ -32,6 +35,9 @@ const actions: PanelActions = {
     },
     setProblem(text) {
         conn.setProblem(text);
+    },
+    setPack(packId) {
+        conn.send({kind: 'set-pack', packId});
     },
     ask(question, isAsked) {
         conn.send({kind: 'ask', question, asked: isAsked});
@@ -69,7 +75,7 @@ function show(state: PanelState): void {
         hover.reset();
     }
 
-    render(<Panel state={state} settings={settings} jump={jump} actions={actions} tabKey={tabKey}/>, app);
+    render(<Panel state={state} settings={settings} packs={packs} jump={jump} actions={actions} tabKey={tabKey}/>, app);
 }
 
 async function loadSettings(): Promise<void> {
@@ -78,6 +84,16 @@ async function loadSettings(): Promise<void> {
         settings = {autoAnalyze: s.autoAnalyze, highlightInEditor: s.highlightInEditor};
     } catch {
         settings = null;
+    }
+
+    show(latest);
+}
+
+async function loadPacks(): Promise<void> {
+    try {
+        packs = await getPacks();
+    } catch {
+        packs = [];
     }
 
     show(latest);
@@ -108,6 +124,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && 'settings' in changes) {
         void loadSettings();
     }
+
+    if (area === 'local' && 'packs' in changes) {
+        void loadPacks();
+    }
 });
 
 if (pinned === undefined) {
@@ -133,4 +153,5 @@ if (pinned === undefined) {
 
 show(NO_PAD);
 void loadSettings();
+void loadPacks();
 void conn.connect();

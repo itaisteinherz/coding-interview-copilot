@@ -10,6 +10,7 @@ import {TabStore, type PersistedTab} from '../src/background/store.js';
 import {Panel} from '../src/sidepanel/panel.js';
 import {announcement} from '../src/sidepanel/review.js';
 import type {PanelState, Review} from '../src/shared/types.js';
+import type {Pack} from '../src/shared/pack.js';
 
 const review: Review = {
     score: 4,
@@ -26,17 +27,28 @@ const review: Review = {
     servedBy: 'm',
 };
 const ready: PanelState = {
-    status: 'ready', snapshot: null, review, error: null, stale: false, problem: '', progress: null, totalUsage: null, timeline: [], changes: null, asked: [], padUrl: null,
+    status: 'ready', snapshot: null, review, error: null, stale: false, problem: '', progress: null, totalUsage: null, timeline: [], changes: null, asked: [], padUrl: null, pack: null,
 };
 
 const KEY = 'cic.panel.tab';
 const noop = () => {};
 const actions = {
-    analyze: noop, openOptions: noop, openHistory: noop, setProblem: noop, ask: noop,
+    analyze: noop, openOptions: noop, openHistory: noop, setProblem: noop, ask: noop, setPack: vi.fn(),
 };
+const pack: Pack = {
+    id: 'p1',
+    title: 'Top-k frequent elements',
+    problem: 'Return the k most frequent.',
+    reference: 'heap',
+    pitfalls: ['Sorting everything'],
+    hints: ['Count first', 'Then <b>keep</b> only k'],
+    scoring: {5: 'Heap'},
+    questions: ['What if nums is a stream?', 'How would you test it?'],
+};
+const other: Pack = {...pack, id: 'p2', title: 'Two sum'};
 
-function mount(state: PanelState) {
-    const result = render(<Panel state={state} settings={null} jump={{onReveal: noop}} actions={actions} tabKey={KEY}/>);
+function mount(state: PanelState, packs: Pack[] = []) {
+    const result = render(<Panel state={state} settings={null} packs={packs} jump={{onReveal: noop}} actions={actions} tabKey={KEY}/>);
     const $ = (selector: string) => result.container.querySelector<HTMLElement>(selector)!;
     return {...result, $};
 }
@@ -44,6 +56,7 @@ function mount(state: PanelState) {
 afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    actions.setPack.mockClear();
     localStorage.clear();
 });
 
@@ -108,8 +121,52 @@ describe('Panel', () => {
         expect($('#live').textContent).toBe(announcement(ready));
         expect($('#live').textContent).not.toBe('');
         const running = {...ready, status: 'analyzing' as const};
-        rerender(<Panel state={running} settings={null} jump={{onReveal: noop}} actions={actions} tabKey={KEY}/>);
+        rerender(<Panel state={running} settings={null} packs={[]} jump={{onReveal: noop}} actions={actions} tabKey={KEY}/>);
         expect($('#live').textContent).toBe('');
         expect($('#live').getAttribute('aria-live')).toBe('polite');
+    });
+
+    describe('question pack', () => {
+        it('the Setup select lists None and the pack titles, shows the tab\'s pack and posts the choice', () => {
+            localStorage.setItem(KEY, 'setup');
+            const {$} = mount({...ready, pack}, [pack, other]);
+            const select = $('#pack') as HTMLSelectElement;
+            expect(select.labels?.[0]?.textContent).toMatch(/^Question pack/u);
+            expect([...select.options].map(o => o.textContent)).toEqual(['None', 'Top-k frequent elements', 'Two sum']);
+            expect(select.value).toBe('p1');
+            // Above the problem field.
+            expect(select.compareDocumentPosition($('#problem'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+            select.value = 'p2';
+            fireEvent.change(select);
+            expect(actions.setPack).toHaveBeenLastCalledWith('p2');
+            select.value = '';
+            fireEvent.change(select);
+            expect(actions.setPack).toHaveBeenLastCalledWith(null);
+        });
+
+        it('the Ask tab shows the pack\'s hints, collapsed, and its questions, as text', () => {
+            localStorage.setItem(KEY, 'ask');
+            const {$} = mount({...ready, pack});
+            const section = $('#panel-ask .pack');
+            expect(section.querySelector('h2')!.textContent).toBe('From the question pack Top-k frequent elements');
+            const hints = [...section.querySelectorAll('details')];
+            expect(hints.map(d => d.querySelector('summary')!.textContent)).toEqual(['Hint 1', 'Hint 2']);
+            expect(hints.every(d => !d.open)).toBe(true);
+            expect(hints[1].textContent).toBe('Hint 2Then <b>keep</b> only k');
+            expect(section.querySelector('b')).toBeNull();
+            expect([...section.querySelectorAll(':scope .pack-questions li')].map(li => li.textContent)).toEqual(['What if nums is a stream?', 'How would you test it?']);
+            // The review's own questions are still there.
+            expect($('#panel-ask .qlist').textContent).toContain('Why a heap?');
+        });
+
+        it('the Ask tab shows the pack before the first review too, and nothing without a pack', () => {
+            localStorage.setItem(KEY, 'ask');
+            const {$, rerender} = mount({...ready, review: null, pack});
+            expect($('#panel-ask .pack')).not.toBeNull();
+            expect($('#panel-ask').textContent).toContain('Questions to ask the candidate appear here after the first review.');
+            rerender(<Panel state={ready} settings={null} packs={[pack]} jump={{onReveal: noop}} actions={actions} tabKey={KEY}/>);
+            expect($('#panel-ask .pack')).toBeNull();
+            expect($('#panel-ask').textContent).not.toContain('From the question pack');
+        });
     });
 });

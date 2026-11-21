@@ -1,5 +1,6 @@
 import {isBuiltinPattern, toMatchPattern} from '../background/origins.js';
 import {checkKey, listModels} from '../review/client.js';
+import {addPack, getPacks, removePack} from '../packs.js';
 import {
     PROVIDER_PRESETS,
     activeApiKey,
@@ -228,6 +229,48 @@ async function addOrigin(): Promise<void> {
     await renderOrigins();
 }
 
+async function renderPacks(): Promise<void> {
+    const list = $('packs');
+    list.textContent = '';
+    for (const pack of await getPacks()) {
+        const li = document.createElement('li');
+        const span = document.createElement('span');
+        span.textContent = pack.title;
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.textContent = 'Delete';
+        rm.setAttribute('aria-label', `Delete ${pack.title}`);
+        rm.addEventListener('click', () => {
+            void removePack(pack.id).then(renderPacks);
+        });
+        li.append(span, rm);
+        list.append(li);
+    }
+}
+
+/**
+Imports each chosen file; a file that does not parse is listed with the parser's message.
+*/
+async function importPacks(input: HTMLInputElement): Promise<void> {
+    const messages = $('packMsgs');
+    messages.textContent = '';
+    for (const file of input.files ?? []) {
+        // eslint-disable-next-line no-await-in-loop -- one at a time, so the stored list is read after the previous write
+        const result = await addPack(await file.text());
+        const li = document.createElement('li');
+        const name = document.createElement('span');
+        name.textContent = file.name;
+        const message = document.createElement('span');
+        message.className = 'error' in result ? 'msg error' : 'msg ok';
+        message.textContent = 'error' in result ? result.error : `Imported "${result.title}".`;
+        li.append(name, message);
+        messages.append(li);
+    }
+
+    input.value = '';
+    await renderPacks();
+}
+
 async function testKey(): Promise<void> {
     const baseUrl = cleanBaseUrl($<HTMLInputElement>('baseUrl').value);
     if (baseUrl === null || baseUrl === '') {
@@ -317,7 +360,11 @@ async function init(): Promise<void> {
     $('addOrigin').addEventListener('click', () => {
         void addOrigin();
     });
+    $('packFiles').addEventListener('change', () => {
+        void importPacks($<HTMLInputElement>('packFiles'));
+    });
     await renderOrigins();
+    await renderPacks();
     await refreshModels(s.model);
 }
 

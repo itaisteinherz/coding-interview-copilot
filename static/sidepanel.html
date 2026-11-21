@@ -28,7 +28,7 @@
   body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; overflow-x: hidden; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
   /* The mount point: header and main lay out as the body's own children, so main fills the panel. */
   #app { display: contents; }
-  button, textarea, input { font: inherit; color: inherit; }
+  button, textarea, input, select { font: inherit; color: inherit; }
   button { cursor: pointer; }
   button:disabled { cursor: default; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -232,6 +232,15 @@
   textarea { display: block; width: 100%; min-height: 96px; padding: 8px 10px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; resize: vertical; }
   textarea::placeholder { color: var(--muted); }
   #problemField { margin-bottom: 24px; }
+  #pack { display: block; width: 100%; height: 34px; margin-bottom: 16px; padding: 0 8px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; }
+  .pack { margin-top: 24px; }
+  .pack .section-title { margin: 0 0 12px; }
+  .pack-hint { margin-bottom: 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+  .pack-hint summary { cursor: pointer; font-weight: 600; }
+  .pack-hint p { margin: 6px 0 0; overflow-wrap: anywhere; }
+  .pack-questions { margin: 12px 0 0; padding-left: 20px; }
+  .pack-questions li { overflow-wrap: anywhere; }
+  .pack-questions li + li { margin-top: 6px; }
   #problemField[hidden] { display: none; }
   .setup-section + .setup-section { margin-top: 24px; }
   .kv { display: grid; grid-template-columns: 84px 1fr; gap: 6px 12px; margin: 10px 0 0; font-size: 13px; }

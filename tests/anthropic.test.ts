@@ -19,7 +19,7 @@ import type {ReviewError} from '../src/review/output.js';
 const snap = {
     code: 'def f():\n  pass', language: 'python', versionId: 7, capturedAt: 0,
 };
-const ctx = {problem: 'P', previousQuestions: ['old']};
+const ctx = {problem: 'P', previousQuestions: ['old'], pack: null};
 const options = {
     apiKey: 'sk-ant-test', model: 'claude-opus-5-5', baseUrl: 'https://api.anthropic.com', reasoningEffort: 'medium' as const,
 };
