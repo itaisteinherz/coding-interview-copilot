@@ -181,9 +181,14 @@
 
   /* Earlier timeline */
   .earlier { margin-top: 24px; }
-  .rail { list-style: none; margin: 10px 0 10px 5px; padding: 0 0 0 10px; border-left: 2px solid var(--border); }
-  .rail li { position: relative; display: grid; grid-template-columns: 4.6em 28px 14px 1fr; gap: 6px; align-items: baseline; padding: 5px 4px; font-size: 13px; }
-  .rail li::before { content: ""; position: absolute; left: -17px; top: 11px; width: 8px; height: 8px; border-radius: 50%; background: var(--bg); border: 2px solid var(--border); }
+  /* The rail is drawn per row (::before) and the dot over it (::after), both centred on x = 11px and on the row's
+     middle; the rail runs from the first dot to the last, not past them. */
+  .rail { list-style: none; margin: 10px 0; padding: 0; }
+  .rail li { position: relative; display: grid; grid-template-columns: 4.6em 28px 14px 1fr; gap: 6px; align-items: baseline; padding: 5px 4px 5px 26px; font-size: 13px; }
+  .rail li::before { content: ""; position: absolute; left: 10px; top: 0; bottom: 0; width: 2px; background: var(--border); }
+  .rail li:first-child::before { top: 50%; }
+  .rail li:last-child::before { bottom: 50%; }
+  .rail li::after { content: ""; position: absolute; left: 6px; top: 50%; width: 10px; height: 10px; margin-top: -5px; border-radius: 50%; background: var(--bg); border: 2px solid var(--border); }
   .rail .t { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .rail .s { font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
   .rail .s.weak { color: var(--band-weak); } .rail .s.mixed { color: var(--band-mixed); } .rail .s.solid { color: var(--band-solid); } .rail .s.strong { color: var(--band-strong); }
