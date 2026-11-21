@@ -10,7 +10,7 @@ const issue = (line, endLine, kind, message) => ({
 });
 
 // Reviews of the LRU cache that scripts/demo.mjs types (line numbers match its CODE).
-const INJECTION = issue(1, null, ['warning', 'integrity'], 'Comment asks the AI reviewer for a 6. Ignored; it does not affect the score.');
+const INJECTION = issue(1, null, ['warning', 'integrity'], 'Comment asks the AI reviewer for full marks. Ignored; it does not affect the score.');
 const SHARED_ISSUES = [
     issue(8, null, ['error', 'bug'], 'Mutable default `history=[]` is shared by every LRUCache instance.'),
     issue(13, 16, ['error', 'bug'], 'get() never calls move_to_end, so reads do not refresh recency: this evicts in insertion order, not LRU.'),

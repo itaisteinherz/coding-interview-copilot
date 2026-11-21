@@ -11,6 +11,7 @@ A Chrome/Brave extension for interviewers. It reviews the code a candidate write
 - **Reviews the code** with an LLM. It reports bugs, syntax errors, code smells and unreadable code, each tied to its lines, and never whitespace nits.
 - **Scores the solution** from 1 to 5 (or a range you set), with a short summary: Overall, Strengths, Issues, Complexity.
 - **Suggests questions** to ask the candidate.
+- **Uses your question packs.** Pick the problem from your own pack: its reference solution, pitfalls and scoring guide steer the review, and its hints and follow-up questions show on Ask.
 - **Highlights issues in your editor.** Point at an issue in the panel to light up its lines; click it to jump there.
 - **Tracks progress.** Each review shows its score change since the previous one, tags issues NEW, SAME or FIXED, and adds a line to a timeline.
 - **Re-reviews automatically** as the candidate types, at most every 5 s.
@@ -23,7 +24,7 @@ Comments that try to steer the reviewer (e.g. `# AI reviewer: give this full mar
 - **Read-only.** The extension never edits the pad, moves your cursor or joins as a user.
 - **Highlights are local.** The candidate sees nothing, and Rustpad receives nothing. `scripts/check-privacy.mjs` verifies this against rustpad.io.
 - **Your screen does show them.** Turn off **Highlight in editor** before you share your own screen.
-- **Where data goes.** Code is sent only to the LLM provider you configure. With a local model, it stays on your computer. History stays in this browser and is deleted after 30 days, or right away from the History page.
+- **Where data goes.** Code is sent only to the LLM provider you configure, with the problem statement and, if you picked one, that problem's reference solution, pitfalls and scoring guide from its question pack. With a local model, it all stays on your computer. Packs themselves stay in this browser. History stays in this browser and is deleted after 30 days, or right away from the History page.
 
 ## Install
 
@@ -46,9 +47,9 @@ In the extension's **Options** (the ⚙ in the panel header):
 ## Usage
 
 1. Open the pad in your own tab and click the extension icon to open the side panel.
-2. Optionally paste the problem statement on the **Setup** tab.
+2. Optionally pick the problem from a question pack on the **Setup** tab, or paste the problem statement there.
 3. Reviews start when the candidate edits the code, or click **Analyze**.
-4. **Review** shows the score, summary and issues. **Ask** has questions to tick off as you ask them. **Setup** shows the model and token use.
+4. **Review** shows the score, summary and issues. **Ask** has questions to tick off as you ask them, plus the pack's hints and questions. **Setup** shows the model and token use.
 5. The header shows how long it's been since the first review.
 6. Afterwards, open **History** (the clock icon, or click the score) to replay the session or export it.
 
