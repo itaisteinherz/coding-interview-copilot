@@ -48,7 +48,7 @@ In the extension's **Options** (the ⚙ in the panel header):
 
 1. Open the pad in your own tab and click the extension icon to open the side panel.
 2. Optionally pick the problem from a question pack on the **Setup** tab, or paste the problem statement there.
-3. Reviews start when the candidate edits the code, or click **Analyze**.
+3. Automatic reviews and History start once you open the panel on that pad, and carry on after you close the panel, until the tab is closed. Reviews run when the candidate edits the code, or click **Analyze**.
 4. **Review** shows the score, summary and issues. **Ask** has questions to tick off as you ask them, plus the pack's hints and questions. **Setup** shows the model and token use.
 5. The header shows how long it's been since the first review.
 6. Afterwards, open **History** (the clock icon, or click the score) to replay the session or export it.
