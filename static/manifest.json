@@ -4,7 +4,7 @@
   "version": "0.3.0",
   "minimum_chrome_version": "116",
   "permissions": ["sidePanel", "storage", "scripting", "unlimitedStorage"],
-  "host_permissions": ["https://rustpad.io/*", "https://api.openai.com/*", "https://api.together.ai/*"],
+  "host_permissions": ["https://rustpad.io/*", "https://api.openai.com/*", "https://api.together.ai/*", "https://api.anthropic.com/*"],
   "optional_host_permissions": ["https://*/*", "http://*/*"],
   "background": { "service_worker": "src/background/service-worker.js", "type": "module" },
   "side_panel": { "default_path": "sidepanel.html" },

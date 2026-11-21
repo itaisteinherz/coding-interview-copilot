@@ -604,3 +604,69 @@ describe('reviewSchema summary', () => {
         expect(REVIEW_FORMAT.strict).toBe(true);
     });
 });
+
+describe('provider dispatch', () => {
+    const capture = (response: () => Response) => {
+        const orig = fetch;
+        const calls: Array<{url: string; headers: Headers}> = [];
+        globalThis.fetch = (async (u: any, init: any) => {
+            calls.push({url: String(u instanceof Request ? u.url : u), headers: new Headers(init?.headers)});
+            return response();
+        }) as any;
+        return {
+            calls, restore() {
+                globalThis.fetch = orig;
+            },
+        };
+    };
+
+    const local = {
+        ...options, apiKey: '', baseUrl: 'http://localhost:11434/v1', model: 'qwen3',
+    };
+
+    it('reviews with a local provider without a key, using a placeholder key', async () => {
+        const f = capture(() => new Response('{}', {status: 400}));
+        try {
+            const r = await reviewCode(snap, ctx, local);
+            expect(isError(r) && r.kind).not.toBe('no-key');
+        } finally {
+            f.restore();
+        }
+
+        expect(f.calls[0].url).toMatch(/^http:\/\/localhost:11434\/v1\/responses/u);
+        expect(f.calls[0].headers.get('authorization')).toBe('Bearer local');
+    });
+
+    it('checks and lists models of a local provider without a key', async () => {
+        const f = capture(() => Response.json({object: 'list', data: [{id: 'qwen3'}]}));
+        try {
+            expect(await checkKey(local)).toBeNull();
+            expect(await listModels(local)).toEqual({models: ['qwen3']});
+        } finally {
+            f.restore();
+        }
+
+        expect(f.calls.every(c => c.headers.get('authorization') === 'Bearer local')).toBe(true);
+    });
+
+    it('sends Anthropic base URLs to the Claude Messages API', async () => {
+        const f = capture(() => new Response('{}', {status: 400}));
+        try {
+            await reviewCode(snap, ctx, {
+                ...options, apiKey: 'sk-ant-test', baseUrl: 'https://api.anthropic.com', model: 'claude-opus-5-5',
+            });
+        } finally {
+            f.restore();
+        }
+
+        expect(f.calls[0].url).toMatch(/^https:\/\/api\.anthropic\.com\/v1\/messages/u);
+        // The Anthropic SDK (1.x) sends the key as a bearer token.
+        expect(f.calls[0].headers.get('authorization')).toBe('Bearer sk-ant-test');
+        expect(f.calls[0].headers.get('anthropic-beta')).toBe('server-side-fallback-2026-07-01');
+    });
+
+    it('still needs a key for Anthropic', async () => {
+        expect(await reviewCode(snap, ctx, {...options, apiKey: '', baseUrl: 'https://api.anthropic.com'})).toMatchObject({kind: 'no-key'});
+        expect(await checkKey({...options, apiKey: '', baseUrl: 'https://api.anthropic.com'})).toMatchObject({kind: 'no-key'});
+    });
+});

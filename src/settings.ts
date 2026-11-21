@@ -21,10 +21,14 @@ export type Settings = {
     recordHistory: boolean;
 };
 
-// Any OpenAI-compatible Responses API works; these presets just fill baseUrl + model in the options page.
+// Anthropic uses the Claude Messages API; any other base URL must serve the OpenAI Responses API.
+// These presets just fill baseUrl + model in the options page; local ones have no default model.
 export const PROVIDER_PRESETS = {
     openai: {label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-6.2-astra'},
     together: {label: 'Together AI', baseUrl: 'https://api.together.ai/v1', model: 'zai-org/GLM-5.3-Flash'},
+    anthropic: {label: 'Anthropic', baseUrl: 'https://api.anthropic.com', model: 'claude-opus-5-5'},
+    ollama: {label: 'Ollama (local)', baseUrl: 'http://localhost:11434/v1', model: ''},
+    lmstudio: {label: 'LM Studio (local)', baseUrl: 'http://localhost:1234/v1', model: ''},
 } as const;
 
 export const AUTO_SPACING_MS = 5000;
@@ -47,6 +51,23 @@ export function originOf(baseUrl: string): string {
         return new URL(baseUrl).origin;
     } catch {
         return baseUrl;
+    }
+}
+
+export function isAnthropic(baseUrl: string): boolean {
+    return originOf(baseUrl) === 'https://api.anthropic.com';
+}
+
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/**
+A model server on this computer (Ollama, LM Studio): it needs no API key.
+*/
+export function isLocal(baseUrl: string): boolean {
+    try {
+        return LOCAL_HOSTS.has(new URL(baseUrl).hostname);
+    } catch {
+        return false;
     }
 }
 
