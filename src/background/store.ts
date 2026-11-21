@@ -43,6 +43,10 @@ type Tab = {
     packId: string | null;
     clockStartedAt: number | null;
     /**
+    Set when a side panel first subscribed to this tab; only then is its code reviewed automatically or recorded.
+    */
+    isArmed: boolean;
+    /**
     When each in-flight request started, for the review's duration.
     */
     starts: Map<number, number>;
@@ -65,6 +69,8 @@ export type PersistedTab = {
     padUrl?: string | null;
     packId?: string | null;
     clockStartedAt?: number | null;
+    // Added with the opt-in gate; records from older versions lack it and count as not armed.
+    isArmed?: boolean;
 };
 
 const noUsage = (): Usage => ({
@@ -128,6 +134,7 @@ export class TabStore {
             padUrl: null,
             packId: null,
             clockStartedAt: null,
+            isArmed: false,
             starts: new Map(),
         };
     }
@@ -157,6 +164,7 @@ export class TabStore {
             padUrl: t.padUrl,
             packId: t.packId,
             clockStartedAt: t.clockStartedAt,
+            isArmed: t.isArmed,
         };
     }
 
@@ -188,7 +196,22 @@ export class TabStore {
             padUrl: rec.padUrl ?? null,
             packId: rec.packId ?? null,
             clockStartedAt: rec.clockStartedAt ?? null,
+            isArmed: rec.isArmed === true,
         });
+    }
+
+    /**
+  Marks the tab as one the copilot was opened on; true only the first time.
+  */
+    arm(tabId: number): boolean {
+        const t = this.tab(tabId);
+        const wasArmed = t.isArmed;
+        t.isArmed = true;
+        return !wasArmed;
+    }
+
+    isArmed(tabId: number): boolean {
+        return this.tabs.get(tabId)?.isArmed ?? false;
     }
 
     ids(): number[] {
