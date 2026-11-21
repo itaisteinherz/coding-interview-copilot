@@ -76,11 +76,34 @@ export function failureText(error: ReviewError): string {
     return message === '' ? `${errorHeadline(error)}.` : `${errorHeadline(error)}: ${message}${/[!.?]$/u.test(message) ? '' : '.'}`;
 }
 
+// The latest base-URL change still swapping the key field to the new origin's key. Anything that reads the URL and key
+// fields (Test key, the model list) waits for it, so the previous provider's key never goes to the new URL.
+let baseUrlChange: Promise<unknown> = Promise.resolve();
+
+function trackBaseUrlChange(change: Promise<void>): Promise<void> {
+    baseUrlChange = change.catch(() => undefined);
+    return change;
+}
+
+async function baseUrlSettled(): Promise<void> {
+    let seen: Promise<unknown>;
+    do {
+        seen = baseUrlChange;
+        // eslint-disable-next-line no-await-in-loop -- a newer change may start while waiting; wait for that one too
+        await seen;
+    } while (seen !== baseUrlChange);
+}
+
 // Bumped on every refresh so a slow response for a previous provider/key can't overwrite a newer one.
 let modelRequest = 0;
 
 async function refreshModels(saved = currentModel()): Promise<void> {
     const request = ++modelRequest;
+    await baseUrlSettled();
+    if (request !== modelRequest) {
+        return;
+    }
+
     const baseUrl = cleanBaseUrl($<HTMLInputElement>('baseUrl').value);
     const apiKey = $<HTMLInputElement>('apiKey').value.trim();
     if (baseUrl === null || baseUrl === '' || (apiKey === '' && !isLocal(baseUrl))) {
@@ -166,7 +189,7 @@ async function saveBaseUrl(): Promise<boolean> {
 
     setMessage('baseUrlMsg', '');
     void requestLocalAccess(url);
-    await applyBaseUrl(url);
+    await trackBaseUrlChange(applyBaseUrl(url));
     // A typed URL that matches a preset switches to that provider; Custom stays editable until then.
     if (presetFor(url) !== 'custom') {
         $<HTMLSelectElement>('provider').value = presetFor(url);
@@ -299,6 +322,7 @@ async function importPacks(input: HTMLInputElement): Promise<void> {
 }
 
 async function testKey(): Promise<void> {
+    await baseUrlSettled();
     const baseUrl = cleanBaseUrl($<HTMLInputElement>('baseUrl').value);
     if (baseUrl === null || baseUrl === '') {
         setMessage('testMsg', BAD_BASE_URL, 'error');
@@ -380,7 +404,7 @@ async function init(): Promise<void> {
         $<HTMLInputElement>('baseUrl').value = p.baseUrl;
         setMessage('baseUrlMsg', '');
         void requestLocalAccess(p.baseUrl);
-        void applyBaseUrl(p.baseUrl, p.model).then(async () => refreshModels(p.model));
+        void trackBaseUrlChange(applyBaseUrl(p.baseUrl, p.model)).then(async () => refreshModels(p.model));
     });
     $('test').addEventListener('click', () => {
         void testKey();
