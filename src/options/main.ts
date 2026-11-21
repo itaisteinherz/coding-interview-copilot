@@ -1,5 +1,6 @@
 import {isBuiltinPattern, toMatchPattern} from '../background/origins.js';
-import {checkKey, listModels} from '../review/client.js';
+import {checkKey, listModels, type ReviewError} from '../review/client.js';
+import {errorHeadline} from '../sidepanel/view.js';
 import {addPacks, getPacks, removePack} from '../packs.js';
 import {
     PROVIDER_PRESETS,
@@ -12,7 +13,7 @@ import {
     type ReasoningEffort,
 } from '../settings.js';
 import {bindSettingCheckbox} from './checkboxes.js';
-import {OTHER_MODEL, buildModelOptions} from './models.js';
+import {OTHER_MODEL, buildModelOptions, withoutSnapshots} from './models.js';
 import {bindScoreScale} from './scale.js';
 import {localPermissionPattern, syncBaseUrlField, syncKeyField} from './provider.js';
 
@@ -67,6 +68,14 @@ function renderModels(available: string[] | null, saved: string): void {
     }
 }
 
+/**
+"API key rejected: 401 Incorrect API key provided…": the side panel's headline for the kind of failure, then the provider's words.
+*/
+export function failureText(error: ReviewError): string {
+    const message = error.message.trim();
+    return message === '' ? `${errorHeadline(error)}.` : `${errorHeadline(error)}: ${message}${/[!.?]$/u.test(message) ? '' : '.'}`;
+}
+
 // Bumped on every refresh so a slow response for a previous provider/key can't overwrite a newer one.
 let modelRequest = 0;
 
@@ -88,12 +97,13 @@ async function refreshModels(saved = currentModel()): Promise<void> {
 
     if ('kind' in result) {
         renderModels(null, saved);
-        setMessage('modelMsg', `Couldn't load models (${result.kind}: ${result.message}). You can still type an id under "Other".`, 'error');
+        setMessage('modelMsg', `Couldn't load models. ${failureText(result)} You can still type an id under "Other".`, 'error');
         return;
     }
 
     renderModels(result.models, saved);
-    setMessage('modelMsg', result.models.length > 0 ? `${result.models.length} models available.` : 'The provider listed no text models; type an id under "Other".');
+    const shown = withoutSnapshots(result.models, saved).length;
+    setMessage('modelMsg', shown > 0 ? `${shown} models available.` : 'The provider listed no text models; type an id under "Other".');
 }
 
 async function saveKeyFor(baseUrl: string, key: string): Promise<void> {
@@ -298,7 +308,7 @@ async function testKey(): Promise<void> {
     setMessage('testMsg', 'Testing...');
     const error = await checkKey({apiKey: $<HTMLInputElement>('apiKey').value.trim(), model: currentModel(), baseUrl});
     if (error) {
-        setMessage('testMsg', `${error.kind}: ${error.message}`, 'error');
+        setMessage('testMsg', failureText(error), 'error');
     } else {
         setMessage('testMsg', 'OK', 'ok');
     }
