@@ -116,6 +116,10 @@ export type PanelState = {
     The question pack selected for this tab's pad; null for none, or one deleted from storage.
     */
     pack: Pack | null;
+    /**
+    When this tab's first review on its pad started (the interview clock); null before it.
+    */
+    clockStartedAt: number | null;
 };
 export type PanelToWorker =
     | {kind: 'subscribe'; tabId: number}

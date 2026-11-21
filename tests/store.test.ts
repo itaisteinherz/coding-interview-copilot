@@ -352,3 +352,40 @@ describe('TabStore question pack', () => {
         expect(c.state(2, [pack]).pack).toBeNull();
     });
 });
+
+describe('TabStore interview clock', () => {
+    it('starts with the first review only, manual or automatic, and stays after it', () => {
+        const s = new TabStore();
+        s.onSnapshot(1, snap(1));
+        expect(s.state(1, []).clockStartedAt).toBeNull();
+        const first = s.beginAnalysis(1, 5000);
+        expect(s.state(1, []).clockStartedAt).toBe(5000);
+        s.finishAnalysis(1, (first as {requestId: number}).requestId, {kind: 'network', message: 'down'}, 6000);
+        s.beginAnalysis(1, 9000);
+        expect(s.state(1, []).clockStartedAt).toBe(5000);
+        s.resetClock(1);
+        expect(s.state(1, []).clockStartedAt).toBeNull();
+    });
+
+    it('a skipped begin (empty pad) does not start it', () => {
+        const s = new TabStore();
+        s.onSnapshot(1, {...snap(1), code: '  '});
+        s.beginAnalysis(1, 5000);
+        expect(s.state(1, []).clockStartedAt).toBeNull();
+    });
+
+    it('persists; a record from before the clock hydrates to null', () => {
+        const a = new TabStore();
+        a.onSnapshot(1, snap(1));
+        a.beginAnalysis(1, 5000);
+        const rec = structuredClone(a.serialize(1))!;
+        expect(rec.clockStartedAt).toBe(5000);
+        const b = new TabStore();
+        b.hydrate(1, rec);
+        expect(b.state(1, []).clockStartedAt).toBe(5000);
+        const {clockStartedAt: _, ...old} = rec;
+        const c = new TabStore();
+        c.hydrate(2, old);
+        expect(c.state(2, []).clockStartedAt).toBeNull();
+    });
+});

@@ -28,6 +28,7 @@ const review: Review = {
 };
 const ready: PanelState = {
     status: 'ready', snapshot: null, review, error: null, stale: false, problem: '', progress: null, totalUsage: null, timeline: [], changes: null, asked: [], padUrl: null, pack: null,
+    clockStartedAt: null,
 };
 
 const KEY = 'cic.panel.tab';
