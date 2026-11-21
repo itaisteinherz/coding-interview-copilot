@@ -106,7 +106,16 @@ export async function getSettings(): Promise<Settings> {
     return s;
 }
 
+// Each save reads what the one before it wrote, so two saves in a row cannot both start from the same old settings.
+// This only orders saves made from one page; Options and the side panel are separate pages with their own queues.
+let saveQueue: Promise<void> = Promise.resolve();
+
 export async function saveSettings(p: Partial<Settings>): Promise<void> {
-    const current = await getSettings();
-    await chrome.storage.local.set({[KEY]: {...current, ...p}});
+    const save = saveQueue.then(async () => {
+        const current = await getSettings();
+        await chrome.storage.local.set({[KEY]: {...current, ...p}});
+    });
+    // The queue keeps going after a failed save; the failure still reaches this save's caller.
+    saveQueue = save.catch(() => undefined);
+    return save;
 }
