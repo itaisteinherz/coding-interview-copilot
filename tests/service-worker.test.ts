@@ -868,6 +868,35 @@ describe('service worker', () => {
             expect(p.sent).toHaveLength(1);
         });
 
+        it('loadPad rejecting after a pad change clears the old pad\'s problem and pack and saves nothing under the new key', async () => {
+            const pads = new Map<string, PadRecord>([['https://rustpad.io/#a', {problem: 'Old problem'}]]);
+            const saved: Array<[string, PadRecord]> = [];
+            const bg = createBackground({
+                store: new TabStore(), getSettings: async () => DEFAULT_SETTINGS,
+                reviewCode: vi.fn() as never,
+                async loadPad(url) {
+                    if (url.endsWith('#b')) {
+                        throw new Error('x');
+                    }
+
+                    return pads.get(url);
+                },
+                async savePad(url, rec) {
+                    saved.push([url, rec]);
+                },
+            });
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 2, 'https://rustpad.io/#a');
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(2)}, 2, 'https://rustpad.io/#b');
+            const p = fakePort();
+            bg.onPanelConnect(p.port);
+            p.send({kind: 'subscribe', tabId: 2});
+            await flush();
+            const st = p.sent.at(-1)!.state;
+            expect(st.problem).toBe('');
+            expect(st.pack).toBeNull();
+            expect(saved.filter(([url]) => url.endsWith('#b'))).toEqual([]);
+        });
+
         it('tab removed mid-flight is not resurrected, pushed to, or re-reviewed', async () => {
             let release: (r: Review) => void = () => {};
             // eslint-disable-next-line unicorn/prefer-promise-with-resolvers -- tsconfig lib is ES2022, which has no Promise.withResolvers

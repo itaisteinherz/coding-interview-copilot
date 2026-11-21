@@ -156,6 +156,15 @@ Manual checks:
 - Service-worker lifetime: reviews and snapshots are mirrored to `chrome.storage.session` and restored when Chrome
   restarts the worker (unit-tested with a simulated restart); the panel pings every 20 s to keep the worker alive, and
   `reviewCode` uses `responses.stream()` so a slow reasoning model keeps bytes flowing. The streaming path is verified
-  against the mock and unit tests only. Confirm in live mode that the provider (OpenAI, Together AI) supports
+  against the mock and unit tests only. Confirm in live mode that the provider (OpenAI, Together AI, Anthropic, Ollama, LM Studio) supports
   `stream: true` on `/responses` with structured output; if a provider does not, a non-streamed reply that takes more
   than 30 s to start would let Chrome terminate the worker mid-request.
+- Live Claude review: in the options pick Anthropic and enter a real key, then Analyze a pad. The request carries
+  `fallbacks: 'default'` and `cache_control` (check in the service worker's Network tab) and a review lands in the panel.
+- Ollama locally: pick Ollama, no key. Analyze works; if it answers 403, restart Ollama with
+  `OLLAMA_ORIGINS=chrome-extension://*` and confirm the 403 is gone.
+- LM Studio locally: start its local server, pick LM Studio, and confirm a review lands.
+- Choosing a local provider in the options shows Chrome's permission prompt for the localhost origin, even though the
+  request fires when the base URL field loses focus (click out of the field and check the prompt appears once).
+- A real CodeMirror or Monaco pad on another site: add it under "Other pad sites", reload the pad, and confirm the
+  panel picks up its code and Analyze works (highlights too).

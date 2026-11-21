@@ -400,7 +400,12 @@ export function createBackground(deps: Deps) {
                 store.setPack(tabId, savedPack);
             }
         } catch {
-            // Best effort: carry on with the problem the tab already has
+            // Best effort. After a pad change the old pad's problem and pack must not carry over (or be saved under
+            // the new key), so clear them as for a pad with no record; a pad the tab has just learned of keeps its own.
+            if (!shouldKeepTyped && store.has(tabId) && store.state(tabId, packs).padUrl === padUrl) {
+                store.setProblem(tabId, '');
+                store.setPack(tabId, null);
+            }
         }
     }
 
