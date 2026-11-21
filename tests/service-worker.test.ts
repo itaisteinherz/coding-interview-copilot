@@ -5,7 +5,7 @@ import {
     it,
     vi,
 } from 'vitest';
-import {createBackground, type PortLike} from '../src/background/service-worker.js';
+import {createBackground, type PadRecord, type PortLike} from '../src/background/service-worker.js';
 import {TabStore} from '../src/background/store.js';
 import {DEFAULT_SETTINGS as SHIPPED_DEFAULTS, originOf, type Settings} from '../src/settings.js';
 import type {ReviewError} from '../src/review/client.js';
@@ -157,13 +157,86 @@ describe('service worker', () => {
         const store = new TabStore();
         const bg = createBackground({
             store, getSettings: async () => DEFAULT_SETTINGS, reviewCode: vi.fn() as never,
-            loadProblem: async () => 'saved',
+            loadPad: async () => ({problem: 'saved'}),
         });
+        await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 2, 'https://rustpad.io/#x');
         const p = fakePort();
         bg.onPanelConnect(p.port);
         p.send({kind: 'subscribe', tabId: 2});
         await flush();
         expect(p.sent.at(-1)!.state.problem).toBe('saved');
+    });
+
+    describe('problem per pad', () => {
+        const PAD = 'https://rustpad.io/#abc';
+        function padSetup() {
+            const pads = new Map<string, PadRecord>();
+            const savePad = vi.fn(async (url: string, rec: PadRecord) => {
+                pads.set(url, rec);
+            });
+            const bg = createBackground({
+                store: new TabStore(), getSettings: async () => DEFAULT_SETTINGS, reviewCode: vi.fn() as never,
+                loadPad: async url => pads.get(url),
+                savePad,
+            });
+            const problemOf = async (tabId: number) => {
+                const p = fakePort();
+                bg.onPanelConnect(p.port);
+                p.send({kind: 'subscribe', tabId});
+                await flush();
+                return p.sent.at(-1)!.state.problem;
+            };
+
+            const setProblem = async (tabId: number, text: string) => {
+                const p = fakePort();
+                bg.onPanelConnect(p.port);
+                p.send({kind: 'subscribe', tabId});
+                p.send({kind: 'set-problem', text});
+                await flush();
+            };
+
+            return {
+                bg, pads, savePad, problemOf, setProblem,
+            };
+        }
+
+        it('keeps the problem per pad: a new tab on the same pad URL gets it', async () => {
+            const {bg, setProblem, problemOf} = padSetup();
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1, PAD);
+            await setProblem(1, 'Two sum');
+            bg.onTabRemoved(1);
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 2, PAD);
+            expect(await problemOf(2)).toBe('Two sum');
+        });
+
+        it('pads that differ only by hash keep separate problems', async () => {
+            const {bg, setProblem, problemOf} = padSetup();
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1, 'https://rustpad.io/#abc');
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 2, 'https://rustpad.io/#def');
+            await setProblem(1, 'A');
+            await setProblem(2, 'B');
+            expect(await problemOf(1)).toBe('A');
+            expect(await problemOf(2)).toBe('B');
+        });
+
+        it('a tab that navigates to another pad shows that pad\'s problem', async () => {
+            const {bg, setProblem, problemOf} = padSetup();
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1, 'https://rustpad.io/#abc');
+            await setProblem(1, 'A');
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(2)}, 1, 'https://rustpad.io/#def');
+            expect(await problemOf(1)).toBe('');
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(3)}, 1, 'https://rustpad.io/#abc');
+            expect(await problemOf(1)).toBe('A');
+        });
+
+        it('removing a tab keeps its pad\'s problem', async () => {
+            const {bg, pads, setProblem} = padSetup();
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1, PAD);
+            await setProblem(1, 'Two sum');
+            bg.onTabRemoved(1);
+            await flush();
+            expect(pads.get(PAD)).toEqual({problem: 'Two sum'});
+        });
     });
 
     describe('worker restart (state persisted in session storage)', () => {
@@ -535,14 +608,15 @@ describe('service worker', () => {
             expect(p.sent.at(-1)!.state.status).toBe('error');
         });
 
-        it('loadProblem rejecting still posts the initial state', async () => {
+        it('loadPad rejecting still posts the initial state', async () => {
             const bg = createBackground({
                 store: new TabStore(), getSettings: async () => DEFAULT_SETTINGS,
                 reviewCode: vi.fn() as never,
-                async loadProblem() {
+                async loadPad() {
                     throw new Error('x');
                 },
             });
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 2, 'https://rustpad.io/#x');
             const p = fakePort();
             bg.onPanelConnect(p.port);
             p.send({kind: 'subscribe', tabId: 2});

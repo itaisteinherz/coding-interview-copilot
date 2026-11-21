@@ -25,6 +25,8 @@ export type PortLike = {
     onDisconnect: {addListener(cb: () => void): void};
 };
 
+export type PadRecord = {problem: string; packId?: string};
+
 export type Deps = {
     store: TabStore;
     getSettings: () => Promise<Settings>;
@@ -35,9 +37,8 @@ export type Deps = {
     now?: () => number;
     setTimeout?: (cb: () => void, ms: number) => unknown;
     clearTimeout?: (h: unknown) => void;
-    loadProblem?: (tabId: number) => Promise<string | undefined>;
-    saveProblem?: (tabId: number, text: string) => Promise<void>;
-    removeProblem?: (tabId: number) => Promise<void>;
+    loadPad?: (padUrl: string) => Promise<PadRecord | undefined>;
+    savePad?: (padUrl: string, rec: PadRecord) => Promise<void>;
     // MV3 kills the worker after ~30 s idle: per-tab state is mirrored to storage and restored lazily.
     loadTab?: (tabId: number) => Promise<PersistedTab | undefined>;
     saveTab?: (tabId: number, rec: PersistedTab) => Promise<void>;
@@ -303,7 +304,16 @@ export function createBackground(deps: Deps) {
             return;
         }
 
+        const previousPad = store.state(tabId).padUrl;
         store.onSnapshot(tabId, message.snapshot, padUrl);
+        const currentPad = store.state(tabId).padUrl;
+        if (currentPad !== null && currentPad !== previousPad) {
+            await loadPadProblem(tabId, currentPad, previousPad === null);
+            if ((removals.get(tabId) ?? 0) !== gen) {
+                return;
+            }
+        }
+
         void deps.history?.snapshot(tabId, message.snapshot, {padUrl, problem: store.state(tabId).problem}).catch(noop);
         persist(tabId);
         try {
@@ -321,6 +331,31 @@ export function createBackground(deps: Deps) {
         push(tabId);
     }
 
+    // Show the pad's saved problem in the tab. A missing record clears it, except for a pad the tab has only just learned of, where typed text is kept.
+    async function loadPadProblem(tabId: number, padUrl: string, shouldKeepTyped: boolean): Promise<void> {
+        if (!deps.loadPad) {
+            return;
+        }
+
+        try {
+            const record = await deps.loadPad(padUrl);
+            if (!store.has(tabId) || store.state(tabId).padUrl !== padUrl) {
+                return;
+            } // Closed or moved on while loading
+
+            const saved = record?.problem;
+            if (saved === undefined || saved === '') {
+                if (!shouldKeepTyped) {
+                    store.setProblem(tabId, '');
+                }
+            } else if (!shouldKeepTyped || store.state(tabId).problem === '') {
+                store.setProblem(tabId, saved);
+            }
+        } catch {
+            // Best effort: carry on with the problem the tab already has
+        }
+    }
+
     async function subscribePanel(port: PortLike, previous: number | null, id: number): Promise<void> {
         if (previous !== null) {
             ports.get(previous)?.delete(port);
@@ -332,15 +367,9 @@ export function createBackground(deps: Deps) {
         }
 
         ports.get(id)!.add(port);
-        if (store.state(id).problem === '' && deps.loadProblem) {
-            try {
-                const saved = await deps.loadProblem(id);
-                if (saved !== undefined && saved !== '' && store.state(id).problem === '') {
-                    store.setProblem(id, saved);
-                }
-            } catch {
-                // Best effort: fall through and post the state without the saved problem
-            }
+        const {padUrl} = store.state(id);
+        if (padUrl !== null && store.state(id).problem === '') {
+            await loadPadProblem(id, padUrl, true);
         }
 
         try {
@@ -386,7 +415,11 @@ export function createBackground(deps: Deps) {
 
     function setProblem(tabId: number, text: string): void {
         store.setProblem(tabId, text);
-        void deps.saveProblem?.(tabId, text)?.catch(noop);
+        const {padUrl} = store.state(tabId);
+        if (padUrl !== null) {
+            void deps.savePad?.(padUrl, {problem: text})?.catch(noop);
+        }
+
         push(tabId);
     }
 
@@ -482,7 +515,6 @@ export function createBackground(deps: Deps) {
         hoverSeq.delete(tabId);
         store.drop(tabId);
         deps.history?.forgetTab(tabId);
-        void deps.removeProblem?.(tabId)?.catch(noop);
         void deps.removeTab?.(tabId)?.catch(noop);
     }
 
@@ -493,7 +525,7 @@ export function createBackground(deps: Deps) {
 
 // eslint-disable-next-line unicorn/no-optional-chaining-on-undeclared-variable -- the typeof check guards the bare `chrome` reference
 if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
-    const key = (tabId: number) => `problem:${tabId}`;
+    const padKey = (padUrl: string) => `pad:${padUrl}`;
     const tabKey = (tabId: number) => `tab:${tabId}`;
     const history = createHistoryRecorder({
         storage: chrome.storage.local,
@@ -518,12 +550,11 @@ if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
             const settings = await getSettings();
             return openPadTabIds(settings.customOrigins, chrome);
         },
-        async loadProblem(tabId) {
-            const items = await chrome.storage.session.get(key(tabId));
-            return items[key(tabId)] as string | undefined;
+        async loadPad(padUrl) {
+            const items = await chrome.storage.session.get(padKey(padUrl));
+            return items[padKey(padUrl)] as PadRecord | undefined;
         },
-        saveProblem: (tabId, text) => chrome.storage.session.set({[key(tabId)]: text}),
-        removeProblem: tabId => chrome.storage.session.remove(key(tabId)),
+        savePad: (padUrl, rec) => chrome.storage.session.set({[padKey(padUrl)]: rec}),
         async loadTab(tabId) {
             const items = await chrome.storage.session.get(tabKey(tabId));
             return items[tabKey(tabId)] as PersistedTab | undefined;
