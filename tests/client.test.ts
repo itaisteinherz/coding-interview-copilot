@@ -669,8 +669,8 @@ describe('provider dispatch', () => {
         }
 
         expect(f.calls[0].url).toMatch(/^https:\/\/api\.anthropic\.com\/v1\/messages/u);
-        // The Anthropic SDK (1.x) sends the key as a bearer token.
-        expect(f.calls[0].headers.get('authorization')).toBe('Bearer sk-ant-test');
+        expect(f.calls[0].headers.get('x-api-key')).toBe('sk-ant-test');
+        expect(f.calls[0].headers.get('authorization')).toBeNull();
         expect(f.calls[0].headers.get('anthropic-beta')).toBe('server-side-fallback-2026-07-01');
     });
 

@@ -4,14 +4,15 @@ import {
     it,
     vi,
 } from 'vitest';
-import Anthropic from '@anthropic-ai/sdk';
-import {zodOutputFormat} from '@anthropic-ai/sdk/helpers/zod';
 import {
+    ANTHROPIC_VERSION,
+    REVIEW_OUTPUT_FORMAT,
     checkKeyWithClaude,
     listClaudeModels,
+    readMessageStream,
+    retryDelay,
     reviewWithClaude,
 } from '../src/review/anthropic.js';
-import {reviewSchema} from '../src/review/schema.js';
 import {buildUserMessage, systemPrompt} from '../src/review/prompt.js';
 import {LEGACY_SCALE} from '../src/shared/score.js';
 import type {Review} from '../src/shared/types.js';
@@ -38,115 +39,206 @@ const parsed = {
     },
     questions: [{question: 'q', why: 'w', lines: [1]}],
 };
-const message = (extra: object = {}) => ({
-    id: 'msg_1',
-    type: 'message',
-    role: 'assistant',
-    model: 'claude-opus-5-5-served',
-    stop_reason: 'end_turn',
-    stop_details: null,
-    content: [{type: 'thinking', thinking: '', signature: 's'}, {type: 'text', text: JSON.stringify(parsed)}],
-    usage: {
-        input_tokens: 100, cache_read_input_tokens: 20, cache_creation_input_tokens: 5, output_tokens: 300,
-    },
-    ...extra,
-});
 
-// The fake's `final` stands in for the stream's final message; `events` are replayed through 'streamEvent'.
-const fake = (final: (parameters: any) => any, events: object[] = []) => {
-    const stream = vi.fn((_parameters: any) => {
-        let handler: (event: object) => void = () => {};
-        return {
-            on(name: string, fn: (event: object) => void) {
-                if (name === 'streamEvent') {
-                    handler = fn;
-                }
-            },
-            async finalMessage() {
-                for (const event of events) {
-                    handler(event);
-                }
+type Event = {type: string; [key: string]: unknown};
 
-                return final(_parameters);
-            },
-        };
+/**
+The events of a streamed reply: the given blocks (text in two deltas), then the stop reason and usage.
+*/
+type ReplyOptions = {
+    blocks?: Array<Record<string, any>>;
+    stopReason?: string;
+    stopDetails?: unknown;
+    model?: string;
+    usage?: Record<string, number | null>;
+    outputTokens?: number;
+};
+
+function reply({
+    blocks = [{type: 'thinking', thinking: ''}, {type: 'text', text: JSON.stringify(parsed)}],
+    stopReason = 'end_turn',
+    stopDetails = null,
+    model = 'claude-opus-5-5-served',
+    usage = {input_tokens: 100, cache_read_input_tokens: 20, cache_creation_input_tokens: 5},
+    outputTokens = 300,
+}: ReplyOptions = {}): Event[] {
+    const events: Event[] = [{
+        type: 'message_start',
+        message: {
+            id: 'msg_1', type: 'message', role: 'assistant', model, content: [], stop_reason: null, usage: {...usage, output_tokens: 1},
+        },
+    }, {type: 'ping'}];
+    for (const [index, block] of blocks.entries()) {
+        if (block.type === 'text') {
+            const half = Math.floor(block.text.length / 2);
+            events.push(
+                {type: 'content_block_start', index, content_block: {type: 'text', text: ''}},
+                {type: 'content_block_delta', index, delta: {type: 'text_delta', text: block.text.slice(0, half)}},
+                {type: 'content_block_delta', index, delta: {type: 'text_delta', text: block.text.slice(half)}},
+            );
+        } else {
+            events.push({type: 'content_block_start', index, content_block: block});
+        }
+
+        events.push({type: 'content_block_stop', index});
+    }
+
+    events.push(
+        {type: 'message_delta', delta: {stop_reason: stopReason, stop_details: stopDetails}, usage: {output_tokens: outputTokens}},
+        {type: 'message_stop'},
+    );
+    return events;
+}
+
+const sse = (events: Event[]) => events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join('');
+
+/**
+A body that arrives in chunks of `size` characters, so events straddle reads.
+*/
+function chunked(text: string, size = 7): ReadableStream<Uint8Array> {
+    const bytes = new TextEncoder().encode(text);
+    let at = 0;
+    return new ReadableStream({
+        pull(controller) {
+            if (at >= bytes.length) {
+                controller.close();
+                return;
+            }
+
+            controller.enqueue(bytes.slice(at, at + size));
+            at += size;
+        },
     });
-    return {client: {beta: {messages: {stream}}} as unknown as Anthropic, stream};
+}
+
+const streamed = (events: Event[]) => new Response(chunked(sse(events)), {status: 200, headers: {'content-type': 'text/event-stream'}});
+const failure = (status: number, type: string, message: string, headers: Record<string, string> = {}) => Response.json({type: 'error', error: {type, message}}, {status, headers});
+
+/**
+A fetch that answers each call with the next response (the last one repeats), recording the calls.
+*/
+function fakeFetch(...responses: Array<Response | (() => Response) | Error>) {
+    const fetch = vi.fn(async (_url: string, _init: RequestInit) => {
+        const next = responses.length > 1 ? responses.shift()! : responses[0];
+        if (next instanceof Error) {
+            throw next;
+        }
+
+        return typeof next === 'function' ? next() : next;
+    });
+    const sleep = vi.fn(async (_ms: number) => {});
+    return {transport: {fetch: fetch as unknown as typeof globalThis.fetch, sleep}, fetch, sleep};
+}
+
+const sent = (fetch: ReturnType<typeof fakeFetch>['fetch'], call = 0) => {
+    const [url, init] = fetch.mock.calls[call];
+    return {
+        url, init, body: JSON.parse(typeof init.body === 'string' ? init.body : 'null'), headers: init.headers as Record<string, string>,
+    };
 };
 
 const isError = (r: Review | ReviewError): r is ReviewError => 'kind' in r;
-const plainFormat = () => {
-    const {parse: _parse, ...format} = zodOutputFormat(reviewSchema);
-    return format;
-};
+/**
+A reply whose only block is this text, JSON-encoded unless it is already a string.
+*/
+const textReply = (value: unknown, extra: ReplyOptions = {}) => streamed(reply({...extra, blocks: [{type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value)}]}));
+const parsedText = JSON.stringify(parsed);
+
+describe('review output format', () => {
+    it('is a closed JSON schema with every field required and no $schema or integer bounds', () => {
+        const text = JSON.stringify(REVIEW_OUTPUT_FORMAT);
+        expect(REVIEW_OUTPUT_FORMAT.type).toBe('json_schema');
+        expect(text).not.toMatch(/\$schema|minimum|maximum/u);
+        const schema = REVIEW_OUTPUT_FORMAT.schema as any;
+        expect(schema).toMatchObject({type: 'object', additionalProperties: false, required: ['score', 'issues', 'summary', 'questions']});
+        expect(schema.properties.issues.items).toMatchObject({additionalProperties: false, required: ['line', 'endLine', 'severity', 'category', 'message']});
+        expect(schema.properties.issues.items.properties.line).toEqual({anyOf: [{type: 'integer'}, {type: 'null'}]});
+        expect(schema.properties.summary.additionalProperties).toBe(false);
+        expect(schema.properties.questions.items.properties.lines).toEqual({type: 'array', items: {type: 'integer'}});
+    });
+});
 
 describe('reviewWithClaude request', () => {
-    it('sends the review request with effort, structured output, caching and no thinking or temperature', async () => {
-        const {client, stream} = fake(() => message());
-        await reviewWithClaude(snap, ctx, options, client);
-        const parameters = stream.mock.calls[0][0];
-        expect(parameters).toEqual({
+    it('streams one POST to /v1/messages with the key, version, browser and fallback headers and no cookies', async () => {
+        const {transport, fetch} = fakeFetch(streamed(reply()));
+        await reviewWithClaude(snap, ctx, options, transport);
+        const {url, init, headers} = sent(fetch);
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(url).toBe('https://api.anthropic.com/v1/messages');
+        expect(init).toMatchObject({method: 'POST', credentials: 'omit'});
+        expect(headers).toEqual({
+            accept: 'text/event-stream',
+            'content-type': 'application/json',
+            'x-api-key': 'sk-ant-test',
+            'anthropic-version': ANTHROPIC_VERSION,
+            'anthropic-dangerous-direct-browser-access': 'true',
+            'anthropic-beta': 'server-side-fallback-2026-07-01',
+        });
+    });
+
+    it('sends effort, structured output, caching and fallbacks, and no thinking or temperature', async () => {
+        const {transport, fetch} = fakeFetch(streamed(reply()));
+        await reviewWithClaude(snap, ctx, options, transport);
+        const {body} = sent(fetch);
+        expect(body).toEqual({
             model: 'claude-opus-5-5',
             system: systemPrompt(LEGACY_SCALE),
             messages: [{role: 'user', content: buildUserMessage(snap, ctx)}],
             max_tokens: 16_000,
-            output_config: {effort: 'medium', format: plainFormat()},
+            stream: true,
+            output_config: {effort: 'medium', format: structuredClone(REVIEW_OUTPUT_FORMAT)},
             cache_control: {type: 'ephemeral'},
-            betas: ['server-side-fallback-2026-07-01'],
             fallbacks: 'default',
         });
-        expect(parameters).not.toHaveProperty('thinking');
-        expect(parameters).not.toHaveProperty('temperature');
+        expect(body).not.toHaveProperty('thinking');
+        expect(body).not.toHaveProperty('temperature');
+        expect(body).not.toHaveProperty('betas');
     });
 
     it('sends the chosen reasoning effort', async () => {
-        const {client, stream} = fake(() => message());
-        await reviewWithClaude(snap, ctx, {...options, reasoningEffort: 'low'}, client);
-        expect(stream.mock.calls[0][0].output_config.effort).toBe('low');
+        const {transport, fetch} = fakeFetch(streamed(reply()));
+        await reviewWithClaude(snap, ctx, {...options, reasoningEffort: 'low'}, transport);
+        expect(sent(fetch).body.output_config.effort).toBe('low');
     });
 
     it.each(['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-opus-5', 'claude-fable-5-2', 'claude-fable-5-1'])('asks for server-side fallbacks on %s', async model => {
-        const {client, stream} = fake(() => message());
-        await reviewWithClaude(snap, ctx, {...options, model}, client);
-        expect(stream.mock.calls[0][0]).toMatchObject({betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default'});
+        const {transport, fetch} = fakeFetch(streamed(reply()));
+        await reviewWithClaude(snap, ctx, {...options, model}, transport);
+        expect(sent(fetch).body.fallbacks).toBe('default');
+        expect(sent(fetch).headers['anthropic-beta']).toBe('server-side-fallback-2026-07-01');
     });
 
     it('sends no fallbacks for claude-haiku-5-5', async () => {
-        const {client, stream} = fake(() => message());
-        await reviewWithClaude(snap, ctx, {...options, model: 'claude-haiku-5-5'}, client);
-        const parameters = stream.mock.calls[0][0];
-        expect(parameters).not.toHaveProperty('betas');
-        expect(parameters).not.toHaveProperty('fallbacks');
+        const {transport, fetch} = fakeFetch(streamed(reply()));
+        await reviewWithClaude(snap, ctx, {...options, model: 'claude-haiku-5-5'}, transport);
+        expect(sent(fetch).body).not.toHaveProperty('fallbacks');
+        expect(sent(fetch).headers).not.toHaveProperty('anthropic-beta');
+    });
+
+    it('uses only the origin, so a base URL ending in /v1 does not request /v1/v1/messages', async () => {
+        const {transport, fetch} = fakeFetch(streamed(reply()));
+        await reviewWithClaude(snap, ctx, {...options, baseUrl: 'https://api.anthropic.com/v1'}, transport);
+        expect(sent(fetch).url).toBe('https://api.anthropic.com/v1/messages');
     });
 });
 
 describe('reviewWithClaude phases', () => {
     it('maps stream events to phases, sending first and checking last', async () => {
         const phases: string[] = [];
-        const events = [
-            {type: 'message_start', message: {}},
-            {type: 'content_block_start', index: 0, content_block: {type: 'thinking', thinking: '', signature: ''}},
-            {type: 'content_block_stop', index: 0},
-            {type: 'content_block_start', index: 1, content_block: {type: 'text', text: ''}},
-            {type: 'content_block_delta', index: 1, delta: {type: 'text_delta', text: '{'}},
-            {type: 'content_block_stop', index: 1},
-            {type: 'message_delta', delta: {stop_reason: 'end_turn'}},
-            {type: 'message_stop'},
-        ];
-        const {client} = fake(() => message(), events);
+        const {transport} = fakeFetch(streamed(reply()));
         await reviewWithClaude(snap, ctx, {
             ...options, onPhase(p) {
                 phases.push(p);
             },
-        }, client);
-        expect(phases).toEqual(['sending', 'started', 'thinking', 'writing', 'checking']);
+        }, transport);
+        expect(phases.filter((p, i) => p !== phases[i - 1])).toEqual(['sending', 'started', 'thinking', 'writing', 'checking']);
     });
 });
 
 describe('reviewWithClaude result', () => {
-    it('builds a review from the final text: score normalized, lines clamped, servedBy and usage', async () => {
-        const {client} = fake(() => message());
-        const r = await reviewWithClaude(snap, ctx, options, client) as Review;
+    it('builds a review from the streamed text: score normalized, lines clamped, servedBy and usage', async () => {
+        const {transport} = fakeFetch(streamed(reply()));
+        const r = await reviewWithClaude(snap, ctx, options, transport) as Review;
         expect(r.score).toBe(4.5);
         expect(r.summary).toEqual(parsed.summary);
         expect(r.issues.map(i => [i.line, i.endLine])).toEqual([[2, 2]]);
@@ -161,156 +253,199 @@ describe('reviewWithClaude result', () => {
 
     it('normalizes the score on the configured scale, stamps that scale and sends its rubric', async () => {
         const scale = {min: 0, max: 100};
-        const {client, stream} = fake(() => message({content: [{type: 'text', text: JSON.stringify({...parsed, score: 73.4})}]}));
-        const r = await reviewWithClaude(snap, ctx, {...options, scale}, client) as Review;
+        const {transport, fetch} = fakeFetch(textReply({...parsed, score: 73.4}));
+        const r = await reviewWithClaude(snap, ctx, {...options, scale}, transport) as Review;
         expect([r.score, r.scale]).toEqual([73, scale]);
-        expect(stream.mock.calls[0][0].system).toBe(systemPrompt(scale));
+        expect(sent(fetch).body.system).toBe(systemPrompt(scale));
     });
 
     it('treats missing cache counts as zero', async () => {
-        const {client} = fake(() => message({
-            usage: {
-                input_tokens: 10, cache_read_input_tokens: null, cache_creation_input_tokens: null, output_tokens: 3,
-            },
-        }));
-        const r = await reviewWithClaude(snap, ctx, options, client) as Review;
+        const {transport} = fakeFetch(streamed(reply({usage: {input_tokens: 10, cache_read_input_tokens: null, cache_creation_input_tokens: null}, outputTokens: 3})));
+        const r = await reviewWithClaude(snap, ctx, options, transport) as Review;
         expect(r.usage).toEqual({
             input: 10, cached: 0, output: 3, reasoning: 0,
         });
     });
 
-    it('reads only the text after the last fallback block', async () => {
-        const {client} = fake(() => message({
-            content: [
+    it('reads only the text after the last fallback block, served by the fallback model', async () => {
+        const {transport} = fakeFetch(streamed(reply({
+            blocks: [
                 {type: 'text', text: '{"score": 2, "iss'},
                 {type: 'fallback', from: {model: 'claude-opus-5-5'}, to: {model: 'claude-opus-5'}},
-                {type: 'text', text: JSON.stringify(parsed)},
+                {type: 'text', text: parsedText},
             ],
-            model: 'claude-opus-5',
-        }));
-        const r = await reviewWithClaude(snap, ctx, options, client) as Review;
+            model: 'claude-opus-5-5',
+        })));
+        const r = await reviewWithClaude(snap, ctx, options, transport) as Review;
         expect(r.score).toBe(4.5);
         expect(r.servedBy).toBe('claude-opus-5');
     });
 });
 
 describe('reviewWithClaude failures', () => {
-    it('refusal', async () => {
-        const {client} = fake(() => message({
-            stop_reason: 'refusal', stop_details: {type: 'refusal', category: 'cyber', explanation: 'Declined.'}, content: [],
-        }));
-        expect(await reviewWithClaude(snap, ctx, options, client)).toMatchObject({kind: 'refusal'});
+    it('refusal, with the explanation', async () => {
+        const {transport} = fakeFetch(streamed(reply({blocks: [], stopReason: 'refusal', stopDetails: {type: 'refusal', category: 'cyber', explanation: 'Declined.'}})));
+        expect(await reviewWithClaude(snap, ctx, options, transport)).toEqual({kind: 'refusal', message: 'Declined.'});
     });
 
     it('incomplete when cut off at max_tokens', async () => {
-        const {client} = fake(() => message({stop_reason: 'max_tokens', content: [{type: 'text', text: '{"score": 4'}]}));
-        expect(await reviewWithClaude(snap, ctx, options, client)).toMatchObject({kind: 'incomplete'});
+        const {transport} = fakeFetch(streamed(reply({blocks: [{type: 'text', text: '{"score": 4'}], stopReason: 'max_tokens'})));
+        expect(await reviewWithClaude(snap, ctx, options, transport)).toMatchObject({kind: 'incomplete'});
     });
 
     it('bad-output when the text is not JSON', async () => {
-        const {client} = fake(() => message({content: [{type: 'text', text: 'Here is my review'}]}));
-        expect(await reviewWithClaude(snap, ctx, options, client)).toMatchObject({kind: 'bad-output'});
+        const {transport} = fakeFetch(streamed(reply({blocks: [{type: 'text', text: 'Here is my review'}]})));
+        expect(await reviewWithClaude(snap, ctx, options, transport)).toMatchObject({kind: 'bad-output'});
     });
 
     it('bad-output when the JSON does not match the schema', async () => {
-        const {client} = fake(() => message({content: [{type: 'text', text: JSON.stringify({score: 4})}]}));
-        expect(await reviewWithClaude(snap, ctx, options, client)).toMatchObject({kind: 'bad-output'});
+        const {transport} = fakeFetch(textReply({score: 4}));
+        expect(await reviewWithClaude(snap, ctx, options, transport)).toMatchObject({kind: 'bad-output'});
     });
 
     it('bad-output for a degenerate review', async () => {
         const junk = {...parsed, summary: {...parsed.summary, overall: '...'}};
-        const {client} = fake(() => message({content: [{type: 'text', text: JSON.stringify(junk)}]}));
-        const r = await reviewWithClaude(snap, ctx, options, client);
+        const {transport} = fakeFetch(textReply(junk));
+        const r = await reviewWithClaude(snap, ctx, options, transport);
         expect(isError(r) && r.kind).toBe('bad-output');
+    });
+
+    it('network when the stream reports an error midway, without retrying', async () => {
+        const events = reply().slice(0, 4);
+        events.push({type: 'error', error: {type: 'overloaded_error', message: 'Overloaded'}});
+        const {transport, fetch} = fakeFetch(streamed(events));
+        expect(await reviewWithClaude(snap, ctx, options, transport)).toEqual({kind: 'network', message: 'Overloaded'});
+        expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('network when the stream ends before message_stop', async () => {
+        const {transport} = fakeFetch(streamed(reply().slice(0, 5)));
+        expect(await reviewWithClaude(snap, ctx, options, transport)).toMatchObject({kind: 'network'});
     });
 });
 
 describe('reviewWithClaude errors', () => {
-    const failing = (error: unknown) => fake(() => {
-        throw error;
-    }).client;
-    const headers = new Headers();
-
     it.each([
-        ['auth', new Anthropic.AuthenticationError(401, {}, 'invalid x-api-key', headers)],
-        ['rate-limit', new Anthropic.RateLimitError(429, {}, 'slow down', headers)],
-        ['network', new Anthropic.APIConnectionError({message: 'Connection error.'})],
-        ['bad-model', new Anthropic.NotFoundError(404, {}, 'model: claude-nope', headers)],
-        ['network', new Anthropic.BadRequestError(400, {}, 'bad request', headers)],
-        ['network', new Anthropic.InternalServerError(500, {}, 'overloaded', headers)],
-    ])('maps to %s', async (kind, error) => {
-        expect(await reviewWithClaude(snap, ctx, options, failing(error))).toMatchObject({kind});
+        ['auth', 401, 'authentication_error', 'invalid x-api-key'],
+        ['bad-model', 404, 'not_found_error', 'model: claude-nope'],
+        ['network', 400, 'invalid_request_error', 'bad request'],
+        ['network', 403, 'permission_error', 'no access'],
+    ])('maps to %s on a %i, without retrying', async (kind, status, type, message) => {
+        const {transport, fetch} = fakeFetch(failure(status, type, message));
+        const r = await reviewWithClaude(snap, ctx, options, transport) as ReviewError;
+        expect(r.kind).toBe(kind);
+        expect(r.message).toContain(`${status} ${message}`);
+        expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('rate-limit after the retries run out on 429', async () => {
+        const {transport, fetch, sleep} = fakeFetch(() => failure(429, 'rate_limit_error', 'slow down', {'retry-after': '2'}));
+        expect(await reviewWithClaude(snap, ctx, options, transport)).toEqual({kind: 'rate-limit', message: '429 slow down'});
+        expect(fetch).toHaveBeenCalledTimes(3);
+        expect(sleep.mock.calls.map(c => c[0])).toEqual([2000, 2000]);
+    });
+
+    it('recovers when a retry succeeds after an overload', async () => {
+        const {transport, fetch} = fakeFetch(failure(529, 'overloaded_error', 'Overloaded'), streamed(reply()));
+        const r = await reviewWithClaude(snap, ctx, options, transport);
+        expect(isError(r)).toBe(false);
+        expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('network after a dropped connection on every try', async () => {
+        const {transport, fetch} = fakeFetch(new TypeError('Failed to fetch'));
+        expect(await reviewWithClaude(snap, ctx, options, transport)).toEqual({kind: 'network', message: 'Connection error: Failed to fetch'});
+        expect(fetch).toHaveBeenCalledTimes(3);
+    });
+
+    it('does not wait when the server asks for longer than 10 s', async () => {
+        const {transport, fetch, sleep} = fakeFetch(() => failure(429, 'rate_limit_error', 'slow down', {'retry-after': '60'}));
+        expect(await reviewWithClaude(snap, ctx, options, transport)).toMatchObject({kind: 'rate-limit'});
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(sleep).not.toHaveBeenCalled();
+    });
+
+    it('obeys x-should-retry', async () => {
+        const noRetry = fakeFetch(() => failure(500, 'api_error', 'boom', {'x-should-retry': 'false'}));
+        await reviewWithClaude(snap, ctx, options, noRetry.transport);
+        expect(noRetry.fetch).toHaveBeenCalledTimes(1);
+        const retry = fakeFetch(failure(400, 'invalid_request_error', 'try again', {'x-should-retry': 'true'}), streamed(reply()));
+        await reviewWithClaude(snap, ctx, options, retry.transport);
+        expect(retry.fetch).toHaveBeenCalledTimes(2);
     });
 
     it('never surfaces an HTML error page', async () => {
         const page = '<!DOCTYPE html><html><body>{"sessionToken":"ses_SECRET"}</body></html>';
-        const r = await reviewWithClaude(snap, ctx, options, failing(new Anthropic.InternalServerError(502, undefined, page, headers))) as ReviewError;
+        const {transport} = fakeFetch(() => new Response(page, {status: 502}));
+        const r = await reviewWithClaude(snap, ctx, options, transport) as ReviewError;
         expect(r.message).toBe('502 The provider returned a web page instead of an API response.');
     });
 });
 
-describe('checkKeyWithClaude', () => {
-    const models = (retrieve: any) => ({models: {retrieve}}) as unknown as Anthropic;
+describe('retryDelay', () => {
+    it('prefers retry-after-ms, then retry-after, else backs off from 0.5 s', () => {
+        expect(retryDelay(new Headers({'retry-after-ms': '250', 'retry-after': '3'}), 0)).toBe(250);
+        expect(retryDelay(new Headers({'retry-after': '3'}), 0)).toBe(3000);
+        const first = retryDelay(undefined, 0)!;
+        const second = retryDelay(undefined, 1)!;
+        expect(first).toBeGreaterThan(375);
+        expect(first).toBeLessThanOrEqual(500);
+        expect(second).toBeGreaterThan(750);
+        expect(second).toBeLessThanOrEqual(1000);
+    });
+});
 
-    it('ok when the model can be retrieved', async () => {
-        const retrieve = vi.fn().mockResolvedValue({id: 'claude-opus-5-5'});
-        expect(await checkKeyWithClaude(options, models(retrieve))).toBeNull();
-        expect(retrieve).toHaveBeenCalledWith('claude-opus-5-5');
+describe('readMessageStream', () => {
+    it('accumulates text and thinking deltas across arbitrary chunk boundaries, and CRLF line endings', async () => {
+        const events = reply({blocks: [{type: 'text', text: 'hello world'}]});
+        events.splice(2, 0, {type: 'content_block_start', index: 9, content_block: {type: 'thinking', thinking: ''}}, {
+            type: 'content_block_delta', index: 9, delta: {type: 'thinking_delta', thinking: 'hm'},
+        });
+        for (const size of [1, 3, 64]) {
+            // eslint-disable-next-line no-await-in-loop -- one case per chunk size
+            const message = await readMessageStream(chunked(sse(events).replaceAll('\n', '\r\n'), size));
+            expect(message.content[0].text).toBe('hello world');
+            expect(message.content[9].thinking).toBe('hm');
+            expect(message.stop_reason).toBe('end_turn');
+        }
+    });
+});
+
+describe('checkKeyWithClaude', () => {
+    it('ok when the model can be retrieved, with a GET to /v1/models/{id}', async () => {
+        const {transport, fetch} = fakeFetch(Response.json({id: 'claude-opus-5-5'}));
+        expect(await checkKeyWithClaude({...options, baseUrl: 'https://api.anthropic.com/v1/'}, transport)).toBeNull();
+        const {url, init, headers} = sent(fetch);
+        expect(url).toBe('https://api.anthropic.com/v1/models/claude-opus-5-5');
+        expect(init).toMatchObject({method: 'GET', credentials: 'omit'});
+        expect(headers['x-api-key']).toBe('sk-ant-test');
+        expect(init.body).toBeUndefined();
     });
 
     it('bad-model on a 404', async () => {
-        expect(await checkKeyWithClaude(options, models(async () => {
-            throw new Anthropic.NotFoundError(404, {}, 'not found', new Headers());
-        }))).toMatchObject({kind: 'bad-model'});
+        const {transport} = fakeFetch(failure(404, 'not_found_error', 'not found'));
+        expect(await checkKeyWithClaude(options, transport)).toMatchObject({kind: 'bad-model'});
     });
 
     it('auth on a bad key', async () => {
-        expect(await checkKeyWithClaude(options, models(async () => {
-            throw new Anthropic.AuthenticationError(401, {}, 'invalid x-api-key', new Headers());
-        }))).toMatchObject({kind: 'auth'});
+        const {transport} = fakeFetch(failure(401, 'authentication_error', 'invalid x-api-key'));
+        expect(await checkKeyWithClaude(options, transport)).toMatchObject({kind: 'auth'});
     });
 });
 
 describe('listClaudeModels', () => {
-    it('returns the sorted ids', async () => {
-        async function * list() {
-            yield {id: 'claude-sonnet-5-5'};
-            yield {id: 'claude-haiku-5-5'};
-            yield {id: 'claude-opus-5-5'};
-        }
-
-        const client = {models: {list}} as unknown as Anthropic;
-        expect(await listClaudeModels(options, client)).toEqual({models: ['claude-haiku-5-5', 'claude-opus-5-5', 'claude-sonnet-5-5']});
+    it('returns the sorted ids from every page', async () => {
+        const {transport, fetch} = fakeFetch(
+            Response.json({data: [{id: 'claude-sonnet-5-5'}, {id: 'claude-haiku-5-5'}], has_more: true, last_id: 'claude-haiku-5-5'}),
+            Response.json({data: [{id: 'claude-opus-5-5'}], has_more: false, last_id: 'claude-opus-5-5'}),
+        );
+        expect(await listClaudeModels(options, transport)).toEqual({models: ['claude-haiku-5-5', 'claude-opus-5-5', 'claude-sonnet-5-5']});
+        expect(sent(fetch, 0).url).toBe('https://api.anthropic.com/v1/models?limit=1000');
+        expect(sent(fetch, 1).url).toBe('https://api.anthropic.com/v1/models?limit=1000&after_id=claude-haiku-5-5');
     });
 
     it('maps list failures', async () => {
-        const client = {
-            models: {
-                list() {
-                    throw new Anthropic.AuthenticationError(401, {}, 'invalid x-api-key', new Headers());
-                },
-            },
-        } as unknown as Anthropic;
-        expect(await listClaudeModels(options, client)).toMatchObject({kind: 'auth'});
-    });
-});
-
-describe('Anthropic base URL', () => {
-    it('uses only the origin, so a base URL ending in /v1 does not request /v1/v1/messages', async () => {
-        const urls: string[] = [];
-        const orig = fetch;
-        globalThis.fetch = (async (u: any) => {
-            urls.push(String(u instanceof Request ? u.url : u));
-            return new Response('{}', {status: 400});
-        }) as any;
-        try {
-            await reviewWithClaude(snap, ctx, {...options, baseUrl: 'https://api.anthropic.com/v1'});
-            await checkKeyWithClaude({...options, baseUrl: 'https://api.anthropic.com/v1/'});
-        } finally {
-            globalThis.fetch = orig;
-        }
-
-        expect(urls[0]).toMatch(/^https:\/\/api\.anthropic\.com\/v1\/messages/u);
-        expect(urls[1]).toBe('https://api.anthropic.com/v1/models/claude-opus-5-5');
+        const {transport} = fakeFetch(failure(401, 'authentication_error', 'invalid x-api-key'));
+        expect(await listClaudeModels(options, transport)).toMatchObject({kind: 'auth'});
     });
 });
