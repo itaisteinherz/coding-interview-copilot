@@ -20,7 +20,12 @@ import {
     buildReview,
     safeMessage,
 } from './output.js';
-import {buildUserMessage, systemPrompt, type ReviewContext} from './prompt.js';
+import {
+    buildUserMessage,
+    buildUserParts,
+    systemPrompt,
+    type ReviewContext,
+} from './prompt.js';
 import {REVIEW_FORMAT} from './schema.js';
 
 export type {ReviewError} from './output.js';
@@ -135,6 +140,55 @@ function openAiCacheKey(o: {baseUrl: string; cacheKey?: string}): string | undef
     return o.cacheKey !== undefined && o.cacheKey !== '' && originOf(o.baseUrl) === 'https://api.openai.com' ? o.cacheKey : undefined;
 }
 
+/**
+True for OpenAI's GPT-5.6 and later: they cache a prompt only up to a marked breakpoint, and never cache top-level
+`instructions`. Earlier models cache on their own and reject `prompt_cache_options` with a 400.
+*/
+export function hasCacheBreakpoints(o: {baseUrl: string; model: string}): boolean {
+    const version = /^gpt-(?<major>\d+)(?:\.(?<minor>\d+))?(?:-|$)/u.exec(o.model)?.groups;
+    if (!version || originOf(o.baseUrl) !== 'https://api.openai.com') {
+        return false;
+    }
+
+    const major = Number(version.major);
+    return major > 5 || (major === 5 && Number(version.minor ?? 0) >= 6);
+}
+
+/**
+The prompt fields of a Responses request. With breakpoints, the instructions move into a developer message and one
+explicit breakpoint ends the part of the prompt that is the same for every review of a pad, so later reviews read
+it from the cache. Otherwise: top-level instructions and one input string, as every OpenAI-compatible provider takes.
+*/
+function promptFields(s: Snapshot, ctx: ReviewContext, scale: ScoreScale, hasBreakpoints: boolean) {
+    if (!hasBreakpoints) {
+        return {instructions: systemPrompt(scale), input: buildUserMessage(s, ctx)};
+    }
+
+    const {pad, review} = buildUserParts(s, ctx);
+    /* eslint-disable @typescript-eslint/naming-convention -- OpenAI Responses API field names */
+    return {
+        prompt_cache_options: {mode: 'explicit' as const},
+        input: [
+            {role: 'developer' as const, content: [{type: 'input_text' as const, text: systemPrompt(scale)}]},
+            {
+                role: 'user' as const,
+                content: [
+                    {type: 'input_text' as const, text: `${pad}\n`, prompt_cache_breakpoint: {mode: 'explicit' as const}},
+                    {type: 'input_text' as const, text: review},
+                ],
+            },
+        ],
+    };
+    /* eslint-enable @typescript-eslint/naming-convention */
+}
+
+/**
+A 400 naming one of the prompt-cache fields: the model does not take them after all.
+*/
+function isCacheFieldRejected(error: unknown): boolean {
+    return error instanceof OpenAI.BadRequestError && `${error.param ?? ''} ${error.message}`.includes('prompt_cache');
+}
+
 const NOT_FOUND_RETRY_MS = 500;
 
 /**
@@ -174,11 +228,10 @@ export async function reviewCode(
     // and a reasoning model can think that long before the first byte of a non-streamed reply.
         options.onPhase?.('sending');
         const cacheKey = openAiCacheKey(options);
-        const request = async () => {
+        const request = async (hasBreakpoints = hasCacheBreakpoints(options)) => {
             const stream = c.responses.stream({
                 model: options.model,
-                instructions: systemPrompt(options.scale),
-                input: buildUserMessage(s, ctx),
+                ...promptFields(s, ctx, options.scale, hasBreakpoints),
                 text: {format: REVIEW_FORMAT},
                 reasoning: {effort: options.reasoningEffort},
                 // Valid reviews use under 1k tokens; the cap bounds a runaway (it then ends as 'incomplete').
@@ -199,6 +252,11 @@ export async function reviewCode(
         };
 
         response = await request().catch(async (error: unknown) => {
+            // A model that turned out not to take cache breakpoints: once more without them.
+            if (isCacheFieldRejected(error) && hasCacheBreakpoints(options)) {
+                return request(false);
+            }
+
             if (!isTransientNotFound(error)) {
                 throw error;
             }

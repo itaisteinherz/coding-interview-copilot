@@ -86,7 +86,12 @@ function packBlocks(pack: Pack | null): string[] {
     return blocks.filter(([, body]) => body !== '').map(([tag, body]) => `<${tag}>\n${esc(body)}\n</${tag}>`);
 }
 
-export function buildUserMessage(s: Snapshot, ctx: ReviewContext): string {
+/**
+The user message in two parts, for prompt caching: `pad` is the same for every review of a pad (problem, pack, language)
+and `review` changes with each one (the code, the questions already suggested). Joined by a newline they are
+buildUserMessage's text.
+*/
+export function buildUserParts(s: Snapshot, ctx: ReviewContext): {pad: string; review: string} {
     const problem = ctx.problem.trim() === '' ? 'Not provided' : esc(ctx.problem.trim());
     const suggested = ctx.previousQuestions.map(q => esc(q)).join('\n');
     const lines = s.code.split('\n');
@@ -95,11 +100,20 @@ export function buildUserMessage(s: Snapshot, ctx: ReviewContext): string {
         .join('\n');
     // Without the count, GLM-5.3 often put the last line one past the end (so it could not be highlighted).
     const count = `The candidate's code has ${lines.length} ${lines.length === 1 ? 'line' : 'lines'}, numbered 1 to ${lines.length}; each line starts with its number and "| ".`;
-    return [
-        `<problem>\n${problem}\n</problem>`,
-        ...packBlocks(ctx.pack),
-        `<language>${esc(s.language)}</language>`,
-        `${count}\n<candidate_code>\n${code}\n</candidate_code>`,
-        `<already_suggested>\n${suggested}\n</already_suggested>`,
-    ].join('\n');
+    return {
+        pad: [
+            `<problem>\n${problem}\n</problem>`,
+            ...packBlocks(ctx.pack),
+            `<language>${esc(s.language)}</language>`,
+        ].join('\n'),
+        review: [
+            `${count}\n<candidate_code>\n${code}\n</candidate_code>`,
+            `<already_suggested>\n${suggested}\n</already_suggested>`,
+        ].join('\n'),
+    };
+}
+
+export function buildUserMessage(s: Snapshot, ctx: ReviewContext): string {
+    const {pad, review} = buildUserParts(s, ctx);
+    return `${pad}\n${review}`;
 }

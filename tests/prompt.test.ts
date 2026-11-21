@@ -1,6 +1,11 @@
 import {createHash} from 'node:crypto';
 import {describe, expect, it} from 'vitest';
-import {buildUserMessage, scoreRubric, systemPrompt} from '../src/review/prompt.js';
+import {
+    buildUserMessage,
+    buildUserParts,
+    scoreRubric,
+    systemPrompt,
+} from '../src/review/prompt.js';
 import type {Pack} from '../src/shared/pack.js';
 import {DEFAULT_SCALE, LEGACY_SCALE} from '../src/shared/score.js';
 
@@ -8,6 +13,24 @@ const SYSTEM_PROMPT = systemPrompt(DEFAULT_SCALE);
 
 const snap = (code: string) => ({
     code, language: 'python', versionId: 1, capturedAt: 0,
+});
+
+describe('buildUserParts', () => {
+    it('splits where the code starts: the pad\'s part first, and joined by a newline they are the whole message', () => {
+        const context = {problem: 'P', previousQuestions: ['q'], pack: null};
+        const {pad, review} = buildUserParts(snap('a\nb'), context);
+        expect(pad).toBe('<problem>\nP\n</problem>\n<language>python</language>');
+        expect(review.startsWith('The candidate\'s code has 2 lines')).toBe(true);
+        expect(review).toContain('<already_suggested>\nq\n</already_suggested>');
+        expect(`${pad}\n${review}`).toBe(buildUserMessage(snap('a\nb'), context));
+    });
+
+    it('keeps the pad\'s part the same when the code or the suggested questions change', () => {
+        const a = buildUserParts(snap('a'), {problem: 'P', previousQuestions: [], pack: null});
+        const b = buildUserParts(snap('a\nchanged'), {problem: 'P', previousQuestions: ['new'], pack: null});
+        expect(a.pad).toBe(b.pad);
+        expect(a.review).not.toBe(b.review);
+    });
 });
 
 describe('buildUserMessage', () => {

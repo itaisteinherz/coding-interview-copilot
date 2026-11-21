@@ -13,7 +13,7 @@ import {
     retryDelay,
     reviewWithClaude,
 } from '../src/review/anthropic.js';
-import {buildUserMessage, systemPrompt} from '../src/review/prompt.js';
+import {buildUserParts, systemPrompt} from '../src/review/prompt.js';
 import {LEGACY_SCALE} from '../src/shared/score.js';
 import type {Review} from '../src/shared/types.js';
 import type {ReviewError} from '../src/review/output.js';
@@ -138,6 +138,11 @@ const sent = (fetch: ReturnType<typeof fakeFetch>['fetch'], call = 0) => {
 };
 
 const isError = (r: Review | ReviewError): r is ReviewError => 'kind' in r;
+const userContent = () => {
+    const {pad, review} = buildUserParts(snap, ctx);
+    return [{type: 'text', text: `${pad}\n`, cache_control: {type: 'ephemeral'}}, {type: 'text', text: review}];
+};
+
 /**
 A reply whose only block is this text, JSON-encoded unless it is already a string.
 */
@@ -183,7 +188,7 @@ describe('reviewWithClaude request', () => {
         expect(body).toEqual({
             model: 'claude-opus-5-5',
             system: [{type: 'text', text: systemPrompt(LEGACY_SCALE), cache_control: {type: 'ephemeral'}}],
-            messages: [{role: 'user', content: buildUserMessage(snap, ctx)}],
+            messages: [{role: 'user', content: userContent()}],
             max_tokens: 16_000,
             stream: true,
             output_config: {effort: 'medium', format: structuredClone(REVIEW_OUTPUT_FORMAT)},
@@ -194,13 +199,19 @@ describe('reviewWithClaude request', () => {
         expect(body).not.toHaveProperty('betas');
     });
 
-    it('marks only the system prompt for caching, so the changing code does not get a cache write', async () => {
+    it('marks the system prompt and the pad\'s part of the message for caching, not the code', async () => {
         const {transport, fetch} = fakeFetch(streamed(reply()));
         await reviewWithClaude(snap, ctx, options, transport);
         const {body} = sent(fetch);
         expect(body).not.toHaveProperty('cache_control');
         expect(body.system).toEqual([{type: 'text', text: systemPrompt(LEGACY_SCALE), cache_control: {type: 'ephemeral'}}]);
-        expect(JSON.stringify(body.messages)).not.toContain('cache_control');
+        const {pad, review} = buildUserParts(snap, ctx);
+        expect(body.messages[0].content).toEqual([
+            {type: 'text', text: `${pad}\n`, cache_control: {type: 'ephemeral'}},
+            {type: 'text', text: review},
+        ]);
+        expect(review).toContain('<candidate_code>');
+        expect(pad).not.toContain('<candidate_code>');
     });
 
     it('sends the chosen reasoning effort', async () => {
