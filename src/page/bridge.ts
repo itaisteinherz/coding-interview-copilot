@@ -357,6 +357,8 @@ export function startBridge(
         } else if (monaco) {
             attach();
         } else if (!code) {
+            // Known limit: once a CodeMirror editor is found, polling stops, so a window.monaco that loads later is
+            // not picked up.
             const editor = findCodeMirror(win.document);
             if (editor) {
                 connectCode(editor);

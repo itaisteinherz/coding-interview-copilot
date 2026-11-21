@@ -65,6 +65,8 @@ type Cm6Host = {cmTile?: {view?: unknown}; cmView?: {rootView?: {view?: unknown}
 The first CodeMirror 6 view (from `.cm-content`: `cmTile.view` since 6.39, else `cmView.rootView.view`
 or `cmView.view`), else the first CodeMirror 5 instance (`.CodeMirror` element's `CodeMirror`), else null.
 */
+// Known limit: the first `.cm-content` (or, failing that, `.CodeMirror`) on the page wins, even if it is not the
+// pad's main editor.
 export function findCodeMirror(doc: Document): CodeEditor | null {
     for (const element of doc.querySelectorAll('.cm-content')) {
         const host = element as Cm6Host;
