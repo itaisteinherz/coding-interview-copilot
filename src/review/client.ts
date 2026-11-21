@@ -14,6 +14,7 @@ import type {
 import {checkKeyWithClaude, listClaudeModels, reviewWithClaude} from './anthropic.js';
 import {
     MAX_CODE_CHARS,
+    NO_STRUCTURED_REVIEW,
     type ReviewError,
     buildReview,
     safeMessage,
@@ -229,7 +230,7 @@ export async function reviewCode(
     }
 
     const p = response.output_parsed;
-    return p ? buildReview(s, p, response.model, mapUsage(response.usage)) : {kind: 'bad-output', message: 'The model returned no structured review.'};
+    return p ? buildReview(s, p, response.model, mapUsage(response.usage)) : {kind: 'bad-output', message: NO_STRUCTURED_REVIEW};
 }
 
 /**

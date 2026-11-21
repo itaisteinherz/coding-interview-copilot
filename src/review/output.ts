@@ -18,6 +18,7 @@ export type ReviewError = {
 };
 
 export const MAX_CODE_CHARS = 100_000;
+export const NO_STRUCTURED_REVIEW = 'The model returned no structured review.';
 const MAX_MESSAGE_CHARS = 200;
 
 /**
