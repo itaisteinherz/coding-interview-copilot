@@ -1,5 +1,6 @@
 import type {ComponentChildren} from 'preact';
 import {useLayoutEffect, useRef} from 'preact/hooks';
+import type {Pack} from '../shared/pack.js';
 import type {PanelState} from '../shared/types.js';
 import {lineCount, seconds, shortTime} from './ui.js';
 import {currentEntry, reviewNumber} from './view.js';
@@ -78,16 +79,23 @@ function sessionRows(state: PanelState, count: number): Row[] {
 type SetupTabProps = {
     state: PanelState;
     settings: PanelSettings | null;
+    /**
+    The imported question packs, for the pack select.
+    */
+    packs: Pack[];
     onProblem(text: string): void;
+    onPack(packId: string | null): void;
     onOpenHistory(): void;
     onOpenOptions(): void;
 };
 
 /**
-The Setup tab: the problem statement, the last review's model, timing and tokens, this tab's totals, and the two
+The Setup tab: the question pack and the problem statement, the last review's model, timing and tokens, this tab's totals, and the two
 settings that shape the panel (read-only; they are changed in Options). Model and tokens appear only here.
 */
-export function SetupTab({state, settings, onProblem, onOpenHistory, onOpenOptions}: SetupTabProps) {
+export function SetupTab({
+    state, settings, packs, onProblem, onPack, onOpenHistory, onOpenOptions,
+}: SetupTabProps) {
     const problem = useRef<HTMLTextAreaElement>(null);
     // The worker's text replaces the field's only while the user is not typing in it.
     useLayoutEffect(() => {
@@ -102,6 +110,19 @@ export function SetupTab({state, settings, onProblem, onOpenHistory, onOpenOptio
     return (
         <>
             <div id='problemField' hidden={state.status === 'no-pad' || state.status === 'no-editor'}>
+                <label class='field-label' for='pack'>
+                    Question pack <span class='opt'>{packs.length === 0 ? 'import packs in Options' : 'fills in the problem'}</span>
+                </label>
+                <select
+                    id='pack'
+                    value={state.pack?.id ?? ''}
+                    onChange={event => {
+                        onPack(event.currentTarget.value === '' ? null : event.currentTarget.value);
+                    }}
+                >
+                    <option value=''>None</option>
+                    {packs.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
+                </select>
                 <label class='field-label' for='problem'>
                     Problem statement <span class='opt'>optional, sent with each review</span>
                 </label>

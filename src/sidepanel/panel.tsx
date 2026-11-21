@@ -1,5 +1,6 @@
 import type {ComponentChildren} from 'preact';
 import {useState} from 'preact/hooks';
+import type {Pack} from '../shared/pack.js';
 import type {PanelState} from '../shared/types.js';
 import {AskTab} from './ask.js';
 import {Header} from './header.js';
@@ -13,12 +14,14 @@ export type PanelActions = {
     openOptions(): void;
     openHistory(): void;
     setProblem(text: string): void;
+    setPack(packId: string | null): void;
     ask(question: string, isAsked: boolean): void;
 };
 
 type PanelProps = {
     state: PanelState;
     settings: PanelSettings | null;
+    packs: Pack[];
     jump: Jump;
     actions: PanelActions;
     /**
@@ -30,7 +33,9 @@ type PanelProps = {
 /**
 The whole panel: header and tabs, the three tab panels (only the selected one shows), and the polite live region.
 */
-export function Panel({state, settings, jump, actions, tabKey}: PanelProps) {
+export function Panel({
+    state, settings, packs, jump, actions, tabKey,
+}: PanelProps) {
     const [selected, setSelected] = useState<TabName>(() => {
         try {
             const saved = localStorage.getItem(tabKey);
@@ -64,7 +69,17 @@ export function Panel({state, settings, jump, actions, tabKey}: PanelProps) {
             />
         ),
         ask: <AskTab state={state} jump={jump} onAsk={actions.ask}/>,
-        setup: <SetupTab state={state} settings={settings} onProblem={actions.setProblem} onOpenHistory={actions.openHistory} onOpenOptions={actions.openOptions}/>,
+        setup: (
+            <SetupTab
+                state={state}
+                settings={settings}
+                packs={packs}
+                onProblem={actions.setProblem}
+                onPack={actions.setPack}
+                onOpenHistory={actions.openHistory}
+                onOpenOptions={actions.openOptions}
+            />
+        ),
     };
     return (
         <>

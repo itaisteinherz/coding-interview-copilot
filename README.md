@@ -50,6 +50,8 @@ In the extension's **Options** (the ⚙ in the panel header):
 4. **Review** shows the score, summary and issues. **Ask** has questions to tick off as you ask them. **Setup** shows the model and token use.
 5. Afterwards, open **History** (the clock icon, or click the score) to replay the session or export it.
 
+**Question packs.** A pack is a Markdown file with the problem and, optionally, a reference solution, pitfalls, hints, a scoring rubric and questions. Import packs in **Options**, then pick one on **Setup**: it fills in the problem, guides the review, and adds its hints and questions to **Ask**. See [`docs/question-pack-example.md`](docs/question-pack-example.md).
+
 ## Development
 
 ```sh

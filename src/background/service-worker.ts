@@ -6,6 +6,8 @@ import {
     type Settings,
 } from '../settings.js';
 import {reviewCode} from '../review/client.js';
+import {getPacks} from '../packs.js';
+import type {Pack} from '../shared/pack.js';
 import type {
     PanelToWorker,
     RelayMessage,
@@ -39,6 +41,8 @@ export type Deps = {
     clearTimeout?: (h: unknown) => void;
     loadPad?: (padUrl: string) => Promise<PadRecord | undefined>;
     savePad?: (padUrl: string, rec: PadRecord) => Promise<void>;
+    // The imported question packs (src/packs.ts), read at review time and on subscribe.
+    getPacks?: () => Promise<Pack[]>;
     // MV3 kills the worker after ~30 s idle: per-tab state is mirrored to storage and restored lazily.
     loadTab?: (tabId: number) => Promise<PersistedTab | undefined>;
     saveTab?: (tabId: number, rec: PersistedTab) => Promise<void>;
@@ -59,6 +63,15 @@ export function createBackground(deps: Deps) {
     const lastStart = new Map<number, number>(); // Last review start per tab (auto or manual), for the spacing
     const failedCode = new Map<number, string>(); // Code whose last review failed: not retried automatically
     let isAutoOn = false; // Settings.autoAnalyze as last read
+    let packs: Pack[] = []; // The stored packs as last read; a tab's pack id resolves against these
+
+    async function refreshPacks(): Promise<void> {
+        try {
+            packs = await deps.getPacks?.() ?? [];
+        } catch {
+            // Keep the last known packs
+        }
+    }
 
     const removals = new Map<number, number>(); // Bumped on tab removal so in-flight loads don't resurrect the tab
     const loading = new Map<number, Promise<void>>();
@@ -109,7 +122,7 @@ export function createBackground(deps: Deps) {
         return snapshot !== null && snapshot.code.trim() !== '' && !(review && isReviewOf(review, snapshot)) && failedCode.get(tabId) !== snapshot.code;
     }
 
-    const panelState = (tabId: number) => ({...store.state(tabId), autoUpdating: isAutoOwed(tabId)});
+    const panelState = (tabId: number) => ({...store.state(tabId, packs), autoUpdating: isAutoOwed(tabId)});
 
     const push = (tabId: number) => {
         const state = panelState(tabId);
@@ -243,11 +256,14 @@ export function createBackground(deps: Deps) {
         }
 
         lastStart.set(tabId, now());
+        const packId = store.packId(tabId);
         let result;
         try {
-            const s = await deps.getSettings();
+            // Packs are read only now, once the tab shows as analyzing, so no second review can start meanwhile.
+            const [s] = await Promise.all([deps.getSettings(), refreshPacks()]);
             isAutoOn = s.autoAnalyze;
-            result = await deps.reviewCode(begun.snapshot, begun.ctx, {
+            const ctx = {...begun.ctx, pack: packs.find(p => p.id === packId) ?? null};
+            result = await deps.reviewCode(begun.snapshot, ctx, {
                 apiKey: activeApiKey(s),
                 model: s.model,
                 baseUrl: s.baseUrl,
@@ -331,7 +347,17 @@ export function createBackground(deps: Deps) {
         push(tabId);
     }
 
-    // Show the pad's saved problem in the tab. A missing record clears it, except for a pad the tab has only just learned of, where typed text is kept.
+    // The whole pad record, so saving the problem never drops the pack (or the other way round).
+    function savePadRecord(tabId: number): void {
+        const {padUrl, problem} = store.state(tabId);
+        const packId = store.packId(tabId);
+        if (padUrl !== null) {
+            void deps.savePad?.(padUrl, packId === null ? {problem} : {problem, packId})?.catch(noop);
+        }
+    }
+
+    // Show the pad's saved problem and pack in the tab. A missing record clears them, except for a pad the tab has
+    // only just learned of, where what was typed or chosen is kept (and saved if the pad has nothing yet).
     async function loadPadProblem(tabId: number, padUrl: string, shouldKeepTyped: boolean): Promise<void> {
         if (!deps.loadPad) {
             return;
@@ -343,15 +369,30 @@ export function createBackground(deps: Deps) {
                 return;
             } // Closed or moved on while loading
 
-            const saved = record?.problem;
-            if (saved === undefined || saved === '') {
-                if (!shouldKeepTyped) {
-                    store.setProblem(tabId, '');
-                } else if (store.state(tabId).problem !== '') {
-                    void deps.savePad?.(padUrl, {problem: store.state(tabId).problem})?.catch(noop);
-                }
-            } else if (!shouldKeepTyped || store.state(tabId).problem === '') {
+            const saved = record?.problem ?? '';
+            const savedPack = record?.packId ?? null;
+            if (!shouldKeepTyped) {
                 store.setProblem(tabId, saved);
+                store.setPack(tabId, savedPack);
+                return;
+            }
+
+            const hasTyped = store.state(tabId).problem !== '';
+            const hasPack = store.packId(tabId) !== null;
+            if (saved === '' && savedPack === null) {
+                if (hasTyped || hasPack) {
+                    savePadRecord(tabId);
+                }
+
+                return;
+            }
+
+            if (!hasTyped) {
+                store.setProblem(tabId, saved);
+            }
+
+            if (!hasPack) {
+                store.setPack(tabId, savedPack);
             }
         } catch {
             // Best effort: carry on with the problem the tab already has
@@ -373,6 +414,8 @@ export function createBackground(deps: Deps) {
         if (padUrl !== null && store.state(id).problem === '') {
             await loadPadProblem(id, padUrl, true);
         }
+
+        await refreshPacks(); // A pack deleted on the Options page reads as none from here on
 
         try {
             const settings = await deps.getSettings(); // A restarted worker has not read it yet
@@ -417,11 +460,25 @@ export function createBackground(deps: Deps) {
 
     function setProblem(tabId: number, text: string): void {
         store.setProblem(tabId, text);
-        const {padUrl} = store.state(tabId);
-        if (padUrl !== null) {
-            void deps.savePad?.(padUrl, {problem: text})?.catch(noop);
+        savePadRecord(tabId);
+        push(tabId);
+    }
+
+    // Choosing a pack fills in its problem; None keeps the problem as it is.
+    async function setPack(tabId: number, packId: string | null): Promise<void> {
+        if (packId !== null) {
+            await refreshPacks();
+            const pack = packs.find(p => p.id === packId);
+            if (!pack) {
+                return;
+            } // Deleted since the panel listed it
+
+            store.setProblem(tabId, pack.problem);
         }
 
+        store.setPack(tabId, packId);
+        persist(tabId);
+        savePadRecord(tabId);
         push(tabId);
     }
 
@@ -434,6 +491,11 @@ export function createBackground(deps: Deps) {
 
             case 'set-problem': {
                 setProblem(tabId, m.text);
+                break;
+            }
+
+            case 'set-pack': {
+                await setPack(tabId, m.packId);
                 break;
             }
 
@@ -557,6 +619,7 @@ if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
             return items[padKey(padUrl)] as PadRecord | undefined;
         },
         savePad: (padUrl, rec) => chrome.storage.session.set({[padKey(padUrl)]: rec}),
+        getPacks,
         async loadTab(tabId) {
             const items = await chrome.storage.session.get(tabKey(tabId));
             return items[tabKey(tabId)] as PersistedTab | undefined;

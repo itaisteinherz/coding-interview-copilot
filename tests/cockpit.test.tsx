@@ -46,7 +46,7 @@ const review: Review = {
     },
 };
 const base: PanelState = {
-    status: 'ready', snapshot: null, review: null, error: null, stale: false, problem: '', progress: null, totalUsage: null, timeline: [], changes: null, asked: [], padUrl: null,
+    status: 'ready', snapshot: null, review: null, error: null, stale: false, problem: '', progress: null, totalUsage: null, timeline: [], changes: null, asked: [], padUrl: null, pack: null,
 };
 const mk = (p: Partial<PanelState> = {}): PanelState => ({...base, ...p});
 const entry = (seq: number, score: number, reviewedAt: number, durationMs?: number): TimelineEntry => ({
@@ -344,7 +344,9 @@ const mountSetup = (state: PanelState, handlers: SetupHandlers = {}) => mount(s 
     <SetupTab
         state={s}
         settings={handlers.settings ?? null}
+        packs={[]}
         onProblem={handlers.onProblem ?? noop}
+        onPack={noop}
         onOpenHistory={handlers.onOpenHistory ?? noop}
         onOpenOptions={handlers.onOpenOptions ?? noop}
     />

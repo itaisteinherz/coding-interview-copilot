@@ -1,4 +1,5 @@
 import type {ReviewError} from '../review/client.js';
+import type {Pack} from './pack.js';
 import type {ReviewDiff} from './review-diff.js';
 import type {Band} from './score.js';
 
@@ -111,11 +112,16 @@ export type PanelState = {
     The pad's URL as last reported by the tab, to open its session in History.
     */
     padUrl: string | null;
+    /**
+    The question pack selected for this tab's pad; null for none, or one deleted from storage.
+    */
+    pack: Pack | null;
 };
 export type PanelToWorker =
     | {kind: 'subscribe'; tabId: number}
     | {kind: 'analyze'}
     | {kind: 'set-problem'; text: string}
+    | {kind: 'set-pack'; packId: string | null}
     | {kind: 'reveal'; start: number; end: number}
     // Panel row under the pointer or keyboard focus; start null clears. Local highlight only, never a scroll.
     | {kind: 'hover'; start: number; end: number}

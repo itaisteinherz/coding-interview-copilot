@@ -1,4 +1,5 @@
 import type {ReviewContext, ReviewError} from '../review/client.js';
+import type {Pack} from '../shared/pack.js';
 import {
     PHASES,
     type PanelState,
@@ -37,6 +38,10 @@ type Tab = {
     asked: string[];
     padUrl: string | null;
     /**
+    The question pack chosen for this tab's pad; resolved against the stored packs when read.
+    */
+    packId: string | null;
+    /**
     When each in-flight request started, for the review's duration.
     */
     starts: Map<number, number>;
@@ -57,6 +62,7 @@ export type PersistedTab = {
     changes?: ReviewDiff | null;
     asked?: string[];
     padUrl?: string | null;
+    packId?: string | null;
 };
 
 const noUsage = (): Usage => ({
@@ -117,6 +123,7 @@ export class TabStore {
             changes: null,
             asked: [],
             padUrl: null,
+            packId: null,
             starts: new Map(),
         };
     }
@@ -144,6 +151,7 @@ export class TabStore {
             changes: t.changes,
             asked: t.asked,
             padUrl: t.padUrl,
+            packId: t.packId,
         };
     }
 
@@ -173,6 +181,7 @@ export class TabStore {
             changes: rec.changes ?? null,
             asked: Array.isArray(rec.asked) ? rec.asked : [],
             padUrl: rec.padUrl ?? null,
+            packId: rec.packId ?? null,
         });
     }
 
@@ -200,7 +209,7 @@ export class TabStore {
     beginAnalysis(
         tabId: number,
         now = Date.now(),
-    ): {requestId: number; snapshot: Snapshot; ctx: ReviewContext} | {skip: 'empty' | 'no-snapshot'} {
+    ): {requestId: number; snapshot: Snapshot; ctx: Omit<ReviewContext, 'pack'>} | {skip: 'empty' | 'no-snapshot'} {
         const t = this.tab(tabId);
         if (!t.snapshot) {
             return {skip: 'no-snapshot'};
@@ -292,11 +301,22 @@ export class TabStore {
         this.tab(tabId).problem = text;
     }
 
+    setPack(tabId: number, packId: string | null): void {
+        this.tab(tabId).packId = packId;
+    }
+
+    packId(tabId: number): string | null {
+        return this.tabs.get(tabId)?.packId ?? null;
+    }
+
     drop(tabId: number): void {
         this.tabs.delete(tabId);
     }
 
-    state(tabId: number): PanelState {
+    /**
+  `packs` are the stored packs: a pack id that is not among them (deleted) reads as no pack.
+  */
+    state(tabId: number, packs: Pack[] = []): PanelState {
         const t = this.tabs.get(tabId) ?? this.fresh();
         let status: PanelState['status'];
         if (t.noEditor) {
@@ -326,6 +346,7 @@ export class TabStore {
             changes: t.changes,
             asked: [...t.asked],
             padUrl: t.padUrl,
+            pack: packs.find(p => p.id === t.packId) ?? null,
         };
     }
 }
