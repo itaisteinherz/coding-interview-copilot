@@ -182,17 +182,25 @@ describe('reviewWithClaude request', () => {
         const {body} = sent(fetch);
         expect(body).toEqual({
             model: 'claude-opus-5-5',
-            system: systemPrompt(LEGACY_SCALE),
+            system: [{type: 'text', text: systemPrompt(LEGACY_SCALE), cache_control: {type: 'ephemeral'}}],
             messages: [{role: 'user', content: buildUserMessage(snap, ctx)}],
             max_tokens: 16_000,
             stream: true,
             output_config: {effort: 'medium', format: structuredClone(REVIEW_OUTPUT_FORMAT)},
-            cache_control: {type: 'ephemeral'},
             fallbacks: 'default',
         });
         expect(body).not.toHaveProperty('thinking');
         expect(body).not.toHaveProperty('temperature');
         expect(body).not.toHaveProperty('betas');
+    });
+
+    it('marks only the system prompt for caching, so the changing code does not get a cache write', async () => {
+        const {transport, fetch} = fakeFetch(streamed(reply()));
+        await reviewWithClaude(snap, ctx, options, transport);
+        const {body} = sent(fetch);
+        expect(body).not.toHaveProperty('cache_control');
+        expect(body.system).toEqual([{type: 'text', text: systemPrompt(LEGACY_SCALE), cache_control: {type: 'ephemeral'}}]);
+        expect(JSON.stringify(body.messages)).not.toContain('cache_control');
     });
 
     it('sends the chosen reasoning effort', async () => {
@@ -256,7 +264,7 @@ describe('reviewWithClaude result', () => {
         const {transport, fetch} = fakeFetch(textReply({...parsed, score: 73.4}));
         const r = await reviewWithClaude(snap, ctx, {...options, scale}, transport) as Review;
         expect([r.score, r.scale]).toEqual([73, scale]);
-        expect(sent(fetch).body.system).toBe(systemPrompt(scale));
+        expect(sent(fetch).body.system[0].text).toBe(systemPrompt(scale));
     });
 
     it('treats missing cache counts as zero', async () => {
