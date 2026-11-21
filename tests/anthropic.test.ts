@@ -284,3 +284,23 @@ describe('listClaudeModels', () => {
         expect(await listClaudeModels(options, client)).toMatchObject({kind: 'auth'});
     });
 });
+
+describe('Anthropic base URL', () => {
+    it('uses only the origin, so a base URL ending in /v1 does not request /v1/v1/messages', async () => {
+        const urls: string[] = [];
+        const orig = fetch;
+        globalThis.fetch = (async (u: any) => {
+            urls.push(String(u instanceof Request ? u.url : u));
+            return new Response('{}', {status: 400});
+        }) as any;
+        try {
+            await reviewWithClaude(snap, ctx, {...options, baseUrl: 'https://api.anthropic.com/v1'});
+            await checkKeyWithClaude({...options, baseUrl: 'https://api.anthropic.com/v1/'});
+        } finally {
+            globalThis.fetch = orig;
+        }
+
+        expect(urls[0]).toMatch(/^https:\/\/api\.anthropic\.com\/v1\/messages/u);
+        expect(urls[1]).toBe('https://api.anthropic.com/v1/models/claude-opus-5-5');
+    });
+});

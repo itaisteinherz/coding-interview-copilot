@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import {zodOutputFormat} from '@anthropic-ai/sdk/helpers/zod';
-import type {ReasoningEffort} from '../settings.js';
+import {type ReasoningEffort, originOf} from '../settings.js';
 import type {
     Phase,
     Review,
@@ -8,6 +8,7 @@ import type {
     Usage,
 } from '../shared/types.js';
 import {
+    NO_STRUCTURED_REVIEW,
     type ReviewError,
     buildReview,
     safeMessage,
@@ -23,8 +24,9 @@ function makeClient(options: {apiKey: string; baseUrl: string}): Anthropic {
     // because the key is the user's own and is sent only to the Anthropic API.
     return new Anthropic({
         apiKey: options.apiKey,
+        // The SDK appends /v1/... itself, so a base URL ending in /v1 would request /v1/v1/messages.
         // eslint-disable-next-line @typescript-eslint/naming-convention -- Anthropic SDK option name
-        baseURL: options.baseUrl,
+        baseURL: originOf(options.baseUrl),
         dangerouslyAllowBrowser: true,
         fetchOptions: {credentials: 'omit'},
     });
@@ -147,7 +149,7 @@ export async function reviewWithClaude(
         parsed = undefined;
     }
 
-    return parsed?.success ? buildReview(s, parsed.data, message.model, mapUsage(message.usage)) : {kind: 'bad-output', message: 'The model returned no structured review.'};
+    return parsed?.success ? buildReview(s, parsed.data, message.model, mapUsage(message.usage)) : {kind: 'bad-output', message: NO_STRUCTURED_REVIEW};
 }
 
 /**
