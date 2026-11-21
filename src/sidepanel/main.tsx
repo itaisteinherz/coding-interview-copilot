@@ -15,6 +15,7 @@ const tabKey = `cic.panel.tab${pinned === undefined ? '' : `.${pinned}`}`;
 
 const NO_PAD: PanelState = {
     status: 'no-pad', snapshot: null, review: null, error: null, stale: false, problem: '', progress: null, totalUsage: null, timeline: [], changes: null, asked: [], padUrl: null, pack: null,
+    clockStartedAt: null,
 };
 
 let latest: PanelState = NO_PAD;

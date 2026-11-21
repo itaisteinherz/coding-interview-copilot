@@ -47,6 +47,7 @@ const review: Review = {
 };
 const base: PanelState = {
     status: 'ready', snapshot: null, review: null, error: null, stale: false, problem: '', progress: null, totalUsage: null, timeline: [], changes: null, asked: [], padUrl: null, pack: null,
+    clockStartedAt: null,
 };
 const mk = (p: Partial<PanelState> = {}): PanelState => ({...base, ...p});
 const entry = (seq: number, score: number, reviewedAt: number, durationMs?: number): TimelineEntry => ({
@@ -80,7 +81,10 @@ function mount(view: (state: PanelState) => VNode, state: PanelState) {
     };
 }
 
-const mountHeader = (state: PanelState) => mount(s => <Header state={s} onAnalyze={noop} onOpenHistory={noop} onOpenOptions={noop}/>, state);
+const mountHeader = (state: PanelState, now?: () => number) => mount(
+    s => <Header state={s} onAnalyze={noop} onOpenHistory={noop} onOpenOptions={noop} now={now}/>,
+    state,
+);
 const spark = (state: PanelState) => render(<Sparkline state={state}/>).container.querySelector('svg')!;
 
 afterEach(() => {
@@ -208,6 +212,26 @@ describe('header', () => {
         }
 
         expect(calls).toEqual(['analyze', 'history', 'history', 'options']);
+    });
+
+    it('interview clock: nothing before the first review, then the time since it, every second', () => {
+        vi.useFakeTimers();
+        const at = {ms: 100_000};
+        const h = mountHeader(mk(), () => at.ms);
+        expect(h.root.querySelector('time')).toBeNull();
+        h.rerenderWith(mk({clockStartedAt: 100_000}));
+        const time = h.$('.row time.clock');
+        expect(time.textContent).toBe('0:00');
+        expect(time.title).toBe('Time since the first review');
+        expect(time.getAttribute('aria-label')).toBe('Time since the first review');
+        expect(time.previousElementSibling!.id).toBe('status');
+        at.ms += 65_000;
+        void act(() => {
+            vi.advanceTimersByTime(1000);
+        });
+        expect(h.$('time.clock').textContent).toBe('1:05');
+        h.rerenderWith(mk());
+        expect(h.root.querySelector('time')).toBeNull();
     });
 
     describe('progress bar', () => {

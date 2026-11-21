@@ -35,6 +35,7 @@ const review: Review = {
 };
 const base: PanelState = {
     status: 'ready', snapshot: null, review: null, error: null, stale: false, problem: '', progress: null, totalUsage: null, timeline: [], changes: null, asked: [], padUrl: null, pack: null,
+    clockStartedAt: null,
 };
 const mk = (p: Partial<PanelState> = {}): PanelState => ({...base, ...p});
 const noop = () => {};

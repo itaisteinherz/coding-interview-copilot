@@ -41,6 +41,7 @@ type Tab = {
     The question pack chosen for this tab's pad; resolved against the stored packs when read.
     */
     packId: string | null;
+    clockStartedAt: number | null;
     /**
     When each in-flight request started, for the review's duration.
     */
@@ -63,6 +64,7 @@ export type PersistedTab = {
     asked?: string[];
     padUrl?: string | null;
     packId?: string | null;
+    clockStartedAt?: number | null;
 };
 
 const noUsage = (): Usage => ({
@@ -124,6 +126,7 @@ export class TabStore {
             asked: [],
             padUrl: null,
             packId: null,
+            clockStartedAt: null,
             starts: new Map(),
         };
     }
@@ -152,6 +155,7 @@ export class TabStore {
             asked: t.asked,
             padUrl: t.padUrl,
             packId: t.packId,
+            clockStartedAt: t.clockStartedAt,
         };
     }
 
@@ -182,6 +186,7 @@ export class TabStore {
             asked: Array.isArray(rec.asked) ? rec.asked : [],
             padUrl: rec.padUrl ?? null,
             packId: rec.packId ?? null,
+            clockStartedAt: rec.clockStartedAt ?? null,
         });
     }
 
@@ -221,6 +226,7 @@ export class TabStore {
 
         const requestId = ++t.startedId;
         t.starts.set(requestId, now);
+        t.clockStartedAt ??= now; // The interview clock counts from the first review
         t.error = null;
         t.progress = {
             phase: 'sending', reached: ['sending'], phaseStartedAt: now, startedAt: now,
@@ -309,6 +315,13 @@ export class TabStore {
         return this.tabs.get(tabId)?.packId ?? null;
     }
 
+    /**
+  The tab moved to another pad: its interview clock waits for that pad's first review.
+  */
+    resetClock(tabId: number): void {
+        this.tab(tabId).clockStartedAt = null;
+    }
+
     drop(tabId: number): void {
         this.tabs.delete(tabId);
     }
@@ -347,6 +360,7 @@ export class TabStore {
             asked: [...t.asked],
             padUrl: t.padUrl,
             pack: packs.find(p => p.id === t.packId) ?? null,
+            clockStartedAt: t.clockStartedAt,
         };
     }
 }

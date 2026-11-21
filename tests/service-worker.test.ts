@@ -249,6 +249,39 @@ describe('service worker', () => {
             expect(pads.get(PAD)).toEqual({problem: 'Stored'});
         });
 
+        it('the interview clock starts with the first review and resets when the tab moves to another pad', async () => {
+            const pads = new Map<string, PadRecord>();
+            let clockMs = 5000;
+            const bg = createBackground({
+                store: new TabStore(),
+                getSettings: async () => ({...DEFAULT_SETTINGS, apiKeys: {'https://api.openai.com': 'k'}}),
+                reviewCode: vi.fn(async (s: Snapshot) => review(s.versionId)),
+                now: () => clockMs,
+                loadPad: async url => pads.get(url),
+            });
+            const subscribe = async () => {
+                const p = fakePort();
+                bg.onPanelConnect(p.port);
+                p.send({kind: 'subscribe', tabId: 1});
+                await flush();
+                return p;
+            };
+
+            const startedAt = (p: ReturnType<typeof fakePort>) => p.sent.at(-1)!.state.clockStartedAt;
+
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1, 'https://rustpad.io/#abc');
+            const p = await subscribe();
+            expect(startedAt(p)).toBeNull();
+            p.send({kind: 'analyze'});
+            await flush();
+            expect(startedAt(p)).toBe(5000);
+            clockMs = 9000;
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(2)}, 1, 'https://rustpad.io/#abc');
+            expect(startedAt(await subscribe())).toBe(5000); // Same pad: kept
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(3)}, 1, 'https://rustpad.io/#def');
+            expect(startedAt(await subscribe())).toBeNull();
+        });
+
         it('removing a tab keeps its pad\'s problem', async () => {
             const {bg, pads, setProblem} = padSetup();
             await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1, PAD);

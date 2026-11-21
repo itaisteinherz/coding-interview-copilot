@@ -57,9 +57,12 @@
   .spark-last.weak { fill: var(--band-weak); } .spark-last.mixed { fill: var(--band-mixed); } .spark-last.solid { fill: var(--band-solid); } .spark-last.strong { fill: var(--band-strong); }
   .spark-pend-line { stroke: var(--accent); stroke-width: 1.3; stroke-dasharray: 2 2; }
   .spark-pending { fill: var(--bg); stroke: var(--accent); stroke-width: 1.5; }
-  .status { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .status { min-width: 0; display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .status > .word { overflow: hidden; text-overflow: ellipsis; }
   .status.busy { color: var(--fg); font-weight: 600; }
+  /* The status with the time since the first review under its word (lined up past the dot) */
+  .state { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; }
+  .clock { padding-left: 14px; color: var(--muted); font-size: 12px; line-height: 1.3; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--muted); }
   .dot.ok { background: var(--ok); } .dot.err { background: var(--error); } .dot.warn { background: var(--warning); }
   .dot.busy { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }

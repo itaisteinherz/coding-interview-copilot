@@ -1,4 +1,5 @@
 import {useEffect, useState} from 'preact/hooks';
+import {clock} from '../shared/clock.js';
 import {bandOf} from '../shared/score.js';
 import {PHASES, type PanelState, type Phase} from '../shared/types.js';
 import {capitalize, seconds, shortTime} from './ui.js';
@@ -176,17 +177,23 @@ type HeaderProps = {
     onAnalyze(): void;
     onOpenHistory(): void;
     onOpenOptions(): void;
+    now?: () => number;
 };
 
 /**
-Score (opens History), sparkline, status, History and Options icons, Analyze, and the progress bar while a review runs.
+Score (opens History), sparkline, status, the time since the first review, History and Options icons, Analyze,
+and the progress bar while a review runs.
 */
-export function Header({state, onAnalyze, onOpenHistory, onOpenOptions}: HeaderProps) {
+export function Header({
+    state, onAnalyze, onOpenHistory, onOpenOptions, now = Date.now,
+}: HeaderProps) {
     const isBusy = state.status === 'analyzing';
-    // Re-render every second while analyzing, so the status shows the elapsed seconds.
+    const {clockStartedAt} = state;
+    const hasClock = clockStartedAt !== null;
+    // Re-render every second while analyzing or the clock shows, so the status and the clock keep time.
     const [, setTick] = useState(0);
     useEffect(() => {
-        if (!isBusy) {
+        if (!isBusy && !hasClock) {
             return;
         }
 
@@ -196,9 +203,10 @@ export function Header({state, onAnalyze, onOpenHistory, onOpenOptions}: HeaderP
         return () => {
             clearInterval(id);
         };
-    }, [isBusy]);
+    }, [isBusy, hasClock]);
 
-    const status = statusOf(state, Date.now());
+    const at = now();
+    const status = statusOf(state, at);
     const disabledWhy = ANALYZE_DISABLED[state.status];
     return (
         <>
@@ -208,9 +216,17 @@ export function Header({state, onAnalyze, onOpenHistory, onOpenOptions}: HeaderP
                     <span id='spark' class='spark-wrap'><Sparkline state={state}/></span>
                     <span class='sr-only'>Open this session in History</span>
                 </button>
-                <span id='status' class={isBusy ? 'status busy' : 'status'} title={status.title}>
-                    <span class={`dot ${status.tone}`}/>
-                    <span class='word'>{status.word}</span>
+                {/* The clock sits under the status word, so a narrow header row keeps room for both */}
+                <span class='state'>
+                    <span id='status' class={isBusy ? 'status busy' : 'status'} title={status.title}>
+                        <span class={`dot ${status.tone}`}/>
+                        <span class='word'>{status.word}</span>
+                    </span>
+                    {clockStartedAt !== null && (
+                        <time class='clock' title='Time since the first review' aria-label='Time since the first review'>
+                            {clock(Math.max(0, at - clockStartedAt))}
+                        </time>
+                    )}
                 </span>
                 <span class='tools'>
                     <button

@@ -324,6 +324,10 @@ export function createBackground(deps: Deps) {
         store.onSnapshot(tabId, message.snapshot, padUrl);
         const currentPad = store.state(tabId, packs).padUrl;
         if (currentPad !== null && currentPad !== previousPad) {
+            if (previousPad !== null) {
+                store.resetClock(tabId); // Another pad, another interview
+            }
+
             await loadPadProblem(tabId, currentPad, previousPad === null);
             if ((removals.get(tabId) ?? 0) !== gen) {
                 return;
