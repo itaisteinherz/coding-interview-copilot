@@ -118,7 +118,7 @@ export function createBackground(deps: Deps) {
             return false;
         }
 
-        const {snapshot, review} = store.state(tabId);
+        const {snapshot, review} = store.state(tabId, packs);
         return snapshot !== null && snapshot.code.trim() !== '' && !(review && isReviewOf(review, snapshot)) && failedCode.get(tabId) !== snapshot.code;
     }
 
@@ -147,7 +147,7 @@ export function createBackground(deps: Deps) {
             return;
         }
 
-        const {review} = store.state(tabId);
+        const {review} = store.state(tabId, packs);
         const message: WorkerToTab = review && typeof review.reviewedCode === 'string'
             ? {
                 kind: 'highlights', reviewedCode: review.reviewedCode, reviewedAt: review.reviewedAt, items: isEnabled ? issueItems(review) : [],
@@ -166,7 +166,7 @@ export function createBackground(deps: Deps) {
   Lines refer to the review the worker holds for the tab; the bridge drops it unless that review's highlights are what it holds.
   */
     function sendReveal(tabId: number, start: number, end: number): void {
-        const {review} = store.state(tabId);
+        const {review} = store.state(tabId, packs);
         if (!review || typeof review.reviewedCode !== 'string') {
             return; // No review, or one persisted before highlights existed: nothing to map lines against
         }
@@ -185,7 +185,7 @@ export function createBackground(deps: Deps) {
     async function sendHover(tabId: number, start: number | null, end?: number): Promise<void> {
         const seq = (hoverSeq.get(tabId) ?? 0) + 1;
         hoverSeq.set(tabId, seq);
-        const {review} = store.state(tabId);
+        const {review} = store.state(tabId, packs);
         if (start === null) {
             void deps.sendToTab?.(tabId, {kind: 'hover', reviewedAt: review?.reviewedAt ?? 0, start: null})?.catch(noop);
             return;
@@ -230,7 +230,7 @@ export function createBackground(deps: Deps) {
             return;
         }
 
-        if (store.state(tabId).status === 'analyzing' || timers.has(tabId)) {
+        if (store.state(tabId, packs).status === 'analyzing' || timers.has(tabId)) {
             return;
         }
 
@@ -320,9 +320,9 @@ export function createBackground(deps: Deps) {
             return;
         }
 
-        const previousPad = store.state(tabId).padUrl;
+        const previousPad = store.state(tabId, packs).padUrl;
         store.onSnapshot(tabId, message.snapshot, padUrl);
-        const currentPad = store.state(tabId).padUrl;
+        const currentPad = store.state(tabId, packs).padUrl;
         if (currentPad !== null && currentPad !== previousPad) {
             await loadPadProblem(tabId, currentPad, previousPad === null);
             if ((removals.get(tabId) ?? 0) !== gen) {
@@ -330,7 +330,7 @@ export function createBackground(deps: Deps) {
             }
         }
 
-        void deps.history?.snapshot(tabId, message.snapshot, {padUrl, problem: store.state(tabId).problem}).catch(noop);
+        void deps.history?.snapshot(tabId, message.snapshot, {padUrl, problem: store.state(tabId, packs).problem}).catch(noop);
         persist(tabId);
         try {
             const settings = await deps.getSettings();
@@ -349,7 +349,7 @@ export function createBackground(deps: Deps) {
 
     // The whole pad record, so saving the problem never drops the pack (or the other way round).
     function savePadRecord(tabId: number): void {
-        const {padUrl, problem} = store.state(tabId);
+        const {padUrl, problem} = store.state(tabId, packs);
         const packId = store.packId(tabId);
         if (padUrl !== null) {
             void deps.savePad?.(padUrl, packId === null ? {problem} : {problem, packId})?.catch(noop);
@@ -365,7 +365,7 @@ export function createBackground(deps: Deps) {
 
         try {
             const record = await deps.loadPad(padUrl);
-            if (!store.has(tabId) || store.state(tabId).padUrl !== padUrl) {
+            if (!store.has(tabId) || store.state(tabId, packs).padUrl !== padUrl) {
                 return;
             } // Closed or moved on while loading
 
@@ -377,7 +377,7 @@ export function createBackground(deps: Deps) {
                 return;
             }
 
-            const hasTyped = store.state(tabId).problem !== '';
+            const hasTyped = store.state(tabId, packs).problem !== '';
             const hasPack = store.packId(tabId) !== null;
             if (saved === '' && savedPack === null) {
                 if (hasTyped || hasPack) {
@@ -405,17 +405,17 @@ export function createBackground(deps: Deps) {
         }
 
         await ensureLoaded(id);
+        // Before the port can receive a push: a restarted worker has no packs yet and would show the pack as none.
+        await refreshPacks();
         if (!ports.has(id)) {
             ports.set(id, new Set());
         }
 
         ports.get(id)!.add(port);
-        const {padUrl} = store.state(id);
-        if (padUrl !== null && store.state(id).problem === '') {
+        const {padUrl} = store.state(id, packs);
+        if (padUrl !== null && store.state(id, packs).problem === '') {
             await loadPadProblem(id, padUrl, true);
         }
-
-        await refreshPacks(); // A pack deleted on the Options page reads as none from here on
 
         try {
             const settings = await deps.getSettings(); // A restarted worker has not read it yet
@@ -436,6 +436,16 @@ export function createBackground(deps: Deps) {
             await ensureLoaded(id);
             await sendHighlights(id);
         }));
+    }
+
+    /**
+  Packs imported or deleted on the Options page: open panels show the change (a deleted pack becomes none).
+  */
+    async function onPacksChanged(): Promise<void> {
+        await refreshPacks();
+        for (const id of ports.keys()) {
+            push(id);
+        }
     }
 
     /**
@@ -583,7 +593,7 @@ export function createBackground(deps: Deps) {
     }
 
     return {
-        onRelayMessage, onPanelConnect, onTabRemoved, onSettingsChanged,
+        onRelayMessage, onPanelConnect, onTabRemoved, onSettingsChanged, onPacksChanged,
     };
 }
 
@@ -662,6 +672,10 @@ if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
         }
 
         void sync();
+        if ('packs' in changes) {
+            void bg.onPacksChanged().catch(noop);
+        }
+
         if (!('settings' in changes)) {
             return;
         }

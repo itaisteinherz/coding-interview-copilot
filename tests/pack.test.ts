@@ -55,6 +55,11 @@ describe('parsePack', () => {
         expect(parsePack('## Problem\nSolve it.', 'x')).toEqual({error: 'The pack has no title (a line starting with \'# \').'});
     });
 
+    it('skips an empty title line', () => {
+        expect(parsed('# \n# Real title\n## Problem\nP').title).toBe('Real title');
+        expect(parsePack('# \n## Problem\nP', 'x')).toEqual({error: 'The pack has no title (a line starting with \'# \').'});
+    });
+
     it('rejects a pack without a Problem section', () => {
         expect(parsePack('# T\n## Hints\n- one', 'x')).toEqual({error: 'The pack has no \'## Problem\' section.'});
     });

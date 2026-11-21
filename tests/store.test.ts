@@ -20,7 +20,7 @@ describe('TabStore usage', () => {
     it('sums usage over successful reviews, ignores errors, null before any', () => {
         const s = new TabStore();
         s.onSnapshot(1, snap(1));
-        expect(s.state(1).totalUsage).toBeNull();
+        expect(s.state(1, []).totalUsage).toBeNull();
         const a = s.beginAnalysis(1) as {requestId: number};
         s.finishAnalysis(1, a.requestId, {...review(1), usage: u(10, 20)});
         const b = s.beginAnalysis(1) as {requestId: number};
@@ -29,7 +29,7 @@ describe('TabStore usage', () => {
         s.finishAnalysis(1, c.requestId, {...review(1), usage: u(5, 7)});
         const d = s.beginAnalysis(1) as {requestId: number};
         s.finishAnalysis(1, d.requestId, review(1));
-        expect(s.state(1).totalUsage).toEqual({
+        expect(s.state(1, []).totalUsage).toEqual({
             input: 15, cached: 2, output: 27, reasoning: 4,
         });
     });
@@ -42,26 +42,26 @@ describe('TabStore usage', () => {
         const rec = structuredClone(a.serialize(1))!;
         const b = new TabStore();
         b.hydrate(1, rec);
-        expect(b.state(1).totalUsage).toEqual(u(10, 20));
+        expect(b.state(1, []).totalUsage).toEqual(u(10, 20));
         const {totalUsage, ...old} = rec;
         const c = new TabStore();
         c.hydrate(2, old);
-        expect(c.state(2).totalUsage).toBeNull();
+        expect(c.state(2, []).totalUsage).toBeNull();
         c.onSnapshot(2, snap(1));
         const y = c.beginAnalysis(2) as {requestId: number};
         c.finishAnalysis(2, y.requestId, {...review(1), usage: u(1, 1)});
-        expect(c.state(2).totalUsage).toEqual(u(1, 1));
+        expect(c.state(2, []).totalUsage).toEqual(u(1, 1));
     });
 });
 
 describe('TabStore', () => {
     it('status no-pad, then no-editor, then ready', () => {
         const s = new TabStore();
-        expect(s.state(1).status).toBe('no-pad');
+        expect(s.state(1, []).status).toBe('no-pad');
         s.onNoEditor(1);
-        expect(s.state(1).status).toBe('no-editor');
+        expect(s.state(1, []).status).toBe('no-editor');
         s.onSnapshot(1, snap(1));
-        expect(s.state(1).status).toBe('ready');
+        expect(s.state(1, []).status).toBe('ready');
     });
 
     it('empty snapshot skips analysis and status is empty', () => {
@@ -69,7 +69,7 @@ describe('TabStore', () => {
         expect(s.beginAnalysis(1)).toEqual({skip: 'no-snapshot'});
         s.onSnapshot(1, snap(1, '  \n '));
         expect(s.beginAnalysis(1)).toEqual({skip: 'empty'});
-        expect(s.state(1).status).toBe('empty');
+        expect(s.state(1, []).status).toBe('empty');
     });
 
     it('drops out-of-order results and marks stale', () => {
@@ -77,14 +77,14 @@ describe('TabStore', () => {
         s.onSnapshot(1, snap(5));
         const a = s.beginAnalysis(1) as {requestId: number};
         const b = s.beginAnalysis(1) as {requestId: number};
-        expect(s.state(1).status).toBe('analyzing');
+        expect(s.state(1, []).status).toBe('analyzing');
         expect(s.finishAnalysis(1, b.requestId, review(5, ['two']))).toBe(true);
         expect(s.finishAnalysis(1, a.requestId, review(5, ['one']))).toBe(false);
-        expect(s.state(1).review?.questions[0].question).toBe('two');
-        expect(s.state(1).status).toBe('ready');
-        expect(s.state(1).stale).toBe(false);
+        expect(s.state(1, []).review?.questions[0].question).toBe('two');
+        expect(s.state(1, []).status).toBe('ready');
+        expect(s.state(1, []).stale).toBe(false);
         s.onSnapshot(1, snap(6));
-        expect(s.state(1).stale).toBe(true);
+        expect(s.state(1, []).stale).toBe(true);
     });
 
     it('a newer version with the reviewed text (an edit undone) is not stale', () => {
@@ -93,9 +93,9 @@ describe('TabStore', () => {
         const a = s.beginAnalysis(1) as {requestId: number};
         s.finishAnalysis(1, a.requestId, {...review(1), reviewedCode: 'a'});
         s.onSnapshot(1, snap(3, 'ab'));
-        expect(s.state(1).stale).toBe(true);
+        expect(s.state(1, []).stale).toBe(true);
         s.onSnapshot(1, snap(4, 'a'));
-        expect(s.state(1).stale).toBe(false);
+        expect(s.state(1, []).stale).toBe(false);
     });
 
     it('error keeps previous review', () => {
@@ -105,7 +105,7 @@ describe('TabStore', () => {
         s.finishAnalysis(1, a.requestId, review(1));
         const b = s.beginAnalysis(1) as {requestId: number};
         s.finishAnalysis(1, b.requestId, {kind: 'network', message: 'down'});
-        const st = s.state(1);
+        const st = s.state(1, []);
         expect(st.status).toBe('error');
         expect(st.error?.kind).toBe('network');
         expect(st.review?.reviewedVersionId).toBe(1);
@@ -125,7 +125,7 @@ describe('TabStore', () => {
         const s = new TabStore();
         s.onSnapshot(1, snap(1));
         s.drop(1);
-        expect(s.state(1).status).toBe('no-pad');
+        expect(s.state(1, []).status).toBe('no-pad');
     });
 
     it('finishing after drop is rejected and does not recreate the tab', () => {
@@ -134,7 +134,7 @@ describe('TabStore', () => {
         const a = s.beginAnalysis(1) as {requestId: number};
         s.drop(1);
         expect(s.finishAnalysis(1, a.requestId, review(1))).toBe(false);
-        expect(s.state(1).status).toBe('no-pad');
+        expect(s.state(1, []).status).toBe('no-pad');
         expect(s.has(1)).toBe(false);
     });
 
@@ -145,12 +145,12 @@ describe('TabStore', () => {
         a.finishAnalysis(1, b1.requestId, review(1));
         a.onSnapshot(1, snap(2));
         a.beginAnalysis(1); // In flight when the worker "dies"
-        expect(a.state(1).status).toBe('analyzing');
+        expect(a.state(1, []).status).toBe('analyzing');
         // eslint-disable-next-line unicorn/prefer-structured-clone -- deliberately a JSON round trip, standing in for persisting to storage
         const rec = JSON.parse(JSON.stringify(a.serialize(1)));
         const b = new TabStore();
         b.hydrate(1, rec);
-        const st = b.state(1);
+        const st = b.state(1, []);
         expect(st.status).toBe('ready');
         expect(st.stale).toBe(true);
         expect(st.review?.reviewedVersionId).toBe(1);
@@ -165,9 +165,9 @@ describe('TabStore', () => {
         s.onSnapshot(1, snap(1));
         const a = s.beginAnalysis(1, 100) as {requestId: number};
         s.finishAnalysis(1, a.requestId, {kind: 'no-key', message: 'x'});
-        expect(s.state(1).error?.kind).toBe('no-key');
+        expect(s.state(1, []).error?.kind).toBe('no-key');
         s.beginAnalysis(1, 200);
-        const st = s.state(1);
+        const st = s.state(1, []);
         expect(st.error).toBeNull();
         expect(st.status).toBe('analyzing');
         expect(st.progress).toEqual({
@@ -182,7 +182,7 @@ describe('TabStore', () => {
         s.finishAnalysis(1, a.requestId, {kind: 'no-key', message: 'x'});
         s.onSnapshot(1, snap(2, '  '));
         expect(s.beginAnalysis(1)).toEqual({skip: 'empty'});
-        expect(s.state(1).error?.kind).toBe('no-key');
+        expect(s.state(1, []).error?.kind).toBe('no-key');
     });
 
     it('setPhase advances forward only, for the in-flight request only', () => {
@@ -194,12 +194,12 @@ describe('TabStore', () => {
         expect(s.setPhase(1, a.requestId, 'thinking', 30)).toBe(false);
         expect(s.setPhase(1, a.requestId + 1, 'writing', 30)).toBe(false);
         expect(s.setPhase(99, 1, 'writing', 30)).toBe(false);
-        expect(s.state(1).progress).toEqual({
+        expect(s.state(1, []).progress).toEqual({
             phase: 'thinking', reached: ['sending', 'thinking'], phaseStartedAt: 20, startedAt: 10,
         });
         s.finishAnalysis(1, a.requestId, review(1));
         expect(s.setPhase(1, a.requestId, 'writing', 40)).toBe(false);
-        expect(s.state(1).progress).toBeNull();
+        expect(s.state(1, []).progress).toBeNull();
     });
 
     it('an older request finishing keeps the newer in-flight progress', () => {
@@ -208,14 +208,14 @@ describe('TabStore', () => {
         const a = s.beginAnalysis(1, 100) as {requestId: number};
         const b = s.beginAnalysis(1, 200) as {requestId: number};
         expect(s.finishAnalysis(1, a.requestId, review(1))).toBe(true);
-        expect(s.state(1).status).toBe('analyzing');
-        expect(s.state(1).progress).toEqual({
+        expect(s.state(1, []).status).toBe('analyzing');
+        expect(s.state(1, []).progress).toEqual({
             phase: 'sending', reached: ['sending'], phaseStartedAt: 200, startedAt: 200,
         });
         expect(s.setPhase(1, b.requestId, 'thinking', 300)).toBe(true);
-        expect(s.state(1).progress?.phase).toBe('thinking');
+        expect(s.state(1, []).progress?.phase).toBe('thinking');
         expect(s.finishAnalysis(1, b.requestId, review(1))).toBe(true);
-        expect(s.state(1).progress).toBeNull();
+        expect(s.state(1, []).progress).toBeNull();
     });
 });
 
@@ -234,10 +234,10 @@ describe('TabStore timeline, changes and asked questions', () => {
     it('starts empty, then records one timeline entry per successful review with its duration and change text', () => {
         const s = new TabStore();
         s.onSnapshot(1, snap(1));
-        expect(s.state(1).timeline).toEqual([]);
-        expect(s.state(1).changes).toBeNull();
+        expect(s.state(1, []).timeline).toEqual([]);
+        expect(s.state(1, []).changes).toBeNull();
         run(s, reviewWith(1, 1000, 3, [issue(2, 'heap grows without bound'), issue(4, 'no guard for k')]), 100, 8100);
-        const first = s.state(1);
+        const first = s.state(1, []);
         expect(first.changes).toBeNull(); // First review: nothing to compare with
         expect(first.timeline).toEqual([{
             seq: 1,
@@ -255,7 +255,7 @@ describe('TabStore timeline, changes and asked questions', () => {
         }]);
         run(s, {kind: 'network', message: 'down'}); // Failures add no entry
         run(s, reviewWith(1, 2000, 4, [issue(2, 'heap grows without a bound'), issue(3, 'returns unsorted output')]));
-        const second = s.state(1);
+        const second = s.state(1, []);
         expect(second.timeline.map(entry => [entry.seq, entry.score, entry.change])).toEqual([[1, 3, 'first review · 2 issues'], [2, 4, '1 fixed, 1 new']]);
         expect(second.changes?.issues).toEqual(['same', 'new']);
         expect(second.changes?.fixed.map(i => i.message)).toEqual(['no guard for k']);
@@ -268,7 +268,7 @@ describe('TabStore timeline, changes and asked questions', () => {
             run(s, reviewWith(1, n, 3, []));
         }
 
-        const {timeline} = s.state(1);
+        const {timeline} = s.state(1, []);
         expect(timeline).toHaveLength(20);
         expect(timeline[0].seq).toBe(6);
         expect(timeline.at(-1)!.seq).toBe(25);
@@ -280,12 +280,12 @@ describe('TabStore timeline, changes and asked questions', () => {
         run(s, reviewWith(1, 1, 3, [], ['Why a min-heap of size k?', 'What happens with ties?']));
         expect(s.setAsked(1, 'Why a min-heap of size k?', true)).toBe(true);
         expect(s.setAsked(1, 'Not a question of this review', true)).toBe(false);
-        expect(s.state(1).asked).toEqual(['Why a min-heap of size k?']);
+        expect(s.state(1, []).asked).toEqual(['Why a min-heap of size k?']);
         s.setAsked(1, 'What happens with ties?', true);
         s.setAsked(1, 'What happens with ties?', false);
-        expect(s.state(1).asked).toEqual(['Why a min-heap of size k?']);
+        expect(s.state(1, []).asked).toEqual(['Why a min-heap of size k?']);
         run(s, reviewWith(1, 2, 4, [], ['What happens with ties', 'Why a min-heap of size k rather than sorting?', 'Can you do it in O(n)?']));
-        const st = s.state(1);
+        const st = s.state(1, []);
         expect(st.asked).toEqual(['Why a min-heap of size k rather than sorting?']);
         expect(st.changes?.newQuestions).toEqual([false, false, true]);
     });
@@ -299,18 +299,18 @@ describe('TabStore timeline, changes and asked questions', () => {
         const rec = structuredClone(a.serialize(1))!;
         const b = new TabStore();
         b.hydrate(1, rec);
-        const st = b.state(1);
+        const st = b.state(1, []);
         expect(st.timeline.map(entry => entry.seq)).toEqual([1, 2]);
         expect(st.changes?.fixed).toHaveLength(1);
         expect(st.asked).toEqual(['q?']);
         expect(st.padUrl).toBe('https://rustpad.io/#x');
         run(b, reviewWith(1, 3, 5, []));
-        expect(b.state(1).timeline.at(-1)!.seq).toBe(3);
+        expect(b.state(1, []).timeline.at(-1)!.seq).toBe(3);
 
         const {timeline: _t, changes: _c, asked: _a, padUrl: _p, reviewCount: _n, ...old} = rec;
         const c = new TabStore();
         c.hydrate(2, old);
-        const legacy = c.state(2);
+        const legacy = c.state(2, []);
         expect(legacy.changes).toBeNull();
         expect(legacy.asked).toEqual([]);
         expect(legacy.padUrl).toBeNull();

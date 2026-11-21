@@ -271,11 +271,11 @@ describe('service worker', () => {
             const tabs = new Map<number, unknown>();
             const packs: Pack[] = [pack];
             const rc = vi.fn(async (s: Snapshot) => review(s.versionId));
-            const boot = () => createBackground({
+            const boot = (getPacks = async () => [...packs]) => createBackground({
                 store: new TabStore(),
                 getSettings: async () => ({...DEFAULT_SETTINGS, apiKeys: {'https://api.openai.com': 'k'}}),
                 reviewCode: rc,
-                getPacks: async () => [...packs],
+                getPacks,
                 loadPad: async url => pads.get(url),
                 async savePad(url, rec) {
                     pads.set(url, rec);
@@ -400,6 +400,41 @@ describe('service worker', () => {
 
             await flush();
             expect(rc).toHaveBeenCalledTimes(1);
+        });
+
+        it('a pack deleted while the panel is open disappears from it', async () => {
+            const {boot, subscribe, packs} = packSetup();
+            const bg = boot();
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1, PAD);
+            const p = await subscribe(bg, 1);
+            p.send({kind: 'set-pack', packId: 'p1'});
+            await flush();
+            expect(p.sent.at(-1)!.state.pack).toEqual(pack);
+            packs.length = 0;
+            await bg.onPacksChanged();
+            expect(p.sent.at(-1)!.state.pack).toBeNull();
+        });
+
+        it('after a restart, the panel never sees the pack as none while the packs load', async () => {
+            const {boot, subscribe} = packSetup();
+            const first = boot();
+            await first.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 5, PAD);
+            const chooser = await subscribe(first, 5);
+            chooser.send({kind: 'set-pack', packId: 'p1'});
+            await flush();
+            const pending: Array<(packs: Pack[]) => void> = [];
+            const second = boot(async () => new Promise<Pack[]>(resolve => {
+                pending.push(resolve);
+            }));
+            const p = await subscribe(second, 5);
+            await second.onRelayMessage({kind: 'snapshot', snapshot: snap(2)}, 5, PAD); // Pushes while the packs are loading
+            for (const resolve of pending) {
+                resolve([pack]);
+            }
+
+            await flush();
+            expect(p.sent.length).toBeGreaterThan(0);
+            expect(p.sent.map(m => m.state.pack?.id ?? null)).toEqual(p.sent.map(() => 'p1'));
         });
 
         it('a worker restart hydrates the tab\'s pack', async () => {
@@ -614,7 +649,7 @@ describe('service worker', () => {
             expect(starts.map(s => s.at)).toEqual([0, 5000, 10_000, 15_000]);
             // Each start takes the newest code at that moment; the last one is the final code.
             expect(starts.map(s => s.code)).toEqual(['v0', 'v4', 'v9', 'v11']); // The v5 and v10 edits land just after the 5 s and 10 s starts
-            expect(store.state(1).stale).toBe(false);
+            expect(store.state(1, []).stale).toBe(false);
         });
 
         it('changes during an in-flight review start the next one when it finishes, never two at once', async () => {
@@ -657,7 +692,7 @@ describe('service worker', () => {
             await edit(3, 'a'); // And again after it finished
             await advance(10_000);
             expect(starts).toHaveLength(1);
-            expect(store.state(1).stale).toBe(false);
+            expect(store.state(1, []).stale).toBe(false);
         });
 
         it('an empty pad is not reviewed', async () => {

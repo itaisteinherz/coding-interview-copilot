@@ -62,9 +62,12 @@ function PackSection({pack}: {pack: Pack}) {
                 </details>
             ))}
             {pack.questions.length > 0 && (
-                <ul class='pack-questions'>
-                    {pack.questions.map(q => <li><RichText text={q}/></li>)}
-                </ul>
+                <>
+                    <h3 id='pack-questions-title' class='section-title pack-caption'>Questions</h3>
+                    <ul class='pack-questions' aria-labelledby='pack-questions-title'>
+                        {pack.questions.map(q => <li><RichText text={q}/></li>)}
+                    </ul>
+                </>
             )}
         </section>
     );
@@ -77,7 +80,8 @@ export function AskTab({state, jump, onAsk}: AskTabProps) {
     return (
         <>
             <ReviewQuestions state={state} jump={jump} onAsk={onAsk}/>
-            {state.pack && <PackSection pack={state.pack}/>}
+            {/* Keyed by pack, so another pack's hints start collapsed. */}
+            {state.pack && <PackSection key={state.pack.id} pack={state.pack}/>}
         </>
     );
 }
