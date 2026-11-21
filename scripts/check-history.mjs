@@ -64,7 +64,7 @@ async function analyze(panel) {
     await panel.waitForSelector('ol.progress', {timeout: 10_000});
     await panel.waitForFunction(() => !document.querySelector('ol.progress') && document.querySelector('#score[data-score]') && !document.querySelector('.stale'), {timeout: 30_000});
     // The header badge reads "4 → 5 ▲1"; its data-score is the shown review's score, written like History writes it.
-    return panel.$eval('#score', element => `${element.dataset.score} / 6`);
+    return panel.$eval('#score', element => `${element.dataset.score} / 5`);
 }
 
 const temporaryA = mkdtempSync(path.join(tmpdir(), 'cic-hist-a-'));

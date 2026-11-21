@@ -7,13 +7,14 @@ import type {
     Snapshot,
     Usage,
 } from '../shared/types.js';
+import type {ScoreScale} from '../shared/score.js';
 import {
     NO_STRUCTURED_REVIEW,
     type ReviewError,
     buildReview,
     safeMessage,
 } from './output.js';
-import {SYSTEM_PROMPT, buildUserMessage, type ReviewContext} from './prompt.js';
+import {buildUserMessage, systemPrompt, type ReviewContext} from './prompt.js';
 import {reviewSchema} from './schema.js';
 
 /**
@@ -101,7 +102,7 @@ export async function reviewWithClaude(
     s: Snapshot,
     ctx: ReviewContext,
     options: {
-        apiKey: string; model: string; baseUrl: string; reasoningEffort: ReasoningEffort; onPhase?: (p: Phase) => void;
+        apiKey: string; model: string; baseUrl: string; reasoningEffort: ReasoningEffort; scale: ScoreScale; onPhase?: (p: Phase) => void;
     },
     client?: Anthropic,
 ): Promise<Review | ReviewError> {
@@ -112,7 +113,7 @@ export async function reviewWithClaude(
         options.onPhase?.('sending');
         const stream = c.beta.messages.stream({
             model: options.model,
-            system: SYSTEM_PROMPT,
+            system: systemPrompt(options.scale),
             messages: [{role: 'user', content: buildUserMessage(s, ctx)}],
             // eslint-disable-next-line @typescript-eslint/naming-convention -- Claude API field name
             max_tokens: 16_000,
@@ -149,7 +150,7 @@ export async function reviewWithClaude(
         parsed = undefined;
     }
 
-    return parsed?.success ? buildReview(s, parsed.data, message.model, mapUsage(message.usage)) : {kind: 'bad-output', message: NO_STRUCTURED_REVIEW};
+    return parsed?.success ? buildReview(s, parsed.data, {servedBy: message.model, usage: mapUsage(message.usage), scale: options.scale}) : {kind: 'bad-output', message: NO_STRUCTURED_REVIEW};
 }
 
 /**

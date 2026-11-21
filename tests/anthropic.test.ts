@@ -12,7 +12,8 @@ import {
     reviewWithClaude,
 } from '../src/review/anthropic.js';
 import {reviewSchema} from '../src/review/schema.js';
-import {SYSTEM_PROMPT, buildUserMessage} from '../src/review/prompt.js';
+import {buildUserMessage, systemPrompt} from '../src/review/prompt.js';
+import {LEGACY_SCALE} from '../src/shared/score.js';
 import type {Review} from '../src/shared/types.js';
 import type {ReviewError} from '../src/review/output.js';
 
@@ -22,6 +23,7 @@ const snap = {
 const ctx = {problem: 'P', previousQuestions: ['old'], pack: null};
 const options = {
     apiKey: 'sk-ant-test', model: 'claude-opus-5-5', baseUrl: 'https://api.anthropic.com', reasoningEffort: 'medium' as const,
+    scale: LEGACY_SCALE,
 };
 const parsed = {
     score: 4.3,
@@ -85,7 +87,7 @@ describe('reviewWithClaude request', () => {
         const parameters = stream.mock.calls[0][0];
         expect(parameters).toEqual({
             model: 'claude-opus-5-5',
-            system: SYSTEM_PROMPT,
+            system: systemPrompt(LEGACY_SCALE),
             messages: [{role: 'user', content: buildUserMessage(snap, ctx)}],
             max_tokens: 16_000,
             output_config: {effort: 'medium', format: plainFormat()},
@@ -155,6 +157,14 @@ describe('reviewWithClaude result', () => {
         expect(r.usage).toEqual({
             input: 125, cached: 20, output: 300, reasoning: 0,
         });
+    });
+
+    it('normalizes the score on the configured scale, stamps that scale and sends its rubric', async () => {
+        const scale = {min: 0, max: 100};
+        const {client, stream} = fake(() => message({content: [{type: 'text', text: JSON.stringify({...parsed, score: 73.4})}]}));
+        const r = await reviewWithClaude(snap, ctx, {...options, scale}, client) as Review;
+        expect([r.score, r.scale]).toEqual([73, scale]);
+        expect(stream.mock.calls[0][0].system).toBe(systemPrompt(scale));
     });
 
     it('treats missing cache counts as zero', async () => {

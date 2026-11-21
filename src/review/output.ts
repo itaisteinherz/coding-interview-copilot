@@ -1,5 +1,5 @@
 import type {z} from 'zod';
-import {normalizeScore} from '../shared/score.js';
+import {normalizeScore, type ScoreScale} from '../shared/score.js';
 import type {
     Issue,
     Review,
@@ -74,20 +74,21 @@ export function isDegenerate(p: {summary: ReviewSummary; issues: Array<{message:
 }
 
 /**
-The Review for schema-valid output, or bad-output when it is degenerate.
+The Review for schema-valid output, or bad-output when it is degenerate. The score is normalized on `scale`,
+which the review keeps, so it still reads right after the configured range changes.
 */
 export function buildReview(
     s: Snapshot,
     p: z.infer<typeof reviewSchema>,
-    servedBy: string,
-    usage: Usage | undefined,
+    {servedBy, usage, scale}: {servedBy: string; usage: Usage | undefined; scale: ScoreScale},
 ): Review | ReviewError {
     if (isDegenerate(p)) {
         return {kind: 'bad-output', message: 'The model returned an incomplete review; try again.'};
     }
 
     return {
-        score: normalizeScore(p.score),
+        score: normalizeScore(p.score, scale),
+        scale,
         summary: p.summary,
         issues: clampIssueLines(p.issues, s.code.split('\n').length),
         questions: p.questions,

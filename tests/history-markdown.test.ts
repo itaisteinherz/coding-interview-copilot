@@ -51,6 +51,16 @@ describe('markdown export', () => {
         expect(exportFileName(newSession('x', 'https://pad.example.com/', t0))).toBe('interview-pad-example-com-2026-11-19-1403.md');
     });
 
+    it('shows each review out of its own scale; a review saved before scales existed is out of 6', () => {
+        const s = session();
+        const code = 'def f(a):\n    # fix\n    return a\n';
+        addReview(s, review(code, 44, t0 + 130_000, {score: 73, scale: {min: 0, max: 100}}), snap(code, 44, t0 + 120_000), {now: t0 + 130_000});
+        const md = sessionMarkdown(s);
+        expect(md).toContain('### 14:03:42 — Review: 3.5 / 6');
+        expect(md).toContain('### 14:05:22 — Review: 73 / 100');
+        expect(md).toContain('- **Final score:** 73 / 100');
+    });
+
     it('renders header, problem and a chronological timeline', () => {
         const md = sessionMarkdown(session());
         expect(md).toContain('# Interview: abc');

@@ -11,6 +11,7 @@ import type {
     Snapshot,
     Usage,
 } from '../shared/types.js';
+import type {ScoreScale} from '../shared/score.js';
 import {checkKeyWithClaude, listClaudeModels, reviewWithClaude} from './anthropic.js';
 import {
     MAX_CODE_CHARS,
@@ -19,7 +20,7 @@ import {
     buildReview,
     safeMessage,
 } from './output.js';
-import {SYSTEM_PROMPT, buildUserMessage, type ReviewContext} from './prompt.js';
+import {buildUserMessage, systemPrompt, type ReviewContext} from './prompt.js';
 import {REVIEW_FORMAT} from './schema.js';
 
 export type {ReviewError} from './output.js';
@@ -149,7 +150,7 @@ export async function reviewCode(
     s: Snapshot,
     ctx: ReviewContext,
     options: {
-        apiKey: string; model: string; baseUrl: string; reasoningEffort: ReasoningEffort; cacheKey?: string; onPhase?: (p: Phase) => void;
+        apiKey: string; model: string; baseUrl: string; reasoningEffort: ReasoningEffort; scale: ScoreScale; cacheKey?: string; onPhase?: (p: Phase) => void;
     },
     client?: OpenAI,
 ): Promise<Review | ReviewError> {
@@ -176,7 +177,7 @@ export async function reviewCode(
         const request = async () => {
             const stream = c.responses.stream({
                 model: options.model,
-                instructions: SYSTEM_PROMPT,
+                instructions: systemPrompt(options.scale),
                 input: buildUserMessage(s, ctx),
                 text: {format: REVIEW_FORMAT},
                 reasoning: {effort: options.reasoningEffort},
@@ -230,7 +231,7 @@ export async function reviewCode(
     }
 
     const p = response.output_parsed;
-    return p ? buildReview(s, p, response.model, mapUsage(response.usage)) : {kind: 'bad-output', message: NO_STRUCTURED_REVIEW};
+    return p ? buildReview(s, p, {servedBy: response.model, usage: mapUsage(response.usage), scale: options.scale}) : {kind: 'bad-output', message: NO_STRUCTURED_REVIEW};
 }
 
 /**

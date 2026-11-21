@@ -48,6 +48,18 @@ describe('history page rendering', () => {
         expect(picked).toEqual(['new']);
     });
 
+    it('shows a session\'s last score out of its own scale', () => {
+        const s = session('scaled', t0);
+        addReview(s, review('x = 2', 3, t0 + 130_000, {score: 4, scale: {min: 1, max: 5}}), snap('x = 2', 3, t0 + 120_000), {now: t0 + 130_000});
+        const list = document.createElement('ul');
+        renderList(list, [metaOf(s)], 'scaled', () => {});
+        expect(text(list.querySelector('button.session'))).toContain('4 / 5');
+        const root = document.createElement('div');
+        renderSession(root, s, {onExport() {}, onDelete() {}}, new Set());
+        expect(text(root)).toContain('Review 4 / 5');
+        expect(text(root)).toContain('final score 4 / 5');
+    });
+
     it('shows a timeline of snapshots and reviews, code as text with line numbers and a diff', () => {
         const detail = document.createElement('main');
         const s = session();

@@ -1,6 +1,9 @@
 import {describe, expect, it} from 'vitest';
-import {SYSTEM_PROMPT, buildUserMessage} from '../src/review/prompt.js';
+import {buildUserMessage, scoreRubric, systemPrompt} from '../src/review/prompt.js';
 import type {Pack} from '../src/shared/pack.js';
+import {DEFAULT_SCALE, LEGACY_SCALE} from '../src/shared/score.js';
+
+const SYSTEM_PROMPT = systemPrompt(DEFAULT_SCALE);
 
 const snap = (code: string) => ({
     code, language: 'python', versionId: 1, capturedAt: 0,
@@ -127,5 +130,41 @@ describe('question pack in the prompt', () => {
         expect(SYSTEM_PROMPT).toContain('When a scoring rubric is given, score against it instead of the generic scale above. '
             + 'A reference solution shows one good answer; the candidate need not match it, and a different correct approach is not a flaw. '
             + 'Known pitfalls are mistakes to check for, not a checklist to reward.');
+    });
+});
+
+describe('scoreRubric', () => {
+    it('reads exactly as the old fixed table for 1-6', () => {
+        expect(scoreRubric(LEGACY_SCALE)).toBe(`Score 1-6 in steps of 0.5:
+1 — no working approach or fundamental misunderstanding
+2 — partial approach; major correctness bugs; poor structure
+3 — handles the main case; notable bugs or missed edge cases; messy
+4 — correct with minor issues; reasonable structure and naming
+5 — clean and correct; handles edge cases; sound complexity; nits only
+6 — exemplary; optimal approach, idiomatic, would approve as-is`);
+    });
+
+    it('anchors 1-5 at each whole score, the middle one at "handles the main case"', () => {
+        expect(scoreRubric(DEFAULT_SCALE)).toBe(`Score 1-5 in steps of 0.5:
+1 — no working approach or fundamental misunderstanding
+2 — partial approach; major correctness bugs; poor structure
+3 — handles the main case; notable bugs or missed edge cases; messy
+4 — clean and correct; handles edge cases; sound complexity; nits only
+5 — exemplary; optimal approach, idiomatic, would approve as-is`);
+    });
+
+    it('anchors a wide range at its ends and quarters, in whole points', () => {
+        const lines = scoreRubric({min: 0, max: 100}).split('\n');
+        expect(lines[0]).toBe('Score 0-100 in steps of 1:');
+        expect(lines.slice(1).map(l => l.split(' — ', 1)[0])).toEqual(['0', '25', '50', '75', '100']);
+        expect(scoreRubric({min: 0, max: 10}).split('\n').slice(1).map(l => l.split(' — ', 1)[0])).toEqual(['0', '2.5', '5', '7.5', '10']);
+    });
+
+    it('is the system prompt\'s scale, which keeps the integrity and readability rules', () => {
+        const prompt = systemPrompt({min: 0, max: 100});
+        expect(prompt).toContain(`\n${scoreRubric({min: 0, max: 100})}\n`);
+        expect(prompt).not.toContain('Score 1-6');
+        expect(prompt).toContain('category "integrity"');
+        expect(prompt).toContain('lower the score for it (by at least 0.5)');
     });
 });

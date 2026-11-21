@@ -28,6 +28,11 @@ beforeEach(() => {
     };
 });
 
+const scoreScale = async () => {
+    const settings = await getSettings();
+    return settings.scoreScale;
+};
+
 const effort = async () => {
     const {reasoningEffort} = await getSettings();
     return reasoningEffort;
@@ -36,8 +41,20 @@ const effort = async () => {
 describe('settings', () => {
     it('returns defaults when empty', async () => {
         expect(await getSettings()).toEqual({
-            apiKeys: {}, model: 'gpt-6.2-astra', autoAnalyze: true, customOrigins: [], baseUrl: 'https://api.openai.com/v1', highlightInEditor: true, reasoningEffort: 'low', recordHistory: true,
+            apiKeys: {}, model: 'gpt-6.2-astra', autoAnalyze: true, customOrigins: [], baseUrl: 'https://api.openai.com/v1', highlightInEditor: true, reasoningEffort: 'low', recordHistory: true, scoreScale: {min: 1, max: 5},
         });
+    });
+    it('defaults the score range to 1-5, keeps a valid stored one and drops an invalid one', async () => {
+        await chrome.storage.local.set({settings: {model: 'm'}});
+        expect(await scoreScale()).toEqual({min: 1, max: 5});
+        await chrome.storage.local.set({settings: {scoreScale: {min: 0, max: 100}}});
+        expect(await scoreScale()).toEqual({min: 0, max: 100});
+        for (const bad of [{min: 4, max: 5}, {min: 0, max: 200}, {min: '1', max: '5'}, null, 'x']) {
+            // eslint-disable-next-line no-await-in-loop -- one stored value at a time
+            await chrome.storage.local.set({settings: {scoreScale: bad}});
+            // eslint-disable-next-line no-await-in-loop -- one stored value at a time
+            expect(await scoreScale()).toEqual({min: 1, max: 5});
+        }
     });
     it('defaults reasoningEffort to low when absent or invalid, keeps saved valid values', async () => {
         await chrome.storage.local.set({settings: {model: 'm'}});

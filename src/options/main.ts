@@ -13,6 +13,7 @@ import {
 } from '../settings.js';
 import {bindSettingCheckbox} from './checkboxes.js';
 import {OTHER_MODEL, buildModelOptions} from './models.js';
+import {bindScoreScale} from './scale.js';
 import {localPermissionPattern, syncBaseUrlField, syncKeyField} from './provider.js';
 
 const $ = <T extends HTMLElement>(id: string) => document.querySelector<T>(`#${id}`)!;
@@ -309,6 +310,7 @@ async function init(): Promise<void> {
     bindSettingCheckbox($<HTMLInputElement>('autoAnalyze'), 'autoAnalyze', s, saveSettings);
     bindSettingCheckbox($<HTMLInputElement>('highlightInEditor'), 'highlightInEditor', s, saveSettings);
     bindSettingCheckbox($<HTMLInputElement>('recordHistory'), 'recordHistory', s, saveSettings);
+    bindScoreScale({min: $<HTMLInputElement>('scoreMin'), max: $<HTMLInputElement>('scoreMax'), message: $('scoreMsg')}, s, saveSettings);
     $('reasoningEffort').addEventListener('change', () => {
         const v = $<HTMLSelectElement>('reasoningEffort').value as ReasoningEffort;
         if (REASONING_EFFORTS.includes(v)) {

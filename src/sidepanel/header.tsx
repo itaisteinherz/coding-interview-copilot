@@ -1,29 +1,35 @@
 import {useEffect, useState} from 'preact/hooks';
 import {clock} from '../shared/clock.js';
-import {bandOf} from '../shared/score.js';
+import {
+    DEFAULT_SCALE,
+    bandOf,
+    scaleOf,
+    type ScoreScale,
+} from '../shared/score.js';
 import {PHASES, type PanelState, type Phase} from '../shared/types.js';
 import {capitalize, seconds, shortTime} from './ui.js';
 import {
-    currentEntry,
     deltaText,
-    earlierEntries,
     errorHeadline,
+    previousEntry,
     reviewNumber,
+    scoresOnScale,
 } from './view.js';
 
 /**
-"4 → 5 ▲1" once an earlier review exists in this tab, "5 /6" for a first review, "– /6" before any.
+"4 → 5 ▲1" once an earlier review on the same range exists in this tab, "4 /5" otherwise (out of the review's own
+range), "– /5" (the configured range) before any.
 */
-function Score({state}: {state: PanelState}) {
+function Score({state, scale}: {state: PanelState; scale: ScoreScale}) {
     const {review} = state;
     if (!review) {
-        return <span id='score' class='score none'>– <span class='of'>/6</span></span>;
+        return <span id='score' class='score none'>– <span class='of'>{`/${scale.max}`}</span></span>;
     }
 
-    const previous = earlierEntries(state).at(-1);
+    const previous = previousEntry(state);
     const delta = previous && deltaText(previous.score, review.score);
     return (
-        <span id='score' class={`score ${bandOf(review.score)}`} data-score={String(review.score)}>
+        <span id='score' class={`score ${bandOf(review.score, scaleOf(review))}`} data-score={String(review.score)}>
             {previous && delta
                 ? (
                     <>
@@ -34,7 +40,7 @@ function Score({state}: {state: PanelState}) {
                     </>
                 )
                 : (
-                    <><b>{String(review.score)}</b> <span class='of'>/6</span></>
+                    <><b>{String(review.score)}</b> <span class='of'>{`/${scaleOf(review).max}`}</span></>
                 )}
         </span>
     );
@@ -42,16 +48,14 @@ function Score({state}: {state: PanelState}) {
 
 const SPARK_W = 44;
 const SPARK_H = 22;
-const yOf = (score: number) => (SPARK_H - 3 - ((score - 1) / 5 * (SPARK_H - 6))).toFixed(1);
 
 /**
-This tab's review scores, oldest to newest; a hollow point at the end while the next review runs.
+This tab's review scores on the shown review's range, oldest to newest; a hollow point at the end while the next review runs.
 */
 export function Sparkline({state}: {state: PanelState}) {
-    const scores = state.timeline.map(item => item.score);
-    if (state.review && !currentEntry(state)) {
-        scores.push(state.review.score); // A review persisted before the timeline existed
-    }
+    const scores = scoresOnScale(state);
+    const scale = state.review ? scaleOf(state.review) : DEFAULT_SCALE;
+    const yOf = (score: number) => (SPARK_H - 3 - ((score - scale.min) / (scale.max - scale.min) * (SPARK_H - 6))).toFixed(1);
 
     const isPending = state.status === 'analyzing' && scores.length > 0;
     const slots = scores.length + (isPending ? 1 : 0);
@@ -73,7 +77,7 @@ export function Sparkline({state}: {state: PanelState}) {
                                 <circle class='spark-pending' cx={xOf(scores.length)} cy={yOf(last)} r={2.6}/>
                             </>
                         )}
-                        <circle class={`spark-last ${bandOf(last)}`} cx={xOf(scores.length - 1)} cy={yOf(last)} r={2.8}/>
+                        <circle class={`spark-last ${bandOf(last, scale)}`} cx={xOf(scores.length - 1)} cy={yOf(last)} r={2.8}/>
                     </>
                 )}
         </svg>
@@ -126,10 +130,11 @@ function scoreTitle(state: PanelState): string {
         return title;
     }
 
-    const previous = earlierEntries(state).at(-1);
+    const previous = previousEntry(state);
     const change = previous ? `, ${deltaText(previous.score, review.score).word.toLowerCase()} ${previous.score}` : '';
-    const scores = state.timeline.map(item => item.score).join(', ');
-    return `#${reviewNumber(state)} scored ${review.score}/6 ${capitalize(bandOf(review.score))}${change}. Scores in this tab: ${scores}. ${title}`;
+    const scale = scaleOf(review);
+    const scores = scoresOnScale(state).join(', ');
+    return `#${reviewNumber(state)} scored ${review.score}/${scale.max} ${capitalize(bandOf(review.score, scale))}${change}. Scores in this tab: ${scores}. ${title}`;
 }
 
 // Short labels so five steps fit side by side in a narrow panel; the full label is the step's tooltip.
@@ -174,6 +179,10 @@ const GEAR = 'M8 5.6a2.4 2.4 0 1 0 0 4.8 2.4 2.4 0 0 0 0-4.8Z'
 
 type HeaderProps = {
     state: PanelState;
+    /**
+    The configured range, shown before the tab's first review; 1-5 until the settings load.
+    */
+    scale?: ScoreScale;
     onAnalyze(): void;
     onOpenHistory(): void;
     onOpenOptions(): void;
@@ -185,7 +194,7 @@ Score (opens History), sparkline, status, the time since the first review, Histo
 and the progress bar while a review runs.
 */
 export function Header({
-    state, onAnalyze, onOpenHistory, onOpenOptions, now = Date.now,
+    state, scale = DEFAULT_SCALE, onAnalyze, onOpenHistory, onOpenOptions, now = Date.now,
 }: HeaderProps) {
     const isBusy = state.status === 'analyzing';
     const {clockStartedAt} = state;
@@ -212,7 +221,7 @@ export function Header({
         <>
             <div class='row'>
                 <button id='scoreLink' type='button' class='scorelink' title={scoreTitle(state)} onClick={onOpenHistory}>
-                    <Score state={state}/>
+                    <Score state={state} scale={scale}/>
                     <span id='spark' class='spark-wrap'><Sparkline state={state}/></span>
                     <span class='sr-only'>Open this session in History</span>
                 </button>

@@ -1,11 +1,12 @@
 import type {ComponentChildren} from 'preact';
 import {useLayoutEffect, useRef} from 'preact/hooks';
-import type {Pack} from '../shared/pack.js';
+import {isRubricOutside, type Pack} from '../shared/pack.js';
+import type {ScoreScale} from '../shared/score.js';
 import type {PanelState} from '../shared/types.js';
 import {lineCount, seconds, shortTime} from './ui.js';
 import {currentEntry, reviewNumber} from './view.js';
 
-export type PanelSettings = {autoAnalyze: boolean; highlightInEditor: boolean};
+export type PanelSettings = {autoAnalyze: boolean; highlightInEditor: boolean; scoreScale: ScoreScale};
 
 const exact = (n: number) => n.toLocaleString('en-US');
 const compactFormat = new Intl.NumberFormat('en-US', {notation: 'compact', maximumFractionDigits: 1});
@@ -105,8 +106,10 @@ export function SetupTab({
         }
     });
 
-    const {review} = state;
+    const {review, pack} = state;
     const count = state.timeline.at(-1)?.seq ?? (review ? 1 : 0);
+    const scale = settings?.scoreScale;
+    const isOutside = pack !== null && scale !== undefined && isRubricOutside(pack, scale);
     return (
         <>
             <div id='problemField' hidden={state.status === 'no-pad' || state.status === 'no-editor'}>
@@ -115,7 +118,8 @@ export function SetupTab({
                 </label>
                 <select
                     id='pack'
-                    value={state.pack?.id ?? ''}
+                    value={pack?.id ?? ''}
+                    aria-describedby={isOutside ? 'packWarning' : undefined}
                     onChange={event => {
                         onPack(event.currentTarget.value === '' ? null : event.currentTarget.value);
                     }}
@@ -123,6 +127,7 @@ export function SetupTab({
                     <option value=''>None</option>
                     {packs.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
                 </select>
+                {isOutside && <p id='packWarning' class='pack-warn'>{`This pack's rubric uses scores outside ${scale.min}–${scale.max}.`}</p>}
                 <label class='field-label' for='problem'>
                     Problem statement <span class='opt'>optional, sent with each review</span>
                 </label>

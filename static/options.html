@@ -31,6 +31,11 @@
   label.check input { width: auto; margin: 0; }
   label.check + .hint { margin: 0 0 0 24px; }
   .pack-msgs li { display: block; border: 0; padding: 2px 0; }
+  fieldset.range { margin: 16px 0 0; padding: 0; border: 0; min-width: 0; }
+  fieldset.range legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
+  .range-row { display: flex; gap: 8px; align-items: center; }
+  .range-row input { width: 6em; }
+  input[aria-invalid="true"] { border-color: var(--error); }
   .pack-msgs .msg { margin: 0 0 0 6px; }
   a { color: #0969da; }
   @media (prefers-color-scheme: dark) { a { color: #58a6ff; } }
@@ -116,6 +121,39 @@
             Highlight in editor
         </label>
         <p class="hint">Mark issue lines in your own editor. Only you see them; turn this off before you share your screen.</p>
+        <fieldset id="scoreRange" class="range">
+            <legend>Score range</legend>
+            <div class="range-row">
+                <input
+                    id="scoreMin"
+                    type="number"
+                    aria-describedby="scoreMsg"
+                    aria-label="Lowest score"
+                    inputmode="numeric"
+                    max="100"
+                    min="0"
+                    step="1"
+                >
+                <span aria-hidden="true">to</span>
+                <input
+                    id="scoreMax"
+                    type="number"
+                    aria-describedby="scoreMsg"
+                    aria-label="Highest score"
+                    inputmode="numeric"
+                    max="100"
+                    min="0"
+                    step="1"
+                >
+            </div>
+            <!-- eslint-disable-next-line @html-eslint/require-content -- validation message filled at runtime -->
+            <p
+                id="scoreMsg"
+                class="msg"
+                aria-live="polite"
+            ></p>
+        </fieldset>
+        <p class="hint">Reviews score from the lowest to the highest, in half points up to a 10-point range and in whole points above it. Past reviews keep the range they were scored in.</p>
 
         <h2>History</h2>
         <label class="check">

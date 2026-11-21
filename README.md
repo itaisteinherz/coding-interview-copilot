@@ -9,7 +9,7 @@ A Chrome/Brave extension for interviewers. It reviews the code a candidate write
 ## What it does
 
 - **Reviews the code** with an LLM. It reports bugs, syntax errors, code smells and unreadable code, each tied to its lines, and never whitespace nits.
-- **Scores the solution** from 1 to 6, with a short summary: Overall, Strengths, Issues, Complexity.
+- **Scores the solution** from 1 to 5 (or a range you set), with a short summary: Overall, Strengths, Issues, Complexity.
 - **Suggests questions** to ask the candidate.
 - **Highlights issues in your editor.** Point at an issue in the panel to light up its lines; click it to jump there.
 - **Tracks progress.** Each review shows its score change since the previous one, tags issues NEW, SAME or FIXED, and adds a line to a timeline.
@@ -39,6 +39,7 @@ In the extension's **Options** (the ⚙ in the panel header):
 - **Provider and API key:** OpenAI, Together AI, Anthropic, or any OpenAI-compatible provider that supports the Responses API. Keys stay in this browser. **Test key** checks the key and the model.
 - **Local models:** Ollama or LM Studio, no key needed; the browser asks to reach the app. If Ollama answers 403, start it with `OLLAMA_ORIGINS=chrome-extension://*`.
 - **Model and reasoning effort:** effort is low by default. Higher is slower and costlier, but may catch subtler issues.
+- **Score range:** 1–5 by default; set any whole-number range from 0 to 100.
 - **Toggles:** Auto-analyze, Highlight in editor and Record code history are all on by default. Each automatic review is a paid API call.
 - **Other pads:** add a site next to the built-in rustpad.io. It works if its editor is Monaco exposed as `window.monaco` (a self-hosted Rustpad, say) or CodeMirror 5 or 6. Pads that bundle Monaco without exposing it are not supported yet.
 

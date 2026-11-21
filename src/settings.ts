@@ -1,3 +1,5 @@
+import {DEFAULT_SCALE, parseScale, type ScoreScale} from './shared/score.js';
+
 export type ReasoningEffort = 'low' | 'medium' | 'high';
 export const REASONING_EFFORTS: readonly ReasoningEffort[] = ['low', 'medium', 'high'];
 
@@ -19,6 +21,10 @@ export type Settings = {
     Keep a local history of each pad's code and reviews (History page; deleted after 30 days).
     */
     recordHistory: boolean;
+    /**
+    The range reviews score in; each review keeps the range it was scored in.
+    */
+    scoreScale: ScoreScale;
 };
 
 // Anthropic uses the Claude Messages API; any other base URL must serve the OpenAI Responses API.
@@ -42,6 +48,7 @@ export const DEFAULT_SETTINGS: Settings = {
     highlightInEditor: true,
     reasoningEffort: 'low',
     recordHistory: true,
+    scoreScale: DEFAULT_SCALE,
 };
 
 const KEY = 'settings';
@@ -83,6 +90,11 @@ export async function getSettings(): Promise<Settings> {
     if (!REASONING_EFFORTS.includes(s.reasoningEffort)) {
         s.reasoningEffort = DEFAULT_SETTINGS.reasoningEffort;
     }
+
+    // Settings from before the range was configurable have none: they get the 1-5 default, as does a broken value.
+    const {min, max} = (s.scoreScale ?? {}) as {min?: unknown; max?: unknown};
+    const scale = typeof min === 'number' && typeof max === 'number' ? parseScale(min, max) : {error: 'missing'};
+    s.scoreScale = 'error' in scale ? DEFAULT_SETTINGS.scoreScale : scale;
 
     // Legacy single key: it was entered for whichever provider was stored, so bind it to that origin.
     const trimmedLegacy = legacy?.trim() ?? '';

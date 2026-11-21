@@ -129,6 +129,7 @@ export function addReview(s: Session, review: Review, snap: Snapshot, {now, prob
         at: review.reviewedAt,
         snapshotSeq: target.seq,
         score: review.score,
+        ...(review.scale && {scale: review.scale}),
         ...(review.summary && {summary: review.summary}),
         ...(review.scoreRationale !== undefined && {scoreRationale: review.scoreRationale}),
         issues: review.issues,
@@ -178,6 +179,7 @@ export function enforceCaps(s: Session, caps = DEFAULT_CAPS): void {
 }
 
 export function metaOf(s: Session): SessionMeta {
+    const last = s.reviews.at(-1);
     return {
         id: s.id,
         padUrl: s.padUrl,
@@ -186,7 +188,8 @@ export function metaOf(s: Session): SessionMeta {
         language: s.language,
         snapshotCount: s.snapshots.length,
         reviewCount: s.reviews.length,
-        lastScore: s.reviews.at(-1)?.score ?? null,
+        lastScore: last?.score ?? null,
+        ...(last?.scale && {lastScale: last.scale}),
     };
 }
 

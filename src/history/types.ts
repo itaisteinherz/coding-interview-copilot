@@ -1,3 +1,4 @@
+import type {ScoreScale} from '../shared/score.js';
 import type {
     Issue,
     Question,
@@ -17,6 +18,10 @@ export type HistoryReview = {
     */
     snapshotSeq: number;
     score: number;
+    /**
+    Missing (1-6) on reviews recorded before the range was configurable.
+    */
+    scale?: ScoreScale;
     summary?: ReviewSummary;
     /**
     Free-text summary of reviews made before the bulleted summary existed.
@@ -55,6 +60,7 @@ export type SessionMeta = {
     snapshotCount: number;
     reviewCount: number;
     lastScore: number | null;
+    lastScale?: ScoreScale;
 };
 
 export type HistoryIndex = Record<string, SessionMeta>;

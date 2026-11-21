@@ -63,7 +63,7 @@ that stops repainting is kept. The review wait times out after 30 s in mock mode
 | Monaco `versionId` unchanged across each Analyze (candidate idle) | Analysis is read-only. |
 | Rustpad user list shows exactly 2 users | Candidate plus the interviewer's own pad tab; the extension adds no participant. |
 | Progress stepper walked from "Sending code" to "Checking result" with elapsed seconds (read from each step's tooltip; the visible labels are Send to Check) | The stepper works, for both reviews. |
-| Score matches `^\d(\.5)? \/ 6$`, at least 1 issue and 1 question, usage line present (its tooltip reads `Tokens: N in · N out`) | Review rendered in the panel. |
+| Score matches `^\d(\.5)? \/ 5$`, at least 1 issue and 1 question, usage line present (its tooltip reads `Tokens: N in · N out`) | Review rendered in the panel. |
 | One marking per issue with a line, in the interviewer's editor; hover shows the issue | Highlights work. |
 | An issue below the fold existed and clicking it scrolled the editor to it | Click-to-jump really scrolls. |
 | No `cic-` decorations, `.cic-line`/`.cic-bar` or highlight style in the candidate's pad | The candidate sees nothing. |

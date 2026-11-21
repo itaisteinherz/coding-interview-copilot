@@ -55,7 +55,7 @@ export function renderList(container: HTMLElement, metas: SessionMeta[], selecte
             `${m.snapshotCount} snapshot${m.snapshotCount === 1 ? '' : 's'}`,
             `${m.reviewCount} review${m.reviewCount === 1 ? '' : 's'}`,
         ];
-        const score = element('span', 'score', m.lastScore === null ? '–' : formatScore(m.lastScore));
+        const score = element('span', 'score', m.lastScore === null ? '–' : formatScore(m.lastScore, m.lastScale));
         const b = button('', 'session', () => {
             onSelect(m.id);
         });
@@ -178,7 +178,7 @@ function reviewEntry(r: HistoryReview, reviewed: HistorySnapshot | undefined): H
     ].filter(m => m !== '');
 
     const time = element('span', 'time', clock(r.at));
-    const score = element('span', 'score', formatScore(r.score));
+    const score = element('span', 'score', formatScore(r.score, r.scale));
     const section = element('section', 'entry review', element('h3', undefined, time, ' Review ', score), element('p', 'muted', meta.join(' · ')));
     if (r.summary) {
         section.append(summaryList(r.summary));
@@ -207,7 +207,7 @@ function sessionHeader(s: Session, handlers: SessionHandlers): HTMLElement {
         s.language,
         `${s.snapshots.length} snapshots`,
         `${s.reviews.length} reviews`,
-        final ? `final score ${formatScore(final.score)}` : 'not reviewed',
+        final ? `final score ${formatScore(final.score, final.scale)}` : 'not reviewed',
     ].filter(f => f !== '');
     const title = element('div', undefined, element('h2', undefined, padName(s.padUrl)), element('p', 'muted url', s.padUrl), element('p', 'muted', facts.join(' · ')));
     const actions = element('div', 'actions', button('Export Markdown', 'primary', handlers.onExport), button('Delete session', 'danger', handlers.onDelete));

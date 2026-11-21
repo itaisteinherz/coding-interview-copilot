@@ -82,7 +82,7 @@ function show(state: PanelState): void {
 async function loadSettings(): Promise<void> {
     try {
         const s = await getSettings();
-        settings = {autoAnalyze: s.autoAnalyze, highlightInEditor: s.highlightInEditor};
+        settings = {autoAnalyze: s.autoAnalyze, highlightInEditor: s.highlightInEditor, scoreScale: s.scoreScale};
     } catch {
         settings = null;
     }

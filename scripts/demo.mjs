@@ -164,7 +164,7 @@ const visibleLines = page => page.evaluate(() => {
 const isVisible = (view, line) => view.ranges.some(([a, b]) => a <= line && line <= b);
 const reviewInPanel = panel => panel.evaluate(() => ({
     // The header badge reads "4 → 5 ▲1"; data-score is the shown review's score.
-    score: document.querySelector('#score[data-score]') ? `${document.querySelector('#score').dataset.score} / 6` : '',
+    score: document.querySelector('#score[data-score]') ? `${document.querySelector('#score').dataset.score} / 5` : '',
     // Model and tokens live on the Setup tab (rendered even while another tab is shown), in plain words.
     usage: [...document.querySelectorAll('#setup dl.kv')].map(dl => dl.textContent).join(' | '),
     meta: document.querySelector('.rev-meta')?.textContent ?? '',
@@ -625,13 +625,13 @@ try {
         check(`progress stepper #${n} walked through the steps and showed elapsed seconds`, walked, `${p.phases.join(' > ')}; last elapsed ${p.elapsed}`);
     }
 
-    check('panel rendered a score like \'3.5 / 6\'', /^\d(?:\.5)? \/ 6$/u.test(state.review1.score), state.review1.score);
+    check('panel rendered a score like \'3.5 / 5\'', /^\d(?:\.5)? \/ 5$/u.test(state.review1.score), state.review1.score);
     check('panel rendered at least 1 issue and 1 question', state.review1.issues >= 1 && state.review1.questions >= 1, `${state.review1.issues} issues, ${state.review1.questions} questions`);
     check('Setup shows the tokens in plain words', /Sent[\d,]+ tokens.*Received[\d,]+ tokens/u.test(state.review1.usage), state.review1.usage);
     const isMarked = state.decorations1.length === lines1.length && state.interviewerDom1.marks > 0;
     const markDetail = `${state.decorations1.length} decorations, ${lines1.length} issue lines, ${state.interviewerDom1.marks} DOM marks`;
     check('interviewer\'s editor shows one marking per issue with a line (review 1)', isMarked, markDetail);
-    check('second review rendered after the fix', /^\d(?:\.5)? \/ 6$/u.test(state.review2.score), state.review2.score);
+    check('second review rendered after the fix', /^\d(?:\.5)? \/ 5$/u.test(state.review2.score), state.review2.score);
     check('Setup shows the session totals after the second review', /Reviews2, since .*Tokens.* sent · .* received/u.test(state.review2.usage), state.review2.usage);
     check('markings updated to the second review', state.decorations2.length === lines2.length, `${JSON.stringify(state.decorations1)} -> ${JSON.stringify(state.decorations2)}`);
 } catch (error) {
@@ -679,7 +679,7 @@ if (lists.length === 3 && lists.every(Boolean) && marks.end) {
         ['start', 'interviewer', 'The candidate types a solution in Rustpad'],
         ['interviewer', 'analyze1', 'The interviewer sees the same pad, plus the Copilot side panel'],
         ['analyze1', 'review1', 'Analyze: the panel shows each step while the model works'],
-        ['review1', 'hover', 'Score from 1 to 6, issues and questions to ask'],
+        ['review1', 'hover', 'Score from 1 to 5, issues and questions to ask'],
         ['hover', 'jump', 'Issues are highlighted in the interviewer\'s editor; hover to read one'],
         ['jump', 'candidateView', 'Click an issue to jump to it'],
         ['candidateView', 'usage', 'The candidate\'s screen: no markings. They see nothing'],

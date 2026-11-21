@@ -1,28 +1,66 @@
 /**
-Clamp to [1, 6] and round to the nearest 0.5 (halves round up); NaN -> 1.
+The range reviews score in: whole numbers, 0 <= min < max <= 100, at least 2 points apart.
 */
-export function normalizeScore(raw: number): number {
-    if (Number.isNaN(raw)) {
-        return 1;
+export type ScoreScale = {min: number; max: number};
+
+export const DEFAULT_SCALE: ScoreScale = {min: 1, max: 5};
+/**
+The fixed range before it was configurable: a review or timeline entry without a scale is out of 6.
+*/
+export const LEGACY_SCALE: ScoreScale = {min: 1, max: 6};
+
+export const scaleOf = (x: {scale?: ScoreScale}): ScoreScale => x.scale ?? LEGACY_SCALE;
+export const isSameScale = (a: ScoreScale, b: ScoreScale): boolean => a.min === b.min && a.max === b.max;
+
+export function parseScale(min: number, max: number): ScoreScale | {error: string} {
+    if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max)) {
+        return {error: 'Scores must be whole numbers.'};
     }
 
-    const clamped = Math.min(6, Math.max(1, raw));
-    return Math.round(clamped * 2) / 2;
+    if (min < 0) {
+        return {error: 'The lowest score must be 0 or more.'};
+    }
+
+    if (max > 100) {
+        return {error: 'The highest score must be 100 or less.'};
+    }
+
+    return max - min >= 2 ? {min, max} : {error: 'The range must span at least 2 points.'};
+}
+
+/**
+Half points on a range of up to 10 points, whole points on a wider one.
+*/
+export const scoreStep = (scale: ScoreScale): number => (scale.max - scale.min <= 10 ? 0.5 : 1);
+
+/**
+Clamp to the scale and round to its step (halves round up); NaN -> min.
+*/
+export function normalizeScore(raw: number, scale: ScoreScale): number {
+    if (Number.isNaN(raw)) {
+        return scale.min;
+    }
+
+    const clamped = Math.min(scale.max, Math.max(scale.min, raw));
+    const step = scoreStep(scale);
+    return Math.round(clamped / step) * step;
 }
 
 export type Band = 'weak' | 'mixed' | 'solid' | 'strong';
 
 /**
-The word for a score: up to 2 weak, up to 3.5 mixed, up to 4.5 solid, above that strong.
+The word for a score by its place in the range. The bounds are the old 1-6 bands (up to 2 weak, up to 3.5 mixed,
+up to 4.5 solid, above that strong) as fractions of that range, so a 1-6 scale bands exactly as before.
 */
-export function bandOf(score: number): Band {
-    if (score <= 2) {
+export function bandOf(score: number, scale: ScoreScale): Band {
+    const f = (score - scale.min) / (scale.max - scale.min);
+    if (f <= 0.2) {
         return 'weak';
     }
 
-    if (score <= 3.5) {
+    if (f <= 0.5) {
         return 'mixed';
     }
 
-    return score <= 4.5 ? 'solid' : 'strong';
+    return f <= 0.7 ? 'solid' : 'strong';
 }

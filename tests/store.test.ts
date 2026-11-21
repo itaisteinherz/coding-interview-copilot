@@ -261,6 +261,18 @@ describe('TabStore timeline, changes and asked questions', () => {
         expect(second.changes?.fixed.map(i => i.message)).toEqual(['no guard for k']);
     });
 
+    it('stamps each entry with its review\'s scale and bands it on that scale; an unstamped review bands on 1-6', () => {
+        const s = new TabStore();
+        s.onSnapshot(1, snap(1));
+        run(s, reviewWith(1, 1000, 4, []));
+        run(s, {...reviewWith(1, 2000, 4, []), scale: {min: 1, max: 5}});
+        expect(s.state(1, []).timeline.map(entry => [entry.score, entry.band, entry.scale])).toEqual([
+            [4, 'solid', undefined],
+            [4, 'strong', {min: 1, max: 5}],
+        ]);
+        expect(s.state(1, []).timeline[0]).not.toHaveProperty('scale');
+    });
+
     it('caps the timeline at 20 entries but keeps counting reviews', () => {
         const s = new TabStore();
         s.onSnapshot(1, snap(1));
