@@ -114,7 +114,7 @@ export function createBackground(deps: Deps) {
   Auto-analyze owes this tab a review: its code changed since the review (or has none), is not empty and did not just fail.
   */
     function isAutoOwed(tabId: number): boolean {
-        if (!isAutoOn || !store.has(tabId)) {
+        if (!isAutoOn || !store.isArmed(tabId)) {
             return false;
         }
 
@@ -335,7 +335,10 @@ export function createBackground(deps: Deps) {
             }
         }
 
-        void deps.history?.snapshot(tabId, message.snapshot, {padUrl, problem: store.state(tabId, packs).problem}).catch(noop);
+        if (store.isArmed(tabId)) {
+            void deps.history?.snapshot(tabId, message.snapshot, {padUrl, problem: store.state(tabId, packs).problem}).catch(noop);
+        }
+
         persist(tabId);
         try {
             const settings = await deps.getSettings();
@@ -415,6 +418,12 @@ export function createBackground(deps: Deps) {
         }
 
         await ensureLoaded(id);
+        // Opening the copilot on a tab is what allows its code to be sent for review or recorded; the flag outlives the panel.
+        const isNewlyArmed = store.arm(id);
+        if (isNewlyArmed) {
+            persist(id);
+        }
+
         // Before the port can receive a push: a restarted worker has no packs yet and would show the pack as none.
         await refreshPacks();
         if (!ports.has(id)) {
@@ -432,6 +441,16 @@ export function createBackground(deps: Deps) {
             isAutoOn = settings.autoAnalyze;
         } catch {
             // Keep the last known setting
+        }
+
+        if (isNewlyArmed) {
+            // Start the session with the code the interviewer sees now, then review it if auto-analyze owes it.
+            const {snapshot, padUrl: pad, problem} = store.state(id, packs);
+            if (snapshot) {
+                void deps.history?.snapshot(id, snapshot, {padUrl: pad ?? undefined, problem}).catch(noop);
+            }
+
+            considerAuto(id);
         }
 
         port.postMessage({kind: 'state', state: panelState(id)});

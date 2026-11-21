@@ -423,6 +423,10 @@ describe('service worker', () => {
                 setTimeout: () => 0,
                 clearTimeout() {},
             });
+            const p = fakePort();
+            bg.onPanelConnect(p.port);
+            p.send({kind: 'subscribe', tabId: 1});
+            await flush();
             await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1, PAD);
             await flush();
             await bg.onRelayMessage({kind: 'snapshot', snapshot: {...snap(2), code: 'x = 2'}}, 1, PAD);
@@ -507,6 +511,31 @@ describe('service worker', () => {
             await flush();
             return p;
         };
+
+        it('the armed flag survives a restart; a record without it is not armed', async () => {
+            const data = new Map<string, unknown>();
+            const first = boot(data);
+            await first.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 5);
+            await first.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 6);
+            await subscribe(first, 5);
+            const record = (id: number) => data.get(`tab:${id}`) as {isArmed?: boolean};
+            expect(record(5).isArmed).toBe(true);
+            delete record(6).isArmed; // As written by an older version
+            const rc = vi.fn(async (s: Snapshot) => review(s.versionId));
+            const auto = (d: Map<string, unknown>) => createBackground({
+                store: new TabStore(),
+                getSettings: async () => ({...DEFAULT_SETTINGS, autoAnalyze: true, apiKeys: {'https://api.openai.com': 'k'}}),
+                reviewCode: rc,
+                loadTab: async id => d.get(`tab:${id}`) as never,
+            });
+            const second = auto(data);
+            await second.onRelayMessage({kind: 'snapshot', snapshot: snap(2)}, 6);
+            await flush();
+            expect(rc).not.toHaveBeenCalled();
+            await second.onRelayMessage({kind: 'snapshot', snapshot: snap(2)}, 5);
+            await flush();
+            expect(rc).toHaveBeenCalledTimes(1);
+        });
 
         it('a fresh worker shows the previous review and snapshot, and Analyze needs no new snapshot', async () => {
             const data = new Map<string, unknown>();
@@ -598,7 +627,8 @@ describe('service worker', () => {
             code: text, language: 'python', versionId, capturedAt: 0,
         });
         const reviewOf = (s: Snapshot): Review => ({...review(s.versionId), reviewedCode: s.code});
-        function clock(settings: Partial<Settings> = {}, impl: Rc = async s => reviewOf(s)) {
+        // `isOpened`: a side panel was opened on tab 1 first (only then is a tab reviewed automatically).
+        function clock(settings: Partial<Settings> = {}, impl: Rc = async s => reviewOf(s), isOpened = true) {
             vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'Date']});
             vi.setSystemTime(0);
             const cfg: Settings = {
@@ -619,7 +649,20 @@ describe('service worker', () => {
             });
             const store = new TabStore();
             const bg = createBackground({store, getSettings: async () => cfg, reviewCode: rc});
-            const edit = async (v: number, text: string, tabId = 1) => bg.onRelayMessage({kind: 'snapshot', snapshot: code(v, text)}, tabId);
+            const open = async (tabId: number) => {
+                const p = fakePort();
+                bg.onPanelConnect(p.port);
+                p.send({kind: 'subscribe', tabId});
+                await flush();
+                return p;
+            };
+
+            const opened = isOpened ? open(1) : Promise.resolve();
+            const edit = async (v: number, text: string, tabId = 1) => {
+                await opened;
+                await bg.onRelayMessage({kind: 'snapshot', snapshot: code(v, text)}, tabId);
+            };
+
             const advance = async (ms: number) => {
                 await vi.advanceTimersByTimeAsync(ms);
                 await flush();
@@ -633,7 +676,7 @@ describe('service worker', () => {
             };
 
             return {
-                bg, store, rc, starts, edit, advance, change, maxRunning: () => maxRunning,
+                bg, store, rc, starts, edit, open, advance, change, maxRunning: () => maxRunning,
             };
         }
 
@@ -781,8 +824,9 @@ describe('service worker', () => {
 
         it('turning auto-analyze on reviews tabs whose code is not reviewed yet; turning it off cancels pending starts', async () => {
             const {
-                starts, edit, advance, change,
+                starts, edit, open, advance, change,
             } = clock({autoAnalyze: false});
+            await open(2);
             await edit(1, 'a', 1);
             await edit(1, 'b', 2);
             await change({autoAnalyze: true});
@@ -807,6 +851,42 @@ describe('service worker', () => {
             bg.onTabRemoved(1);
             await advance(30_000);
             expect(starts).toHaveLength(1);
+        });
+
+        it('a tab no panel was opened on is never reviewed automatically', async () => {
+            const {
+                starts, edit, advance,
+            } = clock({}, undefined, false);
+            await edit(1, 'a');
+            await edit(2, 'b');
+            await advance(30_000);
+            expect(starts).toHaveLength(0);
+            expect(vi.getTimerCount()).toBe(0);
+        });
+
+        it('once a panel was opened the tab stays reviewed after the panel disconnects', async () => {
+            const {
+                starts, edit, open, advance,
+            } = clock({}, undefined, false);
+            await edit(1, 'a');
+            await advance(10_000);
+            expect(starts).toHaveLength(0);
+            const p = await open(1); // Arming reviews what the interviewer now sees
+            expect(starts.map(s => s.code)).toEqual(['a']);
+            p.disconnect();
+            await edit(2, 'b');
+            await advance(5000);
+            expect(starts.map(s => s.code)).toEqual(['a', 'b']);
+        });
+
+        it('turning auto-analyze on does not review tabs no panel was opened on', async () => {
+            const {
+                starts, edit, advance, change,
+            } = clock({autoAnalyze: false}, undefined, false);
+            await edit(1, 'a');
+            await change({autoAnalyze: true});
+            await advance(30_000);
+            expect(starts).toHaveLength(0);
         });
 
         it('tells the panel whether the change will be reviewed automatically', async () => {
