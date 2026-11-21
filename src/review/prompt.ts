@@ -1,17 +1,37 @@
 import type {Pack} from '../shared/pack.js';
+import {normalizeScore, scoreStep, type ScoreScale} from '../shared/score.js';
 import type {Snapshot} from '../shared/types.js';
 
 export type ReviewContext = {problem: string; previousQuestions: string[]; pack: Pack | null};
 
-export const SYSTEM_PROMPT = `You are a senior software engineer reviewing a candidate's code during a live coding interview.
+// The wording of the six points of the old fixed 1-6 table, at fractions 0, 0.2, ... 1 of the range.
+const ANCHORS = [
+    'no working approach or fundamental misunderstanding',
+    'partial approach; major correctness bugs; poor structure',
+    'handles the main case; notable bugs or missed edge cases; messy',
+    'correct with minor issues; reasonable structure and naming',
+    'clean and correct; handles edge cases; sound complexity; nits only',
+    'exemplary; optimal approach, idiomatic, would approve as-is',
+];
+
+/**
+The scale table: a line for each whole score on a range of up to 5 points (so 1-6 reads exactly as the old table),
+otherwise lines at the min, the quarters and the max. Each line takes the wording of the nearest old anchor; a tie
+goes to the lower one, so the middle of 1-5 is "handles the main case", in line with its Mixed band.
+*/
+export function scoreRubric(scale: ScoreScale): string {
+    const span = scale.max - scale.min;
+    const fractions = span <= 5 ? Array.from({length: span + 1}, (_, i) => i / span) : [0, 0.25, 0.5, 0.75, 1];
+    const lines = fractions.map(f => {
+        const anchor = ANCHORS[Math.ceil((f * (ANCHORS.length - 1)) - 0.5)];
+        return `${normalizeScore(scale.min + (f * span), scale)} — ${anchor}`;
+    });
+    return [`Score ${scale.min}-${scale.max} in steps of ${scoreStep(scale)}:`, ...lines].join('\n');
+}
+
+export const systemPrompt = (scale: ScoreScale): string => `You are a senior software engineer reviewing a candidate's code during a live coding interview.
 The code may be unfinished; judge what exists, and note what is missing.
-Score 1-6 in steps of 0.5:
-1 — no working approach or fundamental misunderstanding
-2 — partial approach; major correctness bugs; poor structure
-3 — handles the main case; notable bugs or missed edge cases; messy
-4 — correct with minor issues; reasonable structure and naming
-5 — clean and correct; handles edge cases; sound complexity; nits only
-6 — exemplary; optimal approach, idiomatic, would approve as-is
+${scoreRubric(scale)}
 ${[
     'When a scoring rubric is given, score against it instead of the generic scale above.',
     'A reference solution shows one good answer; the candidate need not match it, and a different correct approach is not a flaw.',

@@ -5,6 +5,7 @@ import type {
     TimelineEntry,
 } from '../shared/types.js';
 import type {ReviewError} from '../review/client.js';
+import {isSameScale, scaleOf} from '../shared/score.js';
 
 /**
 Derived facts the header, tabs and tab panels share.
@@ -34,6 +35,31 @@ Earlier reviews in this tab, oldest first (the shown review excluded).
 */
 export function earlierEntries(state: PanelState): TimelineEntry[] {
     return currentEntry(state) ? state.timeline.slice(0, -1) : state.timeline;
+}
+
+/**
+The review before the shown one, to compare scores with; undefined for a first review or when the range changed in between.
+*/
+export function previousEntry(state: PanelState): TimelineEntry | undefined {
+    const previous = earlierEntries(state).at(-1);
+    return previous && state.review && isSameScale(scaleOf(previous), scaleOf(state.review)) ? previous : undefined;
+}
+
+/**
+This tab's scores on the shown review's range, oldest first, the shown review last.
+*/
+export function scoresOnScale(state: PanelState): number[] {
+    if (!state.review) {
+        return [];
+    }
+
+    const scale = scaleOf(state.review);
+    const scores = state.timeline.filter(entry => isSameScale(scaleOf(entry), scale)).map(entry => entry.score);
+    if (!currentEntry(state)) {
+        scores.push(state.review.score); // A review persisted before the timeline existed
+    }
+
+    return scores;
 }
 
 export const ERROR_TEXT: Record<ReviewError['kind'], [headline: string, action?: 'options' | 'retry']> = {

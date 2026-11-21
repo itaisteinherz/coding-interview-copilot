@@ -1,7 +1,7 @@
 import type {ReviewError} from '../review/client.js';
 import type {Pack} from './pack.js';
 import type {ReviewDiff} from './review-diff.js';
-import type {Band} from './score.js';
+import type {Band, ScoreScale} from './score.js';
 
 export type Snapshot = {code: string; language: string; versionId: number; capturedAt: number};
 export type Severity = 'error' | 'warning' | 'info';
@@ -15,6 +15,10 @@ The labelled points at the top of a review, one short sentence each.
 export type ReviewSummary = {overall: string; strengths: string; weaknesses: string; complexity: string};
 export type Review = {
     score: number;
+    /**
+    The range the score is out of, stamped at review time; reviews persisted before it existed are out of 1-6.
+    */
+    scale?: ScoreScale;
     summary?: ReviewSummary;
     /**
     Free-text summary of reviews persisted before `summary` existed; new reviews do not set it.
@@ -66,6 +70,10 @@ export type TimelineEntry = {
     seq: number;
     reviewedAt: number;
     score: number;
+    /**
+    The review's scale; missing (1-6) for entries persisted before it existed.
+    */
+    scale?: ScoreScale;
     band: Band;
     durationMs?: number;
     issues: IssueFingerprint[];

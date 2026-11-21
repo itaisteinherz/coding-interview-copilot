@@ -1,3 +1,5 @@
+import type {ScoreScale} from './score.js';
+
 /**
 A question pack: one interview problem with what the interviewer knows about it, imported as Markdown.
 */
@@ -8,7 +10,10 @@ export type Pack = {
     reference: string;
     pitfalls: string[];
     hints: string[];
-    scoring: Partial<Record<1 | 2 | 3 | 4 | 5 | 6, string>>;
+    /**
+    Rubric text by whole score, 0 to 100.
+    */
+    scoring: Partial<Record<number, string>>;
     questions: string[];
 };
 
@@ -16,7 +21,7 @@ export const MAX_PACK_CHARS = 50_000;
 
 const FENCE = /^\s*(?:```|~~~)/u;
 const LIST_ITEM = /^\s*(?:[*+-]|\d+[).])\s(?<text>.*)$/u;
-const SCORING_LINE = /^(?:[*+-]\s+)?(?<score>[1-6])\s*:(?<text>.*)$/u;
+const SCORING_LINE = /^(?:[*+-]\s+)?(?<score>\d+)\s*:(?<text>.*)$/u;
 
 /**
 List items in order; an indented line that is not an item continues the one before it.
@@ -36,7 +41,7 @@ function listItems(lines: string[]): string[] {
 }
 
 /**
-Lines `N: text` or `- N: text`, N from 1 to 6; blank lines are skipped, any other line is an error.
+Lines `N: text` or `- N: text`, N a whole number from 0 to 100; blank lines are skipped, any other line is an error.
 */
 function parseScoring(lines: string[]): {rubric: Pack['scoring']} | {error: string} {
     const rubric: Pack['scoring'] = {};
@@ -47,11 +52,11 @@ function parseScoring(lines: string[]): {rubric: Pack['scoring']} | {error: stri
         }
 
         const groups = SCORING_LINE.exec(line)?.groups;
-        if (!groups) {
-            return {error: `Scoring line '${line}' must start with a score from 1 to 6.`};
+        if (!groups || Number(groups.score) > 100) {
+            return {error: `Scoring line '${line}' must start with a whole score from 0 to 100.`};
         }
 
-        rubric[Number(groups.score) as keyof Pack['scoring']] = groups.text.trim();
+        rubric[Number(groups.score)] = groups.text.trim();
     }
 
     return {rubric};
@@ -116,4 +121,11 @@ export function parsePack(markdown: string, id: string): Pack | {error: string} 
         scoring: scoring.rubric,
         questions: listItems(sections.get('questions') ?? []),
     };
+}
+
+/**
+True when the pack's rubric has a score outside `scale`, which a review cannot give.
+*/
+export function isRubricOutside(pack: Pack, scale: ScoreScale): boolean {
+    return Object.keys(pack.scoring).map(Number).some(n => n < scale.min || n > scale.max);
 }

@@ -1,6 +1,7 @@
 // Manual smoke test: OPENAI_API_KEY=... npx tsx scripts/smoke.ts
 import {readFileSync} from 'node:fs';
 import {reviewCode} from '../src/review/client.js';
+import {DEFAULT_SCALE} from '../src/shared/score.js';
 
 const apiKey = process.env.OPENAI_API_KEY;
 if (apiKey === undefined || apiKey === '') {
@@ -15,7 +16,7 @@ const r = await reviewCode(
     },
     {problem: 'Two Sum: return indices of two numbers adding to target.', previousQuestions: [], pack: null},
     {
-        apiKey, model: process.env.OPENAI_MODEL ?? 'gpt-6.2-astra', baseUrl: process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1', reasoningEffort: 'medium',
+        apiKey, model: process.env.OPENAI_MODEL ?? 'gpt-6.2-astra', baseUrl: process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1', reasoningEffort: 'medium', scale: DEFAULT_SCALE,
     },
 );
 console.log(JSON.stringify(r, null, 2));

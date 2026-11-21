@@ -152,6 +152,18 @@ describe('review card', () => {
         expect(render(mk({review: {...review, score}})).querySelector('.verdict')!.textContent).toBe(word);
     });
 
+    it.each([
+        [2, 'Mixed'], [3.5, 'Solid'], [4, 'Strong'],
+    ])('on a 1-5 scale, score %d reads %s, and the meta says / 5', (score, word) => {
+        const r = render(mk({review: {...review, score, scale: {min: 1, max: 5}}}));
+        expect(r.querySelector('.verdict')!.textContent).toBe(word);
+        expect(r.querySelector('.rev-meta')!.getAttribute('title')).toBe(`${score} / 5 · reviewed version v3`);
+    });
+
+    it('a review saved without a scale reads out of 6', () => {
+        expect(render(mk({review})).querySelector('.rev-meta')!.getAttribute('title')).toBe('4.5 / 6 · reviewed version v3');
+    });
+
     it('carries no model, tokens or usage line (those live in Setup)', () => {
         const r = render(mk({
             review: {
@@ -280,6 +292,24 @@ describe('earlier timeline', () => {
         ]);
         expect(rows.map(li => li.querySelector('.d')!.getAttribute('title'))).toEqual(['Down from 3', 'Same as 3', 'Up from 2', 'First review in this tab']);
         expect(rows[0].querySelector('.t')!.textContent).toMatch(/\d{1,2}:\d{2}/u);
+    });
+
+    it('shows each earlier score out of its own scale, with no ▲/▼ across a scale change', () => {
+        const scale = {min: 0, max: 100};
+        const section = render(mk({
+            review: {...review, score: 80, scale},
+            timeline: [
+                entry(1, 4, review.reviewedAt - 240_000, 'first review · 3 issues'),
+                {...entry(2, 60, review.reviewedAt - 120_000, '1 fixed'), scale},
+                {...entry(3, 80, review.reviewedAt, '1 fixed'), scale},
+            ],
+        })).querySelector('section.earlier')!;
+        const rows = [...section.querySelectorAll(':scope .rail li')];
+        expect(rows.map(li => li.getAttribute('title'))).toEqual(['#2 · 60 / 100 · 1 fixed', '#1 · 4 / 6 · first review · 3 issues']);
+        expect(rows.map(li => [li.querySelector('.d')!.textContent, li.querySelector('.d')!.getAttribute('title')])).toEqual([
+            ['·', 'The score range changed'],
+            ['·', 'First review in this tab'],
+        ]);
     });
 
     it('ends with a link to the whole session in History', () => {
@@ -582,6 +612,7 @@ describe('click to jump', () => {
 describe('announcement', () => {
     it('announces a finished review and a failure, nothing otherwise', () => {
         expect(announcement(mk({review}))).toBe('Review ready: 4.5 / 6, Solid. 1 error · 1 warning · 1 info · 1 integrity · 1 question');
+        expect(announcement(mk({review: {...review, score: 73, scale: {min: 0, max: 100}}}))).toMatch(/^Review ready: 73 \/ 100, Strong\. /u);
         expect(announcement(mk({status: 'error', error: {kind: 'network', message: 'm'}}))).toBe('Review failed: Couldn\'t reach the provider');
         expect(announcement(mk({status: 'analyzing', review}))).toBe('');
         expect(announcement(mk({review, stale: true}))).toBe('');

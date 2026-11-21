@@ -18,6 +18,8 @@ import {SetupTab, type PanelSettings} from '../src/sidepanel/setup.js';
 import {TabList, type TabName} from '../src/sidepanel/tabs.js';
 import type {Jump} from '../src/sidepanel/ui.js';
 import type {PanelState, Review, TimelineEntry} from '../src/shared/types.js';
+import type {Pack} from '../src/shared/pack.js';
+import {DEFAULT_SCALE, type ScoreScale} from '../src/shared/score.js';
 
 const review: Review = {
     score: 5,
@@ -50,8 +52,8 @@ const base: PanelState = {
     clockStartedAt: null,
 };
 const mk = (p: Partial<PanelState> = {}): PanelState => ({...base, ...p});
-const entry = (seq: number, score: number, reviewedAt: number, durationMs?: number): TimelineEntry => ({
-    seq, reviewedAt, score, band: score <= 2 ? 'weak' : 'solid', durationMs, issues: [], questions: [], change: 'c',
+const entry = (seq: number, score: number, reviewedAt: number, durationMs?: number, scale?: ScoreScale): TimelineEntry => ({ // eslint-disable-line max-params -- a terse fixture builder
+    seq, reviewedAt, score, band: score <= 2 ? 'weak' : 'solid', durationMs, issues: [], questions: [], change: 'c', ...(scale && {scale}),
 });
 const progress = (phase: 'sending' | 'thinking' | 'writing', reached: Array<'sending' | 'started' | 'thinking' | 'writing'>, startedAt = 1000) => ({
     phase, reached, phaseStartedAt: startedAt, startedAt,
@@ -81,8 +83,8 @@ function mount(view: (state: PanelState) => VNode, state: PanelState) {
     };
 }
 
-const mountHeader = (state: PanelState, now?: () => number) => mount(
-    s => <Header state={s} onAnalyze={noop} onOpenHistory={noop} onOpenOptions={noop} now={now}/>,
+const mountHeader = (state: PanelState, now?: () => number, scale?: ScoreScale) => mount(
+    s => <Header state={s} scale={scale} onAnalyze={noop} onOpenHistory={noop} onOpenOptions={noop} now={now}/>,
     state,
 );
 const spark = (state: PanelState) => render(<Sparkline state={state}/>).container.querySelector('svg')!;
@@ -93,9 +95,9 @@ afterEach(() => {
 });
 
 describe('header', () => {
-    it('score badge: "– /6" before any review, "5 /6" for a first one, "4 → 5 ▲1" once an earlier one exists', () => {
+    it('score badge: "– /5" before any review, "5 /6" for a first one saved without a scale, "4 → 5 ▲1" once an earlier one exists', () => {
         const h = mountHeader(mk());
-        expect(h.$('#score').textContent).toBe('– /6');
+        expect(h.$('#score').textContent).toBe('– /5');
         expect(h.$('#score').className).toBe('score none');
         expect(h.$('#score').dataset.score).toBeUndefined();
         h.rerenderWith(mk({review, timeline: [entry(1, 5, review.reviewedAt)]}));
@@ -106,6 +108,36 @@ describe('header', () => {
         expect(h.$('#score').textContent).toBe('4→5▲1');
         expect(h.$('#score .delta').className).toBe('delta up');
         expect(h.$('#scoreLink').title).toBe('#3 scored 5/6 Strong, up from 4. Scores in this tab: 2, 4, 5. Open this session in History');
+    });
+
+    it('score badge out of the review\'s own scale: "4 /5" on the default, "73 /100", and "– /max" of the configured range before any', () => {
+        const scaled = {...review, score: 4, scale: DEFAULT_SCALE};
+        const h = mountHeader(mk({review: scaled, timeline: [entry(1, 4, review.reviewedAt, undefined, DEFAULT_SCALE)]}));
+        expect(h.$('#score').textContent).toBe('4 /5');
+        expect(h.$('#score').className).toBe('score strong');
+        expect(h.$('#scoreLink').title).toMatch(/^#1 scored 4\/5 Strong\./u);
+        h.rerenderWith(mk({review: {...review, score: 73, scale: {min: 0, max: 100}}}));
+        expect(h.$('#score').textContent).toBe('73 /100');
+        expect(h.$('#score').className).toBe('score strong');
+        expect(mountHeader(mk(), undefined, {min: 0, max: 100}).$('#score').textContent).toBe('– /100');
+    });
+
+    it('shows no delta across a scale change, and the sparkline only has reviews on the shown review\'s scale', () => {
+        const scaled = {...review, score: 4, scale: DEFAULT_SCALE};
+        const state = mk({
+            review: scaled,
+            timeline: [entry(1, 5, 1), entry(2, 3, 2, undefined, DEFAULT_SCALE), entry(3, 4, review.reviewedAt, undefined, DEFAULT_SCALE)],
+        });
+        const h = mountHeader(state);
+        expect(h.$('#score').textContent).toBe('3→4▲1');
+        expect(h.$('#scoreLink').title).toBe('#3 scored 4/5 Strong, up from 3. Scores in this tab: 3, 4. Open this session in History');
+        expect(spark(state).querySelector('polyline')!.getAttribute('points')!.split(' ')).toHaveLength(2);
+        const changed = mk({review: scaled, timeline: [entry(1, 5, 1), entry(2, 4, review.reviewedAt, undefined, DEFAULT_SCALE)]});
+        h.rerenderWith(changed);
+        expect(h.$('#score').textContent).toBe('4 /5');
+        expect(h.$('#score .delta')).toBeNull();
+        expect(h.$('#scoreLink').title).toBe('#2 scored 4/5 Strong. Scores in this tab: 4. Open this session in History');
+        expect(spark(changed).querySelector('polyline')).toBeNull();
     });
 
     it('a drop reads ▼ with the half point, no change reads =', () => {
@@ -469,7 +501,7 @@ describe('Setup tab', () => {
     };
 
     it('last review: model, when, duration, lines and tokens in plain words', () => {
-        const {root} = mountSetup(twoReviews(), {settings: {autoAnalyze: true, highlightInEditor: false}});
+        const {root} = mountSetup(twoReviews(), {settings: {autoAnalyze: true, highlightInEditor: false, scoreScale: DEFAULT_SCALE}});
         expect(root.querySelector('h2')!.textContent).toBe('Last review #3');
         const last = dl(root, 0);
         expect(last.Model).toBe('DeepSeek-V4.1-Flash');
@@ -505,7 +537,7 @@ describe('Setup tab', () => {
     it('settings: auto-analyze and highlighting as read-only On/Off pills, plus History and Options buttons', () => {
         const calls: string[] = [];
         const {root} = mountSetup(twoReviews(), {
-            settings: {autoAnalyze: true, highlightInEditor: false},
+            settings: {autoAnalyze: true, highlightInEditor: false, scoreScale: DEFAULT_SCALE},
             onOpenHistory() {
                 calls.push('history');
             },
@@ -523,6 +555,17 @@ describe('Setup tab', () => {
         }
 
         expect(calls).toEqual(['history', 'options']);
+    });
+
+    it('warns when the pack\'s rubric scores fall outside the configured range', () => {
+        const pack: Pack = {
+            id: 'p', title: 'Top k', problem: 'P', reference: '', pitfalls: [], hints: [], scoring: {1: 'none', 6: 'optimal'}, questions: [],
+        };
+        const settings = {autoAnalyze: true, highlightInEditor: true, scoreScale: DEFAULT_SCALE};
+        const {root, rerenderWith} = mountSetup(mk({pack}), {settings});
+        expect(root.querySelector('#packWarning')!.textContent).toBe('This pack\'s rubric uses scores outside 1–5.');
+        rerenderWith(mk({pack: {...pack, scoring: {1: 'none', 5: 'optimal'}}}));
+        expect(root.querySelector('#packWarning')).toBeNull();
     });
 
     it('before any review', () => {

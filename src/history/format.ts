@@ -1,3 +1,5 @@
+import {LEGACY_SCALE, type ScoreScale} from '../shared/score.js';
+
 const two = (n: number) => String(n).padStart(2, '0');
 
 /**
@@ -38,6 +40,9 @@ export function padName(padUrl: string): string {
     }
 }
 
-export function formatScore(score: number): string {
-    return `${score} / 6`;
+/**
+"3.5 / 6": the score out of the top of its own range (1-6 for a review recorded before ranges were configurable).
+*/
+export function formatScore(score: number, scale: ScoreScale = LEGACY_SCALE): string {
+    return `${score} / ${scale.max}`;
 }

@@ -39,8 +39,8 @@ describe('parsePack', () => {
             'Do you need every element fully sorted, or only the top k?',
             'What does a heap of size k give you? Which end do you pop?',
         ]);
-        expect(Object.keys(pack.scoring)).toEqual(['1', '2', '3', '4', '5', '6']);
-        expect(pack.scoring[5]).toBe('Heap of size k or bucket sort, correct, clear names, states O(n log k) or O(n).');
+        expect(Object.keys(pack.scoring)).toEqual(['1', '2', '3', '4', '5']);
+        expect(pack.scoring[4]).toBe('Heap of size k or bucket sort, correct, clear names, states O(n log k) or O(n).');
         expect(pack.questions).toHaveLength(4);
         expect(pack.questions[0]).toBe('What is the time complexity of your solution, and where does it come from?');
     });
@@ -64,9 +64,15 @@ describe('parsePack', () => {
         expect(parsePack('# T\n## Hints\n- one', 'x')).toEqual({error: 'The pack has no \'## Problem\' section.'});
     });
 
-    it('rejects a scoring line without a score from 1 to 6', () => {
-        expect(parsePack('# T\n## Problem\nP\n## Scoring\n5: good\n7: too high', 'x')).toEqual({error: 'Scoring line \'7: too high\' must start with a score from 1 to 6.'});
-        expect(parsePack('# T\n## Problem\nP\n## Scoring\nexcellent', 'x')).toEqual({error: 'Scoring line \'excellent\' must start with a score from 1 to 6.'});
+    it('rejects a scoring line without a whole score from 0 to 100', () => {
+        const error = (line: string) => ({error: `Scoring line '${line}' must start with a whole score from 0 to 100.`});
+        expect(parsePack('# T\n## Problem\nP\n## Scoring\n5: good\n101: too high', 'x')).toEqual(error('101: too high'));
+        expect(parsePack('# T\n## Problem\nP\n## Scoring\n4.5: half', 'x')).toEqual(error('4.5: half'));
+        expect(parsePack('# T\n## Problem\nP\n## Scoring\nexcellent', 'x')).toEqual(error('excellent'));
+    });
+
+    it('accepts any whole score from 0 to 100', () => {
+        expect(parsed('# T\n## Problem\nP\n## Scoring\n0: nothing\n- 73: decent\n100: perfect').scoring).toEqual({0: 'nothing', 73: 'decent', 100: 'perfect'});
     });
 
     it('rejects a pack longer than MAX_PACK_CHARS', () => {

@@ -70,7 +70,7 @@ function questionLines(r: HistoryReview): string[] {
 }
 
 function reviewSection(r: HistoryReview, reviewed: HistorySnapshot | undefined): string[] {
-    const out = [`### ${clock(r.at)} — Review: ${formatScore(r.score)}`, '', reviewMeta(r, reviewed), ''];
+    const out = [`### ${clock(r.at)} — Review: ${formatScore(r.score, r.scale)}`, '', reviewMeta(r, reviewed), ''];
     if (r.summary) {
         out.push(
             `- **Overall:** ${inline(r.summary.overall)}`,
@@ -104,7 +104,7 @@ function header(s: Session): string[] {
         `- **Ended:** ${day(end)} ${clock(end)}`,
         `- **Duration:** ${duration(end - s.startedAt)}`,
         ...(s.language === '' ? [] : [`- **Language:** ${s.language}`]),
-        `- **Final score:** ${final ? formatScore(final.score) : 'not reviewed'}`,
+        `- **Final score:** ${final ? formatScore(final.score, final.scale) : 'not reviewed'}`,
         `- **Snapshots:** ${s.snapshots.length} · **Reviews:** ${s.reviews.length}`,
         '',
     ];

@@ -1,6 +1,6 @@
 import type {ComponentChildren} from 'preact';
 import {useState} from 'preact/hooks';
-import {bandOf} from '../shared/score.js';
+import {bandOf, isSameScale, scaleOf} from '../shared/score.js';
 import type {
     Issue,
     PanelState,
@@ -204,14 +204,15 @@ Verdict word, #n, time and duration, and the N NEW / N FIXED chips.
 */
 function CardHead({state}: {state: WithReview}) {
     const {review, changes} = state;
-    const band = bandOf(review.score);
+    const scale = scaleOf(review);
+    const band = bandOf(review.score, scale);
     const duration = currentEntry(state)?.durationMs;
     const added = changes?.issues.filter(t => t === 'new').length ?? 0;
     const fixed = changes?.fixed.length ?? 0;
     return (
         <div class='rev-head'>
             <span class={`verdict ${band}`}>{capitalize(band)}</span>
-            <span class='rev-meta' title={`${review.score} / 6 · reviewed version v${review.reviewedVersionId}`}>
+            <span class='rev-meta' title={`${review.score} / ${scale.max} · reviewed version v${review.reviewedVersionId}`}>
                 <b>{`#${reviewNumber(state)}`}</b>
                 {` · ${shortTime(review.reviewedAt)}${duration === undefined ? '' : ` · took ${seconds(duration)}s`}`}
             </span>
@@ -295,12 +296,19 @@ function Earlier({state, onOpenHistory}: {state: PanelState; onOpenHistory(): vo
 
     const rows = entries.map((entry, index) => {
         const before = index > 0 ? entries[index - 1] : undefined;
-        const delta = before && deltaText(before.score, entry.score);
+        const scale = scaleOf(entry);
+        const isComparable = before !== undefined && isSameScale(scaleOf(before), scale);
+        const delta = isComparable ? deltaText(before.score, entry.score) : undefined;
+        let why = 'First review in this tab';
+        if (before) {
+            why = delta ? `${delta.word} ${before.score}` : 'The score range changed';
+        }
+
         return (
-            <li title={`#${entry.seq} · ${entry.score} / 6 · ${entry.change}`}>
+            <li title={`#${entry.seq} · ${entry.score} / ${scale.max} · ${entry.change}`}>
                 <span class='t'>{shortTime(entry.reviewedAt)}</span>
                 <span class={`s ${entry.band}`}>{String(entry.score)}</span>
-                <span class={`d ${delta?.dir ?? 'flat'}`} title={before ? `${delta!.word} ${before.score}` : 'First review in this tab'}>{delta?.text.slice(0, 1) ?? '·'}</span>
+                <span class={`d ${delta?.dir ?? 'flat'}`} title={why}>{delta?.text.slice(0, 1) ?? '·'}</span>
                 <span class='c'>{entry.change}</span>
             </li>
         );
@@ -464,7 +472,8 @@ export function announcement(state: PanelState): string {
     if (state.status === 'ready' && state.review && !state.stale) {
         const {review} = state;
         const counts = summaryParts(review).map(([, part]) => part).join(' · ');
-        return `Review ready: ${review.score} / 6, ${capitalize(bandOf(review.score))}. ${counts === '' ? 'No issues found' : counts}`;
+        const scale = scaleOf(review);
+        return `Review ready: ${review.score} / ${scale.max}, ${capitalize(bandOf(review.score, scale))}. ${counts === '' ? 'No issues found' : counts}`;
     }
 
     return '';

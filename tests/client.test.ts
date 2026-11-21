@@ -12,7 +12,8 @@ import {
     type ReviewError,
 } from '../src/review/client.js';
 import {REVIEW_FORMAT, reviewSchema} from '../src/review/schema.js';
-import {SYSTEM_PROMPT, buildUserMessage} from '../src/review/prompt.js';
+import {buildUserMessage, systemPrompt} from '../src/review/prompt.js';
+import {LEGACY_SCALE} from '../src/shared/score.js';
 import type {Review} from '../src/shared/types.js';
 
 const snap = {
@@ -21,6 +22,7 @@ const snap = {
 const ctx = {problem: 'P', previousQuestions: ['old'], pack: null};
 const options = {
     apiKey: 'sk-test', model: 'gpt-x', baseUrl: 'https://api.example.com/v1', reasoningEffort: 'medium' as const,
+    scale: LEGACY_SCALE,
 };
 const parsed = {
     score: 4.3,
@@ -98,7 +100,7 @@ describe('reviewCode', () => {
         const r = (await reviewCode(snap, ctx, options, mk(parse))) as Review;
         expect(parse).toHaveBeenCalledWith({
             model: 'gpt-x',
-            instructions: SYSTEM_PROMPT,
+            instructions: systemPrompt(LEGACY_SCALE),
             input: buildUserMessage(snap, ctx),
             text: {format: REVIEW_FORMAT},
             reasoning: {effort: 'medium'},
@@ -113,6 +115,13 @@ describe('reviewCode', () => {
         expect(r.issues).toHaveLength(1);
         expect(r.summary).toEqual(parsed.summary);
         expect(r).not.toHaveProperty('scoreRationale');
+    });
+    it('normalizes the score on the configured scale, stamps that scale and sends its rubric', async () => {
+        const scale = {min: 1, max: 5};
+        const parse = vi.fn().mockResolvedValue(ok({output_parsed: {...parsed, score: 3.3}}));
+        const r = (await reviewCode(snap, ctx, {...options, scale}, mk(parse))) as Review;
+        expect([r.score, r.scale]).toEqual([3.5, scale]);
+        expect(parse.mock.calls[0][0].instructions).toBe(systemPrompt(scale));
     });
     it('keeps issue lines inside the reviewed code (models report lines past the end)', async () => {
         // Seen live (GLM-5.3 on a 12-line file): "line 12, endLine 13", "line 13". A range past the end

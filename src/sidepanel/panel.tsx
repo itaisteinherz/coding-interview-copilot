@@ -84,7 +84,7 @@ export function Panel({
     return (
         <>
             <header class='top'>
-                <Header state={state} onAnalyze={actions.analyze} onOpenHistory={actions.openHistory} onOpenOptions={actions.openOptions}/>
+                <Header state={state} scale={settings?.scoreScale} onAnalyze={actions.analyze} onOpenHistory={actions.openHistory} onOpenOptions={actions.openOptions}/>
                 <TabList selected={selected} onSelect={select} state={state}/>
             </header>
             <main>

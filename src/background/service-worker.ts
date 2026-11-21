@@ -268,6 +268,7 @@ export function createBackground(deps: Deps) {
                 model: s.model,
                 baseUrl: s.baseUrl,
                 reasoningEffort: s.reasoningEffort,
+                scale: s.scoreScale,
                 cacheKey: `cic-tab-${tabId}`,
                 onPhase(p) {
                     if (store.setPhase(tabId, begun.requestId, p, now())) {
