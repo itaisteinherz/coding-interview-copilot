@@ -13,7 +13,7 @@ import {
     buildReview,
     safeMessage,
 } from './output.js';
-import {buildUserMessage, systemPrompt, type ReviewContext} from './prompt.js';
+import {buildUserParts, systemPrompt, type ReviewContext} from './prompt.js';
 import {reviewSchema} from './schema.js';
 
 /*
@@ -400,15 +400,25 @@ function replyText(content: Block[]): string {
     return content.slice(afterFallback).map(b => (b.type === 'text' ? b.text ?? '' : '')).join('');
 }
 
+function userContent(s: Snapshot, ctx: ReviewContext) {
+    const {pad, review} = buildUserParts(s, ctx);
+    return [
+        // eslint-disable-next-line @typescript-eslint/naming-convention -- Claude API field name
+        {type: 'text', text: `${pad}\n`, cache_control: {type: 'ephemeral'}},
+        {type: 'text', text: review},
+    ];
+}
+
 export function reviewRequestBody(s: Snapshot, ctx: ReviewContext, options: {model: string; reasoningEffort: ReasoningEffort; scale: ScoreScale}) {
     /* eslint-disable @typescript-eslint/naming-convention -- Claude API field names */
     return {
         model: options.model,
-        // The cache marker sits on the system prompt, which is the same for every review on a score range, so later
-        // reviews read it from the cache. A marker on the whole request (top-level cache_control) caches up to the
-        // code, which changes every review: each review then paid for a cache write and never read it back.
+        // Two cache markers: after the system prompt (the same for every review on a score range) and after the
+        // pad's part of the message (problem, pack, language). Later reviews read both from the cache. Never one
+        // on the whole request (top-level cache_control): that caches up to the code, which changes every
+        // review, so each review paid for a cache write and never read it back.
         system: [{type: 'text', text: systemPrompt(options.scale), cache_control: {type: 'ephemeral'}}],
-        messages: [{role: 'user', content: buildUserMessage(s, ctx)}],
+        messages: [{role: 'user', content: userContent(s, ctx)}],
         max_tokens: 16_000,
         stream: true,
         output_config: {effort: options.reasoningEffort, format: REVIEW_OUTPUT_FORMAT},

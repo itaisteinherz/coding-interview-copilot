@@ -7,12 +7,13 @@ import {
 import OpenAI from 'openai';
 import {
     checkKey,
+    hasCacheBreakpoints,
     listModels,
     reviewCode,
     type ReviewError,
 } from '../src/review/client.js';
 import {REVIEW_FORMAT, reviewSchema} from '../src/review/schema.js';
-import {buildUserMessage, systemPrompt} from '../src/review/prompt.js';
+import {buildUserMessage, buildUserParts, systemPrompt} from '../src/review/prompt.js';
 import {LEGACY_SCALE} from '../src/shared/score.js';
 import type {Review} from '../src/shared/types.js';
 
@@ -160,6 +161,64 @@ describe('reviewCode', () => {
         } else {
             expect(sent).not.toHaveProperty('prompt_cache_key');
         }
+    });
+
+    it.each([
+        ['gpt-6.2-astra', true],
+        ['gpt-6-luna', true],
+        ['gpt-5.6-sol', true],
+        ['gpt-7', true],
+        ['gpt-5.5', false],
+        ['gpt-5.5-pro', false],
+        ['gpt-5-mini', false],
+        ['gpt-5.1', false],
+        ['o9-mini', false],
+    ])('cache breakpoints on OpenAI for %s: %s', (model, expected) => {
+        expect(hasCacheBreakpoints({baseUrl: 'https://api.openai.com/v1', model})).toBe(expected);
+    });
+
+    it('no cache breakpoints off OpenAI, whatever the model', () => {
+        expect(hasCacheBreakpoints({baseUrl: 'https://api.together.ai/v1', model: 'gpt-6.2-astra'})).toBe(false);
+        expect(hasCacheBreakpoints({baseUrl: 'http://localhost:11434/v1', model: 'gpt-6.2-astra'})).toBe(false);
+    });
+
+    it('on GPT-5.6 and later, sends the instructions as a developer message and one explicit breakpoint after the pad\'s part', async () => {
+        const parse = vi.fn().mockResolvedValue(ok());
+        await reviewCode(snap, ctx, {
+            ...options, baseUrl: 'https://api.openai.com/v1', model: 'gpt-6.2-astra', cacheKey: 'cic-tab-3',
+        }, mk(parse));
+        const sent = parse.mock.calls[0][0];
+        const {pad, review} = buildUserParts(snap, ctx);
+        expect(sent).not.toHaveProperty('instructions');
+        expect(sent.prompt_cache_options).toEqual({mode: 'explicit'});
+        expect(sent.input).toEqual([
+            {role: 'developer', content: [{type: 'input_text', text: systemPrompt(LEGACY_SCALE)}]},
+            {
+                role: 'user',
+                content: [
+                    {type: 'input_text', text: `${pad}\n`, prompt_cache_breakpoint: {mode: 'explicit'}},
+                    {type: 'input_text', text: review},
+                ],
+            },
+        ]);
+        expect(sent.prompt_cache_key).toBe('cic-tab-3');
+    });
+
+    it('retries once without breakpoints when the model rejects the cache fields', async () => {
+        const message = 'prompt_cache_options is not supported on this model';
+        const rejected = new OpenAI.BadRequestError(400, {param: 'prompt_cache_options', message}, message, new Headers());
+        const parse = vi.fn().mockRejectedValueOnce(rejected).mockResolvedValue(ok());
+        const r = await reviewCode(snap, ctx, {...options, baseUrl: 'https://api.openai.com/v1', model: 'gpt-6.9-new'}, mk(parse));
+        expect('kind' in r).toBe(false);
+        expect(parse).toHaveBeenCalledTimes(2);
+        expect(parse.mock.calls[1][0]).toMatchObject({instructions: systemPrompt(LEGACY_SCALE), input: buildUserMessage(snap, ctx)});
+        expect(parse.mock.calls[1][0]).not.toHaveProperty('prompt_cache_options');
+    });
+
+    it('does not retry other 400s', async () => {
+        const parse = vi.fn().mockRejectedValue(new OpenAI.BadRequestError(400, {message: 'bad schema'}, 'bad schema', new Headers()));
+        await reviewCode(snap, ctx, {...options, baseUrl: 'https://api.openai.com/v1', model: 'gpt-6.2-astra'}, mk(parse));
+        expect(parse).toHaveBeenCalledTimes(1);
     });
 
     it('omits prompt_cache_key when the key is empty or absent', async () => {
