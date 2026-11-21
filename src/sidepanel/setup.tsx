@@ -90,6 +90,42 @@ type SetupTabProps = {
     onOpenOptions(): void;
 };
 
+type PackGroup = {source?: string; packs: Pack[]};
+
+/**
+The select's entries in import order: the problems of a file with several, grouped under the file's name where its
+first problem was; any other problem on its own.
+*/
+export function packGroups(packs: Pack[]): PackGroup[] {
+    const counts = new Map<string, number>();
+    for (const {source} of packs) {
+        if (source !== undefined) {
+            counts.set(source, (counts.get(source) ?? 0) + 1);
+        }
+    }
+
+    const groups: PackGroup[] = [];
+    const bySource = new Map<string, PackGroup>();
+    for (const pack of packs) {
+        const {source} = pack;
+        if (source === undefined || counts.get(source)! < 2) {
+            groups.push({packs: [pack]});
+            continue;
+        }
+
+        let group = bySource.get(source);
+        if (!group) {
+            group = {source, packs: []};
+            bySource.set(source, group);
+            groups.push(group);
+        }
+
+        group.packs.push(pack);
+    }
+
+    return groups;
+}
+
 /**
 The Setup tab: the question pack and the problem statement, the last review's model, timing and tokens, this tab's totals, and the two
 settings that shape the panel (read-only; they are changed in Options). Model and tokens appear only here.
@@ -125,7 +161,13 @@ export function SetupTab({
                     }}
                 >
                     <option value=''>None</option>
-                    {packs.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
+                    {packGroups(packs).map(group => (group.source === undefined
+                        ? <option key={group.packs[0].id} value={group.packs[0].id}>{group.packs[0].title}</option>
+                        : (
+                            <optgroup key={group.source} label={group.source}>
+                                {group.packs.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
+                            </optgroup>
+                        )))}
                 </select>
                 {isOutside && <p id='packWarning' class='pack-warn'>{`This pack's rubric uses scores outside ${scale.min}–${scale.max}.`}</p>}
                 <label class='field-label' for='problem'>

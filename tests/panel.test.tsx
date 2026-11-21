@@ -145,6 +145,26 @@ describe('Panel', () => {
             expect(actions.setPack).toHaveBeenLastCalledWith(null);
         });
 
+        it('the Setup select groups a file\'s problems under its name and selects one inside a group', () => {
+            localStorage.setItem(KEY, 'setup');
+            const a1 = {
+                ...pack, id: 'a1', title: 'Rotate', source: 'Arrays',
+            };
+            const a2 = {
+                ...pack, id: 'a2', title: 'Merge', source: 'Arrays',
+            };
+            const {$} = mount({...ready, pack: a2}, [pack, a1, a2]);
+            const select = $('#pack') as HTMLSelectElement;
+            const group = select.querySelector('optgroup')!;
+            expect(group.label).toBe('Arrays');
+            expect([...group.querySelectorAll('option')].map(o => o.textContent)).toEqual(['Rotate', 'Merge']);
+            expect([...select.options].map(o => o.textContent)).toEqual(['None', 'Top-k frequent elements', 'Rotate', 'Merge']);
+            expect(select.value).toBe('a2');
+            select.value = 'a1';
+            fireEvent.change(select);
+            expect(actions.setPack).toHaveBeenLastCalledWith('a1');
+        });
+
         it('the Ask tab shows the pack\'s hints, collapsed, and its questions, as text', () => {
             localStorage.setItem(KEY, 'ask');
             const {$} = mount({...ready, pack});

@@ -2,6 +2,7 @@
 
 Import this file on the Options page under **Question packs**, then pick it on the panel's **Setup** tab.
 Text before the first `##` section is ignored.
+A file can hold several problems: start each one with its own `# Title` line.
 
 ## Problem
 
