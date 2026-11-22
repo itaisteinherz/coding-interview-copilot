@@ -46,6 +46,22 @@ function setup(isOn = true) {
 }
 
 describe('history recorder', () => {
+    it('startSession opens a new session for the pad even while its last one is open; later records go to it', async () => {
+        const h = setup();
+        await h.rec.snapshot(1, snap('a', 1, h.now), {padUrl: pad, problem: 'Top k'});
+        await h.rec.review(1, review('a', 1, h.now), snap('a', 1, h.now), 'Top k');
+        h.advance(60_000);
+        await h.rec.startSession(1, snap('a', 1, h.now), {padUrl: pad, problem: 'Detect a cycle.'});
+        h.advance(10_000);
+        await h.rec.snapshot(1, snap('ab', 2, h.now));
+        expect(Object.keys(h.index()!).sort()).toEqual(['s1', 's2']);
+        expect(h.session('s1')!.reviews).toHaveLength(1);
+        const fresh = h.session('s2')!;
+        expect(fresh.problem).toBe('Detect a cycle.');
+        expect(fresh.snapshots.map(x => x.code)).toEqual(['a', 'ab']);
+        expect(fresh.reviews).toEqual([]);
+    });
+
     it('records snapshots and reviews into one key per session plus the index', async () => {
         const h = setup();
         await h.rec.snapshot(1, snap('a', 1, h.now), {padUrl: pad, problem: 'Two sum'});

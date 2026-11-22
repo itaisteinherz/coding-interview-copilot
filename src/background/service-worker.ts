@@ -49,7 +49,7 @@ export type Deps = {
     saveTab?: (tabId: number, rec: PersistedTab) => Promise<void>;
     removeTab?: (tabId: number) => Promise<void>;
     // Local code history (src/background/history.ts); best effort, never blocks the panel.
-    history?: Pick<HistoryRecorder, 'snapshot' | 'review' | 'forgetTab'>;
+    history?: Pick<HistoryRecorder, 'snapshot' | 'startSession' | 'review' | 'forgetTab'>;
 };
 
 export function createBackground(deps: Deps) {
@@ -529,8 +529,10 @@ export function createBackground(deps: Deps) {
         push(tabId);
     }
 
-    // Choosing a pack fills in its problem; None keeps the problem as it is.
+    // Choosing a pack fills in its problem; None keeps the problem as it is. Another question starts over:
+    // the tab's reviews are cleared and, if it had any, History opens a new session from the current code.
     async function setPack(tabId: number, packId: string | null): Promise<void> {
+        const isNewQuestion = packId !== null && packId !== store.packId(tabId);
         if (packId !== null) {
             await refreshPacks();
             const pack = packs.find(p => p.id === packId);
@@ -541,9 +543,24 @@ export function createBackground(deps: Deps) {
             store.setProblem(tabId, pack.problem);
         }
 
+        const hadReviews = store.peek(tabId).review !== null;
+        if (isNewQuestion) {
+            store.resetForQuestion(tabId);
+            failedCode.delete(tabId);
+        }
+
         store.setPack(tabId, packId);
+        const {snapshot, padUrl, problem} = store.peek(tabId);
+        if (isNewQuestion && hadReviews && snapshot) {
+            void deps.history?.startSession(tabId, snapshot, {padUrl: padUrl ?? undefined, problem}).catch(noop);
+        }
+
         persist(tabId);
         savePadRecord(tabId);
+        if (isNewQuestion) {
+            considerAuto(tabId);
+        }
+
         push(tabId);
     }
 

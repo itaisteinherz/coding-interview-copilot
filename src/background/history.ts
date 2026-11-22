@@ -61,7 +61,7 @@ export function createHistoryRecorder(deps: HistoryDeps) {
         return expired.length > 0 ? loadIndex(storage) : index;
     }
 
-    async function record(tabId: number, given: string | undefined, hasChanged: (s: Session, at: number) => boolean): Promise<void> {
+    async function record(tabId: number, given: string | undefined, hasChanged: (s: Session, at: number) => boolean, isNew = false): Promise<void> {
         if (given !== undefined && given !== '') {
             padUrls.set(tabId, given); // Even while off, so turning it on records this tab at once
         }
@@ -84,7 +84,7 @@ export function createHistoryRecorder(deps: HistoryDeps) {
                 index = await pruneLocked(index, at);
             }
 
-            const id = pickSession(index, padUrl, at);
+            const id = isNew ? undefined : pickSession(index, padUrl, at);
             const session = (id === undefined ? undefined : await loadSession(storage, id)) ?? newSession(newId(), padUrl, at);
             if (hasChanged(session, at)) {
                 await saveSession(storage, session, index);
@@ -95,6 +95,13 @@ export function createHistoryRecorder(deps: HistoryDeps) {
     return {
         snapshot(tabId: number, snap: Snapshot, context: {padUrl?: string; problem?: string} = {}): Promise<void> {
             return record(tabId, context.padUrl, (s, at) => addSnapshot(s, snap, {now: at, problem: context.problem, caps}));
+        },
+        /**
+        Opens a new session for the pad with `snap` as its first snapshot (another question was picked); later
+        snapshots and reviews go to it, as the pad's most recent session.
+        */
+        startSession(tabId: number, snap: Snapshot, context: {padUrl?: string; problem?: string} = {}): Promise<void> {
+            return record(tabId, context.padUrl, (s, at) => addSnapshot(s, snap, {now: at, problem: context.problem, caps}), true);
         },
         review(tabId: number, review: Review, snap: Snapshot, problem?: string): Promise<void> {
             return record(tabId, undefined, (s, at) => addReview(s, review, snap, {now: at, problem, caps}));
