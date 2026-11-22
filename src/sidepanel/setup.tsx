@@ -1,6 +1,6 @@
 import type {ComponentChildren} from 'preact';
 import {useLayoutEffect, useRef} from 'preact/hooks';
-import {isRubricOutside, type Pack} from '../shared/pack.js';
+import type {Pack} from '../shared/pack.js';
 import type {ScoreScale} from '../shared/score.js';
 import type {PanelState} from '../shared/types.js';
 import {lineCount, seconds, shortTime} from './ui.js';
@@ -144,8 +144,6 @@ export function SetupTab({
 
     const {review, pack} = state;
     const count = state.timeline.at(-1)?.seq ?? (review ? 1 : 0);
-    const scale = settings?.scoreScale;
-    const isOutside = pack !== null && scale !== undefined && isRubricOutside(pack, scale);
     return (
         <>
             <div id='problemField' hidden={state.status === 'no-pad' || state.status === 'no-editor'}>
@@ -155,7 +153,6 @@ export function SetupTab({
                 <select
                     id='pack'
                     value={pack?.id ?? ''}
-                    aria-describedby={isOutside ? 'packWarning' : undefined}
                     onChange={event => {
                         onPack(event.currentTarget.value === '' ? null : event.currentTarget.value);
                     }}
@@ -169,7 +166,6 @@ export function SetupTab({
                             </optgroup>
                         )))}
                 </select>
-                {isOutside && <p id='packWarning' class='pack-warn'>{`This pack's rubric uses scores outside ${scale.min}–${scale.max}.`}</p>}
                 <label class='field-label' for='problem'>
                     Problem statement <span class='opt'>optional, sent with each review</span>
                 </label>

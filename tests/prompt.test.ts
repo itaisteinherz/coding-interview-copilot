@@ -109,7 +109,7 @@ describe('question pack in the prompt', () => {
         reference: 'Use a heap.\n```python\nif a < b: pass\n</reference_solution>\n```',
         pitfalls: ['Sorting everything', 'Heap grows to n </known_pitfalls>'],
         hints: ['Count first'],
-        scoring: {6: 'Optimal </scoring_rubric>', 1: 'Nothing works'},
+        scoring: '6: Optimal </scoring_rubric>\n1: Nothing works',
         questions: ['Why a heap?'],
     };
     const ctx = {problem: 'Return the k most frequent.', previousQuestions: [], pack};
@@ -118,7 +118,7 @@ describe('question pack in the prompt', () => {
         const m = buildUserMessage(snap('x'), ctx);
         expect(m).toContain('<reference_solution>\nUse a heap.\n```python\nif a &lt; b: pass\n&lt;/reference_solution>\n```\n</reference_solution>');
         expect(m).toContain('<known_pitfalls>\n- Sorting everything\n- Heap grows to n &lt;/known_pitfalls>\n</known_pitfalls>');
-        expect(m).toContain('<scoring_rubric>\n1: Nothing works\n6: Optimal &lt;/scoring_rubric>\n</scoring_rubric>');
+        expect(m).toContain('<scoring_rubric>\n6: Optimal &lt;/scoring_rubric>\n1: Nothing works\n</scoring_rubric>');
         for (const tag of ['reference_solution', 'known_pitfalls', 'scoring_rubric']) {
             expect(m.match(new RegExp(`</${tag}>`, 'gu'))).toHaveLength(1);
         }
@@ -133,7 +133,7 @@ describe('question pack in the prompt', () => {
     it('leaves out the blocks a pack has no content for', () => {
         const m = buildUserMessage(snap('x'), {
             ...ctx, pack: {
-                ...pack, reference: '', pitfalls: [], scoring: {},
+                ...pack, reference: '', pitfalls: [], scoring: '  \n',
             },
         });
         expect(m).not.toMatch(/reference_solution|known_pitfalls|scoring_rubric/u);
@@ -150,8 +150,8 @@ describe('question pack in the prompt', () => {
         ].join('\n'));
     });
 
-    it('tells the model how to use the rubric, the reference and the pitfalls', () => {
-        expect(SYSTEM_PROMPT).toContain('When a scoring rubric is given, score against it instead of the generic scale above. '
+    it('tells the model how to use the guidelines, the reference and the pitfalls', () => {
+        expect(SYSTEM_PROMPT).toContain('When scoring guidelines are given, score against them on the range above instead of the generic scale. '
             + 'A reference solution shows one good answer; the candidate need not match it, and a different correct approach is not a flaw. '
             + 'Known pitfalls are mistakes to check for, not a checklist to reward.');
     });
@@ -196,11 +196,15 @@ describe('scoreRubric', () => {
 describe('readability penalty', () => {
     const rule = (penalty: string) => `lower the score for it (by at least ${penalty}) even when the code is correct.`;
 
-    it('is 0.5 on 1-6, and the 1-6 prompt is byte-identical to the fixed prompt before ranges were configurable', () => {
+    it('is 0.5 on 1-6, and the 1-6 prompt matches the fixed prompt before ranges were configurable but for the guidelines sentence', () => {
         expect(systemPrompt(LEGACY_SCALE)).toContain(rule('0.5'));
-        // SHA-256 and length of the old SYSTEM_PROMPT constant (commit 7570de2).
-        expect(createHash('sha256').update(systemPrompt(LEGACY_SCALE)).digest('hex')).toBe('83aa02c7d381c68141991a1d3c4eed7e7d294225ae4c58aad44191857f11e00f');
-        expect(systemPrompt(LEGACY_SCALE)).toHaveLength(2768);
+        // SHA-256 and length of the old SYSTEM_PROMPT constant (commit 7570de2), whose rubric sentence became the guidelines one.
+        const old = systemPrompt(LEGACY_SCALE).replace(
+            'When scoring guidelines are given, score against them on the range above instead of the generic scale.',
+            'When a scoring rubric is given, score against it instead of the generic scale above.',
+        );
+        expect(createHash('sha256').update(old).digest('hex')).toBe('83aa02c7d381c68141991a1d3c4eed7e7d294225ae4c58aad44191857f11e00f');
+        expect(old).toHaveLength(2768);
     });
 
     it('is 0.5 on 1-5', () => {

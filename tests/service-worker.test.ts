@@ -295,7 +295,7 @@ describe('service worker', () => {
     describe('question packs', () => {
         const PAD = 'https://rustpad.io/#abc';
         const pack: Pack = {
-            id: 'p1', title: 'Top k', problem: 'Return the k most frequent.', reference: 'heap', pitfalls: [], hints: ['Count first'], scoring: {}, questions: ['Why a heap?'],
+            id: 'p1', title: 'Top k', problem: 'Return the k most frequent.', reference: 'heap', pitfalls: [], hints: ['Count first'], scoring: '', questions: ['Why a heap?'],
         };
 
         // One storage stub (pads, tabs, packs) shared by every worker booted over it, as after a restart.

@@ -333,7 +333,7 @@ describe('TabStore timeline, changes and asked questions', () => {
 
 describe('TabStore question pack', () => {
     const pack: Pack = {
-        id: 'p1', title: 'Top k', problem: 'P', reference: '', pitfalls: [], hints: [], scoring: {}, questions: [],
+        id: 'p1', title: 'Top k', problem: 'P', reference: '', pitfalls: [], hints: [], scoring: '', questions: [],
     };
 
     it('resolves the tab\'s pack id against the given packs', () => {

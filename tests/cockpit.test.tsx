@@ -557,14 +557,13 @@ describe('Setup tab', () => {
         expect(calls).toEqual(['history', 'options']);
     });
 
-    it('warns when the pack\'s rubric scores fall outside the configured range', () => {
+    it('shows no range warning for a pack', () => {
         const pack: Pack = {
-            id: 'p', title: 'Top k', problem: 'P', reference: '', pitfalls: [], hints: [], scoring: {1: 'none', 6: 'optimal'}, questions: [],
+            id: 'p', title: 'Top k', problem: 'P', reference: '', pitfalls: [], hints: [], scoring: '1: none\n6: optimal', questions: [],
         };
         const settings = {autoAnalyze: true, highlightInEditor: true, scoreScale: DEFAULT_SCALE};
-        const {root, rerenderWith} = mountSetup(mk({pack}), {settings});
-        expect(root.querySelector('#packWarning')!.textContent).toBe('This pack\'s rubric uses scores outside 1–5.');
-        rerenderWith(mk({pack: {...pack, scoring: {1: 'none', 5: 'optimal'}}}));
+        const {root} = mountSetup(mk({pack}), {settings});
+        expect(root.querySelector('#pack')).not.toBeNull();
         expect(root.querySelector('#packWarning')).toBeNull();
     });
 
