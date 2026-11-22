@@ -652,14 +652,37 @@ export function createBackground(deps: Deps) {
     };
 }
 
+/**
+A storage read kept until `reset()`: settings and packs change only through storage, whose change event resets them.
+Each caller gets its own copy. A failed read is not kept.
+*/
+export function cachedRead<T>(read: () => Promise<T>): {get(): Promise<T>; reset(): void} {
+    let cached: Promise<T> | undefined;
+    return {
+        async get() {
+            cached ??= read().catch((error: unknown) => {
+                cached = undefined;
+                throw error;
+            });
+            return structuredClone(await cached);
+        },
+        reset() {
+            cached = undefined;
+        },
+    };
+}
+
 // eslint-disable-next-line unicorn/no-optional-chaining-on-undeclared-variable -- the typeof check guards the bare `chrome` reference
 if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
+    const settingsCache = cachedRead(getSettings);
+    const packsCache = cachedRead(getPacks);
+    const readSettings = settingsCache.get;
     const padKey = (padUrl: string) => `pad:${padUrl}`;
     const tabKey = (tabId: number) => `tab:${tabId}`;
     const history = createHistoryRecorder({
         storage: chrome.storage.local,
         async isEnabled() {
-            const settings = await getSettings();
+            const settings = await readSettings();
             return settings.recordHistory;
         },
         async padUrlOf(tabId) {
@@ -670,13 +693,13 @@ if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
     void history.prune().catch(noop); // Retention: every worker start, and at most daily on write
     const bg = createBackground({
         store: new TabStore(),
-        getSettings,
+        getSettings: readSettings,
         reviewCode,
         async sendToTab(tabId, m) {
             await chrome.tabs.sendMessage(tabId, m).catch(noop);
         },
         async queryPadTabs() {
-            const settings = await getSettings();
+            const settings = await readSettings();
             return openPadTabIds(settings.customOrigins, chrome);
         },
         async loadPad(padUrl) {
@@ -684,7 +707,7 @@ if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
             return items[padKey(padUrl)] as PadRecord | undefined;
         },
         savePad: (padUrl, rec) => chrome.storage.session.set({[padKey(padUrl)]: rec}),
-        getPacks,
+        getPacks: packsCache.get,
         async loadTab(tabId) {
             const items = await chrome.storage.session.get(tabKey(tabId));
             return items[tabKey(tabId)] as PersistedTab | undefined;
@@ -708,14 +731,14 @@ if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
     });
     // Register the bridge/relay content scripts for user-added self-hosted Rustpad origins.
     const sync = async () => {
-        const settings = await getSettings();
+        const settings = await readSettings();
         return syncContentScripts(settings.customOrigins, chrome).catch(noop);
     };
 
     chrome.runtime.onInstalled.addListener(() => {
         void sync();
         // Pads already open at install/update time never got the content scripts.
-        void getSettings().then(async s => injectIntoOpenTabs(s.customOrigins, chrome)).catch(noop);
+        void readSettings().then(async s => injectIntoOpenTabs(s.customOrigins, chrome)).catch(noop);
     });
     chrome.runtime.onStartup.addListener(() => {
         void sync();
@@ -727,6 +750,7 @@ if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
         }
 
         if (Object.hasOwn(changes, PACKS_KEY)) {
+            packsCache.reset();
             void bg.onPacksChanged().catch(noop);
         }
 
@@ -734,6 +758,7 @@ if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
             return;
         }
 
+        settingsCache.reset();
         // Auto-analyze and highlight toggles are saved by the options page; react here.
         const {oldValue, newValue} = changes[SETTINGS_KEY];
         // Only a change to the custom origins affects which pads get the content scripts.
