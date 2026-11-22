@@ -151,6 +151,12 @@ export function hasCacheBreakpoints(o: {baseUrl: string; model: string}): boolea
 }
 
 /**
+Models that rejected the cache fields in this worker's life: their later reviews go without them at once.
+*/
+const rejectsBreakpoints = new Set<string>();
+const modelKey = (o: {baseUrl: string; model: string}) => `${originOf(o.baseUrl)} ${o.model}`;
+
+/**
 The prompt fields of a Responses request. With breakpoints, the instructions move into a developer message and one
 explicit breakpoint ends the part of the prompt that is the same for every review of a pad, so later reviews read
 it from the cache. Otherwise: top-level instructions and one input string, as every OpenAI-compatible provider takes.
@@ -224,7 +230,7 @@ export async function reviewCode(
     // and a reasoning model can think that long before the first byte of a non-streamed reply.
         options.onPhase?.('sending');
         const cacheKey = openAiCacheKey(options);
-        const request = async (hasBreakpoints = hasCacheBreakpoints(options)) => {
+        const request = async (hasBreakpoints = hasCacheBreakpoints(options) && !rejectsBreakpoints.has(modelKey(options))) => {
             const stream = c.responses.stream({
                 model: options.model,
                 ...promptFields(s, ctx, options.scale, hasBreakpoints),
@@ -250,6 +256,7 @@ export async function reviewCode(
         response = await request().catch(async (error: unknown) => {
             // A model that turned out not to take cache breakpoints: once more without them.
             if (isCacheFieldRejected(error) && hasCacheBreakpoints(options)) {
+                rejectsBreakpoints.add(modelKey(options));
                 return request(false);
             }
 
