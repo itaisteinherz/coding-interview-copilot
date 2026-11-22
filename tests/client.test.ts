@@ -42,7 +42,7 @@ const parsed = {
     }], questions: [{question: 'q', why: 'w', lines: [1]}],
 };
 const sse = (events: object[]) =>
-    new Response(events.map((event: any) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''), {
+    new Response(events.map((event: any) => `event: ${event?.type ?? 'message'}\ndata: ${JSON.stringify(event)}\n\n`).join(''), {
         status: 200,
         headers: {'content-type': 'text/event-stream'},
     });
@@ -293,6 +293,52 @@ describe('reviewCode', () => {
             const r = await reviewCode(snap, ctx, options, {sleep: noWait, fetch: async () => sse([{type: 'response.created'}, event])});
             expect(r).toEqual({kind: 'network', message: 'stream broke'});
         }
+    });
+    it('surfaces an error payload without a type, and skips other untyped events', async () => {
+        const r = await reviewCode(snap, ctx, options, {sleep: noWait, fetch: async () => sse([{type: 'response.created'}, {error: {message: 'upstream overloaded'}}])});
+        expect(r).toEqual({kind: 'network', message: 'upstream overloaded'});
+        const skipped = await reviewCode(snap, ctx, options, mk(async () => ok(), [null as unknown as object, 7 as unknown as object, {}]));
+        expect(isError(skipped)).toBe(false);
+    });
+    it('reads a body that is not async-iterable (Chrome before 124)', async () => {
+        const real = mk(async () => ok());
+        const r = await reviewCode(snap, ctx, options, {
+            sleep: noWait,
+            async fetch(url, init) {
+                const response = await real.fetch!(url, init);
+                const reader = response.body!.getReader();
+                // Only getReader(), as a ReadableStream before Chrome 124 offers it (no Symbol.asyncIterator).
+                Object.defineProperty(response, 'body', {value: {getReader: () => reader}});
+                return response;
+            },
+        });
+        expect(isError(r)).toBe(false);
+    });
+    it('shows a plain-string error body as the message (Ollama, LM Studio)', async () => {
+        const r = await reviewCode(snap, ctx, options, mk(async () => Response.json({error: 'model \'x\' not found'}, {status: 404})));
+        expect(r).toMatchObject({kind: 'bad-model', message: '404 model \'x\' not found Check the base URL and the exact model id.'});
+    });
+    it('retries any 5xx, such as a Cloudflare 520', async () => {
+        const parse = vi.fn().mockResolvedValueOnce(new Response('', {status: 520})).mockResolvedValue(ok());
+        const r = await reviewCode(snap, ctx, options, mk(parse));
+        expect(isError(r)).toBe(false);
+        expect(parse).toHaveBeenCalledTimes(2);
+    });
+    it('parses the last message item whose text is a review (a provider may send a preamble message first)', async () => {
+        const out = [
+            {type: 'message', content: [{type: 'output_text', text: 'Reviewing the code now.'}]},
+            {type: 'message', content: [{type: 'output_text', text: JSON.stringify(parsed)}]},
+        ];
+        const r = await reviewCode(snap, ctx, options, mk(async () => ok({output: out, output_parsed: null})));
+        expect(isError(r)).toBe(false);
+    });
+    it('remembers a cache-field rejection per origin, whatever the base URL path', async () => {
+        const message = 'prompt_cache_options is not supported on this model';
+        const parse = vi.fn().mockResolvedValueOnce(apiError(400, {param: 'prompt_cache_options', message})).mockResolvedValue(ok());
+        await reviewCode(snap, ctx, {...options, baseUrl: 'https://api.openai.com/v1', model: 'gpt-6.7-path'}, mk(parse));
+        await reviewCode(snap, ctx, {...options, baseUrl: 'https://api.openai.com/v1/', model: 'gpt-6.7-path'}, mk(parse));
+        expect(parse).toHaveBeenCalledTimes(3);
+        expect(parse.mock.calls[2][0]).not.toHaveProperty('prompt_cache_options');
     });
     it('reports a stream that ends before the reply is complete', async () => {
         const r = await reviewCode(snap, ctx, options, {sleep: noWait, fetch: async () => sse([{type: 'response.created'}])});

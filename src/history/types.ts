@@ -53,9 +53,11 @@ export type SessionMeta = {
     snapshotCount: number;
     reviewCount: number;
     /**
-    The last review's score and its range; null before the first review.
+    The last review's score and its range; null before the first review. Stored in the index, so rows
+    written before ranges were configurable have no lastScale: they show no score.
     */
-    last: {score: number; scale: ScoreScale} | null;
+    lastScore: number | null;
+    lastScale?: ScoreScale;
 };
 
 export type HistoryIndex = Record<string, SessionMeta>;

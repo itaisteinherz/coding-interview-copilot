@@ -1,4 +1,4 @@
-import type {ReasoningEffort} from '../settings.js';
+import {type ReasoningEffort, originOf} from '../settings.js';
 import type {
     Phase,
     Review,
@@ -111,7 +111,8 @@ type ResponseBody = {
     usage?: unknown;
 };
 type StreamEvent = {
-    type: string;
+    type?: string;
+    error?: {message?: string; code?: string};
     item?: {type?: string};
     response?: ResponseBody;
     message?: string;
@@ -120,7 +121,7 @@ type StreamEvent = {
 
 const TERMINAL = new Set(['response.completed', 'response.incomplete', 'response.failed']);
 
-function phaseOf(event: StreamEvent): Phase | undefined {
+function phaseOf(event: StreamEvent & {type: string}): Phase | undefined {
     if (event.type === 'response.created' || event.type === 'response.in_progress') {
         return 'started';
     }
@@ -137,18 +138,29 @@ The final response from a streamed reply (the payload of its last event); throws
 failed response, or a stream that ends early.
 */
 async function readResponse(body: ReadableStream<Uint8Array> | null, onPhase?: (p: Phase) => void): Promise<ResponseBody> {
-    for await (const event of serverEvents<StreamEvent>(body)) {
-        if (event.type === 'error') {
-            throw new ApiError(event.message ?? 'The stream failed.', undefined, {code: event.code});
+    for await (const event of serverEvents<StreamEvent | null>(body)) {
+        if (typeof event !== 'object' || event === null) {
+            continue;
         }
 
-        const phase = phaseOf(event);
+        // An error event, or a bare {error: {...}} payload as some compatible servers send mid-stream.
+        if (event.type === 'error' || (typeof event.type !== 'string' && event.error)) {
+            const message = event.message ?? event.error?.message ?? 'The stream failed.';
+            throw new ApiError(message, undefined, {code: event.code ?? event.error?.code});
+        }
+
+        const {type} = event;
+        if (typeof type !== 'string') {
+            continue;
+        }
+
+        const phase = phaseOf({...event, type});
         if (phase !== undefined) {
             onPhase?.(phase);
         }
 
-        if (TERMINAL.has(event.type) && event.response) {
-            if (event.type === 'response.failed') {
+        if (TERMINAL.has(type) && event.response) {
+            if (type === 'response.failed') {
                 const {error} = event.response;
                 throw new ApiError(error?.message ?? 'The response failed.', undefined, {code: error?.code});
             }
@@ -182,7 +194,7 @@ function mapUsage(u: unknown): Usage | undefined {
 Models that rejected the cache fields in this worker's life: their later reviews go without them at once.
 */
 const rejectsBreakpoints = new Set<string>();
-const modelKey = (o: {baseUrl: string; model: string}) => `${o.baseUrl} ${o.model}`;
+const modelKey = (o: {baseUrl: string; model: string}) => `${originOf(o.baseUrl)} ${o.model}`;
 
 /**
 The prompt fields of a Responses request. With breakpoints, the instructions move into a developer message and one
@@ -252,8 +264,8 @@ function reviewBody(s: Snapshot, ctx: ReviewContext, options: ReviewOptions, cap
 }
 
 function reviewOf(s: Snapshot, response: ResponseBody, scale: ScoreScale): Review | ReviewError {
-    const parts = (response.output ?? []).filter(item => item.type === 'message').flatMap(item => item.content ?? []);
-    const refusal = parts.find(part => part.type === 'refusal');
+    const messages = (response.output ?? []).filter(item => item.type === 'message');
+    const refusal = messages.flatMap(item => item.content ?? []).find(part => part.type === 'refusal');
     if (refusal) {
         return {kind: 'refusal', message: refusal.refusal ?? 'The model declined to review this code.'};
     }
@@ -263,7 +275,13 @@ function reviewOf(s: Snapshot, response: ResponseBody, scale: ScoreScale): Revie
         return {kind: 'incomplete', message: `The model's response was cut off (${reason}).`};
     }
 
-    const parsed = parseReview(parts.filter(part => part.type === 'output_text').map(part => part.text ?? '').join(''));
+    // The last message whose text is a review: a provider may send a preamble message before it.
+    const textOf = (item: OutputItem) => (item.content ?? []).filter(part => part.type === 'output_text').map(part => part.text ?? '').join('');
+    let parsed: ReturnType<typeof parseReview>;
+    for (const item of messages) {
+        parsed = parseReview(textOf(item)) ?? parsed;
+    }
+
     return parsed
         ? buildReview(s, parsed, {servedBy: response.model ?? '', usage: mapUsage(response.usage), scale})
         : {kind: 'bad-output', message: NO_STRUCTURED_REVIEW};

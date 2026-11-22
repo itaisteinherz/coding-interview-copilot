@@ -56,7 +56,7 @@ export function renderList(container: HTMLElement, metas: SessionMeta[], selecte
             `${m.snapshotCount} snapshot${m.snapshotCount === 1 ? '' : 's'}`,
             `${m.reviewCount} review${m.reviewCount === 1 ? '' : 's'}`,
         ];
-        const score = element('span', 'score', m.last === null ? '–' : formatScore(m.last.score, m.last.scale));
+        const score = element('span', 'score', m.lastScore === null || m.lastScale === undefined ? '–' : formatScore(m.lastScore, m.lastScale));
         const b = button('', 'session', () => {
             onSelect(m.id);
         });

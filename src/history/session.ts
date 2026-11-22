@@ -187,7 +187,8 @@ export function metaOf(s: Session): SessionMeta {
         language: s.language,
         snapshotCount: s.snapshots.length,
         reviewCount: s.reviews.length,
-        last: last ? {score: last.score, scale: last.scale} : null,
+        lastScore: last?.score ?? null,
+        ...(last && {lastScale: last.scale}),
     };
 }
 

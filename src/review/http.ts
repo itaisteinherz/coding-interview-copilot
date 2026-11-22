@@ -33,7 +33,8 @@ export type Transport = {
     sleep?: (ms: number) => Promise<void>;
 };
 
-const RETRYABLE = new Set([408, 409, 429, 500, 502, 503, 504, 529]);
+// Besides every 5xx (Cloudflare's 520-524 included).
+const RETRYABLE = new Set([408, 409, 429]);
 const MAX_RETRIES = 2;
 // Longer waits than this are reported instead: the interviewer is watching the panel.
 const MAX_RETRY_WAIT_MS = 10_000;
@@ -73,8 +74,11 @@ async function errorFrom(response: Response): Promise<ApiError> {
     let detail = text === '' ? response.statusText : text;
     let fields = {};
     try {
-        const {error} = JSON.parse(text) as {error?: {message?: unknown; type?: unknown; code?: unknown; param?: unknown}};
-        if (typeof error?.message === 'string') {
+        const {error} = JSON.parse(text) as {error?: string | {message?: unknown; type?: unknown; code?: unknown; param?: unknown}};
+        if (typeof error === 'string') {
+            // Ollama and LM Studio: {"error": "model 'x' not found"}
+            detail = error;
+        } else if (typeof error?.message === 'string') {
             detail = error.message;
             fields = {type: field(error.type), code: field(error.code), param: field(error.param)};
         }
@@ -120,7 +124,7 @@ async function attempt(r: Request, transport: Transport, n: number): Promise<Res
     }
 
     const should = response.headers.get('x-should-retry');
-    const isRetryable = should === null ? RETRYABLE.has(response.status) : should === 'true';
+    const isRetryable = should === null ? response.status >= 500 || RETRYABLE.has(response.status) : should === 'true';
     const wait = isRetryable && n < MAX_RETRIES ? retryDelay(response.headers, n) : undefined;
     if (wait === undefined) {
         throw await errorFrom(response);
@@ -176,11 +180,24 @@ export async function * serverEvents<T>(body: ReadableStream<Uint8Array> | null)
         }
     };
 
-    for await (const bytes of body as unknown as AsyncIterable<Uint8Array>) {
-        buffer += decoder.decode(bytes, {stream: true});
-        yield * drain(false);
-    }
+    // A reader, not `for await`: a ReadableStream is async-iterable only from Chrome 124.
+    const reader = body.getReader();
+    try {
+        for (;;) {
+            // eslint-disable-next-line no-await-in-loop -- chunks arrive in order
+            const {done, value} = await reader.read();
+            if (done) {
+                break;
+            }
 
-    buffer += decoder.decode();
-    yield * drain(true);
+            buffer += decoder.decode(value, {stream: true});
+            yield * drain(false);
+        }
+
+        buffer += decoder.decode();
+        yield * drain(true);
+    } finally {
+        // A caller that stops early (the reply is complete) drops the rest of the stream.
+        await reader.cancel().catch(noop);
+    }
 }
