@@ -340,6 +340,21 @@ export class TabStore {
     }
 
     /**
+  The fields the worker reads on its own, without building a panel state; a tab not in the store reads as fresh.
+  */
+    peek(tabId: number): Readonly<Pick<Tab, 'padUrl' | 'problem' | 'snapshot' | 'review'>> & {isAnalyzing: boolean} {
+        const t = this.tabs.get(tabId) ?? this.fresh();
+        return {
+            padUrl: t.padUrl,
+            problem: t.problem,
+            snapshot: t.snapshot,
+            review: t.review,
+            // As state()'s 'analyzing' status: an editor, a snapshot and a review in flight.
+            isAnalyzing: !t.noEditor && t.snapshot !== null && t.startedId > t.finishedId,
+        };
+    }
+
+    /**
   The tab moved to another pad: its interview clock waits for that pad's first review.
   */
     resetClock(tabId: number): void {

@@ -1,8 +1,9 @@
 // All candidate code and model text goes into the DOM as text nodes (textContent), never as HTML.
-import type {
-    Issue,
-    Question,
-    ReviewSummary,
+import {
+    SUMMARY_LABELS,
+    type Issue,
+    type Question,
+    type ReviewSummary,
 } from '../shared/types.js';
 import {diffStats, lineDiff, type DiffLine} from './diff.js';
 import {
@@ -157,13 +158,8 @@ function questionItem(q: Question): HTMLElement {
 }
 
 function summaryList(summary: ReviewSummary): HTMLElement {
-    const points: Array<[string, string]> = [
-        ['Overall', summary.overall],
-        ['Strengths', summary.strengths],
-        ['Issues', summary.weaknesses],
-        ['Complexity', summary.complexity],
-    ];
-    const items = points.map(([label, text]) => {
+    const items = SUMMARY_LABELS.map(([key, label]) => {
+        const text = summary[key];
         const name = element('b', undefined, `${label}: `);
         return element('li', undefined, name, text);
     });

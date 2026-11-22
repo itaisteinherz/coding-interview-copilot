@@ -3,6 +3,7 @@ import {
     type ReasoningEffort,
     isAnthropic,
     isLocal,
+    isMissingKey,
     originOf,
 } from '../settings.js';
 import type {
@@ -34,11 +35,6 @@ export type {ReviewError} from './output.js';
 A local server (Ollama, LM Studio) takes no key; the SDK needs one, so it gets a placeholder.
 */
 const LOCAL_KEY = 'local';
-
-/**
-No key is needed for a local server; every other provider needs one.
-*/
-const isMissingKey = (o: {apiKey: string; baseUrl: string}): boolean => o.apiKey.trim() === '' && !isLocal(o.baseUrl);
 
 /**
 One client per call; `credentials: 'omit'` keeps the user's provider web cookies off API requests.

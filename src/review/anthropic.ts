@@ -7,6 +7,7 @@ import type {
     Usage,
 } from '../shared/types.js';
 import type {ScoreScale} from '../shared/score.js';
+import {noop} from '../shared/noop.js';
 import {
     NO_STRUCTURED_REVIEW,
     type ReviewError,
@@ -93,8 +94,6 @@ const defaultSleep = async (ms: number) => new Promise<void>(resolve => {
     setTimeout(resolve, ms);
 });
 
-const ignore = () => undefined;
-
 function headerNumber(headers: Headers | undefined, name: string): number | undefined {
     const value = headers?.get(name);
     const n = value === null || value === undefined || value.trim() === '' ? NaN : Number(value);
@@ -176,7 +175,7 @@ async function attemptRequest({connection, path, init, transport}: Call, attempt
         throw await errorFrom(response);
     }
 
-    await response.body?.cancel().catch(ignore);
+    await response.body?.cancel().catch(noop);
     return {wait};
 }
 
@@ -483,7 +482,7 @@ Checks the key and the model id without generating anything. Returns null when O
 export async function checkKeyWithClaude(options: Connection & {model: string}, transport: Transport = {}): Promise<ReviewError | null> {
     try {
         const response = await request(options, `/v1/models/${encodeURIComponent(options.model)}`, {method: 'GET'}, transport);
-        await response.body?.cancel().catch(ignore);
+        await response.body?.cancel().catch(noop);
         return null;
     } catch (error) {
         return mapClaudeError(error);

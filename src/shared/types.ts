@@ -13,6 +13,12 @@ export type Usage = {input: number; cached: number; output: number; reasoning: n
 The labelled points at the top of a review, one short sentence each.
 */
 export type ReviewSummary = {overall: string; strengths: string; weaknesses: string; complexity: string};
+/**
+The summary's points in display order, with their labels.
+*/
+export const SUMMARY_LABELS: ReadonlyArray<[keyof ReviewSummary, string]> = [
+    ['overall', 'Overall'], ['strengths', 'Strengths'], ['weaknesses', 'Issues'], ['complexity', 'Complexity'],
+];
 export type Review = {
     score: number;
     /**

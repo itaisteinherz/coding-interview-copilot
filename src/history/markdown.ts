@@ -1,4 +1,4 @@
-import type {Issue} from '../shared/types.js';
+import {SUMMARY_LABELS, type Issue} from '../shared/types.js';
 import {unifiedDiff} from './diff.js';
 import {
     clock,
@@ -72,13 +72,8 @@ function questionLines(r: HistoryReview): string[] {
 function reviewSection(r: HistoryReview, reviewed: HistorySnapshot | undefined): string[] {
     const out = [`### ${clock(r.at)} — Review: ${formatScore(r.score, r.scale)}`, '', reviewMeta(r, reviewed), ''];
     if (r.summary) {
-        out.push(
-            `- **Overall:** ${inline(r.summary.overall)}`,
-            `- **Strengths:** ${inline(r.summary.strengths)}`,
-            `- **Issues:** ${inline(r.summary.weaknesses)}`,
-            `- **Complexity:** ${inline(r.summary.complexity)}`,
-            '',
-        );
+        const {summary} = r;
+        out.push(...SUMMARY_LABELS.map(([key, label]) => `- **${label}:** ${inline(summary[key])}`), '');
     } else if (hasText(r.scoreRationale)) {
         out.push(inline(r.scoreRationale), '');
     }

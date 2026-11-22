@@ -6,12 +6,13 @@ import type {
 } from '../shared/types.js';
 import type {ReviewError} from '../review/client.js';
 import {isSameScale, scaleOf} from '../shared/score.js';
+import type {IssueKind} from '../shared/highlights.js';
 
 /**
 Derived facts the header, tabs and tab panels share.
 */
-export type Kind = Severity | 'integrity';
-export const kindOf = (i: Pick<Issue, 'category' | 'severity'>): Kind => (i.category === 'integrity' ? 'integrity' : i.severity);
+export type Kind = IssueKind;
+export {kindOf} from '../shared/highlights.js';
 // Badge colour: the worst kind present. Integrity ranks above info: it is the one thing an interviewer must not miss.
 export const WORST_FIRST: Kind[] = ['error', 'warning', 'integrity', 'info'];
 
