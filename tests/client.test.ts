@@ -215,6 +215,19 @@ describe('reviewCode', () => {
         expect(parse.mock.calls[1][0]).not.toHaveProperty('prompt_cache_options');
     });
 
+    it('after a rejection, later reviews on that model send no cache fields; other models still do', async () => {
+        const message = 'prompt_cache_options is not supported on this model';
+        const rejected = new OpenAI.BadRequestError(400, {param: 'prompt_cache_options', message}, message, new Headers());
+        const parse = vi.fn().mockRejectedValueOnce(rejected).mockResolvedValue(ok());
+        const on = (model: string) => ({...options, baseUrl: 'https://api.openai.com/v1', model});
+        await reviewCode(snap, ctx, on('gpt-6.8-once'), mk(parse));
+        await reviewCode(snap, ctx, on('gpt-6.8-once'), mk(parse));
+        expect(parse).toHaveBeenCalledTimes(3);
+        expect(parse.mock.calls[2][0]).not.toHaveProperty('prompt_cache_options');
+        await reviewCode(snap, ctx, on('gpt-6.2-astra'), mk(parse));
+        expect(parse.mock.calls[3][0].prompt_cache_options).toEqual({mode: 'explicit'});
+    });
+
     it('does not retry other 400s', async () => {
         const parse = vi.fn().mockRejectedValue(new OpenAI.BadRequestError(400, {message: 'bad schema'}, 'bad schema', new Headers()));
         await reviewCode(snap, ctx, {...options, baseUrl: 'https://api.openai.com/v1', model: 'gpt-6.2-astra'}, mk(parse));
