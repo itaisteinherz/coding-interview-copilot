@@ -105,7 +105,7 @@ describe('history session', () => {
         addSnapshot(s, snap('a', 1, 1000), {now: 1000});
         addReview(s, review('a', 1, 2000, {score: 3}), snap('a', 1, 1000), {now: 2000});
         expect(metaOf(s)).toEqual({
-            id: 's1', padUrl: pad, startedAt: 0, lastActivityAt: 2000, language: 'python', snapshotCount: 1, reviewCount: 1, last: {score: 3, scale: {min: 1, max: 6}},
+            id: 's1', padUrl: pad, startedAt: 0, lastActivityAt: 2000, language: 'python', snapshotCount: 1, reviewCount: 1, lastScore: 3, lastScale: {min: 1, max: 6},
         });
     });
 });

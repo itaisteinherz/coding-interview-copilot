@@ -10,6 +10,7 @@ import {
     newSession,
 } from '../src/history/session.js';
 import {createLock, saveSession} from '../src/history/storage.js';
+import type {SessionMeta} from '../src/history/types.js';
 import {fakeStorage, review, snap} from './history-fakes.js';
 
 const t0 = Date.UTC(2026, 10, 19, 14, 0, 0);
@@ -32,6 +33,15 @@ function session(id = 's1', at = t0) {
 const text = (element: Element | null | undefined) => element?.textContent?.replaceAll(/\s+/gu, ' ').trim();
 
 describe('history page rendering', () => {
+    it('lists index rows as earlier versions stored them (lastScore and lastScale, or neither)', () => {
+        const list = document.createElement('ul');
+        const row = (id: string, extra: object) => ({
+            id, padUrl: `https://rustpad.io/#${id}`, startedAt: t0, lastActivityAt: t0, language: 'python', snapshotCount: 1, reviewCount: 1, ...extra,
+        }) as unknown as SessionMeta;
+        renderList(list, [row('a', {lastScore: 4, lastScale: {min: 1, max: 5}}), row('b', {lastScore: null}), row('c', {lastScore: 3})], undefined, () => {});
+        expect([...list.querySelectorAll('.score')].map(element => element.textContent)).toEqual(['4 / 5', '–', '–']);
+    });
+
     it('lists sessions newest first with pad, counts and last score', () => {
         const list = document.createElement('ul');
         const picked: string[] = [];
