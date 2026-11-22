@@ -89,7 +89,7 @@ const bandFor = (score: number): TimelineEntry['band'] => {
 };
 
 const entry = (seq: number, score: number, reviewedAt: number, change: string, durationMs?: number): TimelineEntry => ({ // eslint-disable-line max-params -- a terse fixture builder
-    seq, reviewedAt, score, band: bandFor(score), durationMs, issues: [], questions: [], change, scale: {min: 1, max: 6},
+    seq, reviewedAt, score, band: bandFor(score), durationMs, change, scale: {min: 1, max: 6},
 });
 const progress = {
     phase: 'sending' as const, reached: ['sending' as const], phaseStartedAt: 0, startedAt: 0,

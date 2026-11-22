@@ -1,3 +1,4 @@
+import {isLineNumber} from '../shared/highlights.js';
 import type {Pack} from '../shared/pack.js';
 import type {PanelState, Question} from '../shared/types.js';
 import {LineChip, RichText, type Jump} from './ui.js';
@@ -12,7 +13,7 @@ type CardProps = {
 };
 
 function QuestionCard({q, isAsked, isNew, jump, onAsk}: CardProps) {
-    const valid = (q.lines ?? []).filter(n => Number.isSafeInteger(n) && n >= 1);
+    const valid = (q.lines ?? []).filter(n => isLineNumber(n));
     const lines = [...new Set(valid)].sort((a, b) => a - b);
     return (
         <li class={isAsked ? 'qcard asked' : 'qcard'}>

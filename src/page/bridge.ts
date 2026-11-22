@@ -1,11 +1,12 @@
 import type {BridgeMessage, HighlightItem} from '../shared/types.js';
 import {
-    isLineNumber,
+    isLineRange,
     kindOf,
     sanitizeHighlightItems,
     type IssueKind,
 } from '../shared/highlights.js';
-import {makeLineMapper} from '../shared/line-map.js';
+import {makeLineMapper, type LineRange} from '../shared/line-map.js';
+import {lineCount} from '../shared/text.js';
 import {BUILD_ID} from '../shared/build.js';
 import {claimOnce} from '../shared/once.js';
 import {noop} from '../shared/noop.js';
@@ -42,22 +43,40 @@ function escapeHover(text: string): string {
 
 type MappedItem = {start: number; end: number; kind: IssueKind; message: string};
 
+type LineMapper = ReturnType<typeof makeLineMapper>;
+let lastMapper: {reviewed: string; current: string; map: LineMapper} | undefined;
+
 /**
-`items` mapped from the reviewed code onto the live text `current` (`lineCount` lines).
+The line mapper for this text pair, remembering the last one: a change re-maps the highlights and the hover onto the same text.
+*/
+function lineMapper(reviewed: string, current: string): LineMapper {
+    if (lastMapper?.reviewed !== reviewed || lastMapper.current !== current) {
+        lastMapper = {reviewed, current, map: makeLineMapper(reviewed, current)};
+    }
+
+    return lastMapper.map;
+}
+
+/**
+A range of the reviewed code on the live text (`lineCount` lines), clamped to it; null if its lines changed.
+*/
+function clampedRange(map: LineMapper, lines: number, start: number, end: number): LineRange | null {
+    const range = map(start, end);
+    return range && range.start <= lines ? {start: range.start, end: Math.min(range.end, lines)} : null;
+}
+
+/**
+`items` mapped from the reviewed code onto the live text `current` (`lines` lines).
 Items on changed lines are dropped; ranges are clamped to the line count.
 */
-function mapItems({reviewedCode, items}: Highlights, current: string, lineCount: number): MappedItem[] {
-    const map = makeLineMapper(reviewedCode, current);
+function mapItems({reviewedCode, items}: Highlights, current: string, lines: number): MappedItem[] {
+    const map = lineMapper(reviewedCode, current);
     const mapped: MappedItem[] = [];
     for (const item of items) {
-        const range = map(item.start, item.end);
-        if (!range || range.start > lineCount) {
-            continue;
+        const range = clampedRange(map, lines, item.start, item.end);
+        if (range) {
+            mapped.push({...range, kind: kindOf(item), message: item.message});
         }
-
-        mapped.push({
-            start: range.start, end: Math.min(range.end, lineCount), kind: kindOf(item), message: item.message,
-        });
     }
 
     return mapped;
@@ -98,9 +117,9 @@ function activeKind(items: HighlightItem[], {start, end}: Hover): ActiveKind {
 /**
 The hovered panel row's lines and colour, mapped like the issues onto `current`; null if its lines changed.
 */
-function mapHover(highlights: Highlights, hover: Hover, current: string, lineCount: number): {start: number; end: number; kind: ActiveKind} | null {
-    const range = makeLineMapper(highlights.reviewedCode, current)(hover.start, hover.end);
-    return range && range.start <= lineCount ? {start: range.start, end: Math.min(range.end, lineCount), kind: activeKind(highlights.items, hover)} : null;
+function mapHover(highlights: Highlights, hover: Hover, current: string, lines = lineCount(current)): {start: number; end: number; kind: ActiveKind} | null {
+    const range = clampedRange(lineMapper(highlights.reviewedCode, current), lines, hover.start, hover.end);
+    return range && {...range, kind: activeKind(highlights.items, hover)};
 }
 
 /**
@@ -124,8 +143,6 @@ function toHoverDecoration(highlights: Highlights, hover: Hover, model: ModelLik
         },
     };
 }
-
-const lineCountOf = (text: string) => text.split('\n').length;
 
 /**
  Page bridge (MAIN world). Observes Monaco (window.monaco), else CodeMirror 6 or 5
@@ -226,8 +243,8 @@ export function startBridge(
     // (Re)maps the last highlights from scratch onto the tracked model, in the editor showing it.
     function applyHighlights(): void {
         if (code) {
-            const current = code.read().code;
-            const lines = lastHighlights ? mapItems(lastHighlights, current, lineCountOf(current)) : [];
+            const current = lastHighlights ? code.read().code : '';
+            const lines = lastHighlights ? mapItems(lastHighlights, current, lineCount(current)) : [];
             if (lines.length > 0) {
                 ensureStyle(win.document);
             }
@@ -259,9 +276,8 @@ export function startBridge(
     // (Re)maps the hovered range onto the tracked model; clears it when it no longer applies.
     function applyHover(): void {
         if (code) {
-            const current = code.read().code;
             const range = lastHover && lastHighlights?.reviewedAt === lastHover.reviewedAt
-                ? mapHover(lastHighlights, lastHover, current, lineCountOf(current))
+                ? mapHover(lastHighlights, lastHover, code.read().code)
                 : null;
             if (range) {
                 ensureStyle(win.document);
@@ -401,43 +417,46 @@ export function startBridge(
     // Scrolls the interviewer's view only (no cursor, selection or focus change). Lines refer to the
     // review named by `reviewedAt`, which must be the one whose highlights the bridge holds; they are
     // mapped onto the live text. No highlights, another review, or an edited range means no reveal.
-    const onReveal = ({reviewedAt, start, end}: Record<string, unknown>) => {
+    const onReveal = (m: Record<string, unknown>) => {
+        if (!lastHighlights || m.reviewedAt !== lastHighlights.reviewedAt || !isLineRange(m)) {
+            return;
+        }
+
+        const {start, end} = m;
+        const {reviewedCode} = lastHighlights;
         if (code) {
-            if (!lastHighlights || reviewedAt !== lastHighlights.reviewedAt || !isLineNumber(start) || !isLineNumber(end) || end < start) {
-                return;
-            }
-
             const current = code.read().code;
-            const range = makeLineMapper(lastHighlights.reviewedCode, current)(start, end);
-            const lineCount = lineCountOf(current);
-            if (range && range.start <= lineCount) {
-                code.reveal(range.start, Math.min(range.end, lineCount));
+            const range = clampedRange(lineMapper(reviewedCode, current), lineCount(current), start, end);
+            if (range) {
+                code.reveal(range.start, range.end);
             }
 
             return;
         }
 
-        if (!lastHighlights || !model || reviewedAt !== lastHighlights.reviewedAt || model.isDisposed() || !isLineNumber(start) || !isLineNumber(end) || end < start) {
+        if (!model || model.isDisposed()) {
             return;
         }
 
-        const range = makeLineMapper(lastHighlights.reviewedCode, model.getValue())(start, end);
+        // Scrolling only, so a range past the end is clamped rather than dropped.
+        const range = lineMapper(reviewedCode, model.getValue())(start, end);
         if (!range) {
             return;
         }
 
-        const lineCount = model.getLineCount();
-        shownIn(model)?.revealLinesInCenterIfOutsideViewport(Math.min(range.start, lineCount), Math.min(range.end, lineCount));
+        const last = model.getLineCount();
+        shownIn(model)?.revealLinesInCenterIfOutsideViewport(Math.min(range.start, last), Math.min(range.end, last));
     };
 
     // A stronger local decoration on the hovered row's lines (same review and mapping rules as reveal).
     // No scroll, cursor, selection or focus change. `start: null` clears, whatever review it names.
-    const onHover = ({reviewedAt, start, end}: Record<string, unknown>) => {
-        if (start === null) {
+    const onHover = (m: Record<string, unknown>) => {
+        const {reviewedAt} = m;
+        if (m.start === null) {
             lastHover = null;
-        } else if (typeof reviewedAt === 'number' && isLineNumber(start) && isLineNumber(end) && end >= start) {
+        } else if (typeof reviewedAt === 'number' && isLineRange(m)) {
             // Only for the review whose highlights the bridge holds; anything else drops the hover.
-            lastHover = lastHighlights?.reviewedAt === reviewedAt ? {reviewedAt, start, end} : null;
+            lastHover = lastHighlights?.reviewedAt === reviewedAt ? {reviewedAt, start: m.start, end: m.end} : null;
         } else {
             return;
         }

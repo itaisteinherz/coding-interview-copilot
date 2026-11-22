@@ -4,6 +4,8 @@ Small pieces and formatting helpers shared by the panel's components.
 import type {ComponentChildren} from 'preact';
 import type {HoverSource, Lines} from './hover.js';
 
+export {lineCount, plural} from '../shared/text.js';
+
 export type Jump = {
     onReveal(start: number, end: number): void;
     onHover?(source: HoverSource, lines: Lines | null): void;
@@ -11,10 +13,8 @@ export type Jump = {
 
 export const rangeText = (start: number, end: number) => (end > start ? `L${start}–${end}` : `L${start}`);
 export const shortTime = (at: number) => new Date(at).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
-export const plural = (n: number, word: string, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 export const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export const seconds = (ms: number) => Math.max(0, Math.round(ms / 1000));
-export const lineCount = (code: string) => code.split('\n').length;
 
 type RichTextProps = {
     text: string;

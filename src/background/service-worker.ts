@@ -9,6 +9,7 @@ import {
     type Settings,
 } from '../settings.js';
 import {reviewCode} from '../review/client.js';
+import {safeMessage} from '../review/output.js';
 import {PACKS_KEY, getPacks} from '../packs.js';
 import type {Pack} from '../shared/pack.js';
 import type {
@@ -80,6 +81,25 @@ export function createBackground(deps: Deps) {
     }
 
     const removals = new Map<number, number>(); // Bumped on tab removal so in-flight loads don't resurrect the tab
+    const generation = (tabId: number) => removals.get(tabId) ?? 0;
+    const hasPanel = (tabId: number) => (ports.get(tabId)?.size ?? 0) > 0;
+    const post = (tabId: number, message: WorkerToTab) => {
+        void deps.sendToTab?.(tabId, message)?.catch(noop);
+    };
+
+    /**
+  The settings, or undefined when they can't be read. Every read also refreshes `isAutoOn`.
+  */
+    async function readSettings(): Promise<Settings | undefined> {
+        try {
+            const settings = await deps.getSettings();
+            isAutoOn = settings.autoAnalyze;
+            return settings;
+        } catch {
+            return undefined; // Keep the last known setting
+        }
+    }
+
     const loading = new Map<number, Promise<void>>();
     /**
   Restores this tab's persisted record once per worker lifetime, before any message mutates the tab.
@@ -91,11 +111,11 @@ export function createBackground(deps: Deps) {
 
         let p = loading.get(tabId);
         if (!p) {
-            const gen = removals.get(tabId) ?? 0;
+            const gen = generation(tabId);
             p = deps
                 .loadTab(tabId)
                 .then(rec => {
-                    if (rec && !store.has(tabId) && (removals.get(tabId) ?? 0) === gen) {
+                    if (rec && !store.has(tabId) && generation(tabId) === gen) {
                         store.hydrate(tabId, rec);
                     }
                 })
@@ -118,13 +138,11 @@ export function createBackground(deps: Deps) {
 
     /**
   Auto-analyze owes this tab a review: its code changed since the review (or has none), is not empty and did not just fail.
-  */
-    /**
-  Auto-analyze spends requests only on a tab a side panel shows: closing the panel or switching tabs pauses it,
-  and coming back reviews the latest code. Window focus does not matter (the pad may sit on another screen).
+  It spends requests only on a tab a side panel shows: closing the panel or switching tabs pauses it, and coming back
+  reviews the latest code. Window focus does not matter (the pad may sit on another screen).
   */
     function isAutoOwed(tabId: number): boolean {
-        if (!isAutoOn || !store.isArmed(tabId) || (ports.get(tabId)?.size ?? 0) === 0) {
+        if (!isAutoOn || !store.isArmed(tabId) || !hasPanel(tabId)) {
             return false;
         }
 
@@ -149,14 +167,12 @@ export function createBackground(deps: Deps) {
             return;
         }
 
-        let isEnabled: boolean;
-        try {
-            const settings = await deps.getSettings();
-            isEnabled = settings.highlightInEditor;
-        } catch {
+        const settings = await readSettings();
+        if (!settings) {
             return;
         }
 
+        const isEnabled = settings.highlightInEditor;
         const {review} = store.peek(tabId);
         const message: WorkerToTab = review
             ? {
@@ -181,9 +197,9 @@ export function createBackground(deps: Deps) {
             return; // Nothing to map lines against
         }
 
-        void deps.sendToTab?.(tabId, {
+        post(tabId, {
             kind: 'reveal', reviewedAt: review.reviewedAt, start, end,
-        })?.catch(noop);
+        });
     }
 
     const hoverSeq = new Map<number, number>(); // Bumped per hover message: only the latest one is delivered
@@ -197,7 +213,7 @@ export function createBackground(deps: Deps) {
         hoverSeq.set(tabId, seq);
         const {review} = store.peek(tabId);
         if (start === null) {
-            void deps.sendToTab?.(tabId, {kind: 'hover', reviewedAt: review?.reviewedAt ?? 0, start: null})?.catch(noop);
+            post(tabId, {kind: 'hover', reviewedAt: review?.reviewedAt ?? 0, start: null});
             return;
         }
 
@@ -205,21 +221,15 @@ export function createBackground(deps: Deps) {
             return;
         }
 
-        let settings: Settings;
-        try {
-            settings = await deps.getSettings();
-        } catch {
+        // Unreadable, off, or a newer hover (or clear) came in while settings loaded.
+        const settings = await readSettings();
+        if (!settings?.highlightInEditor || hoverSeq.get(tabId) !== seq) {
             return;
         }
 
-        // Off, or a newer hover (or clear) came in while settings loaded.
-        if (!settings.highlightInEditor || hoverSeq.get(tabId) !== seq) {
-            return;
-        }
-
-        void deps.sendToTab?.(tabId, {
+        post(tabId, {
             kind: 'hover', reviewedAt: review.reviewedAt, start, end,
-        })?.catch(noop);
+        });
     }
 
     const cancelTimer = (tabId: number) => {
@@ -295,7 +305,7 @@ export function createBackground(deps: Deps) {
                 },
             });
         } catch (error) {
-            result = {kind: 'network' as const, message: error instanceof Error ? error.message : String(error)};
+            result = {kind: 'network' as const, message: safeMessage(error)};
         }
 
         if (!store.finishAnalysis(tabId, begun.requestId, result, now())) {
@@ -336,9 +346,9 @@ export function createBackground(deps: Deps) {
     }
 
     async function onRelayMessage(message: RelayMessage, tabId: number, padUrl?: string): Promise<void> {
-        const gen = removals.get(tabId) ?? 0;
+        const gen = generation(tabId);
         await ensureLoaded(tabId);
-        if ((removals.get(tabId) ?? 0) !== gen) {
+        if (generation(tabId) !== gen) {
             return;
         } // Tab was closed while its record loaded
 
@@ -365,13 +375,13 @@ export function createBackground(deps: Deps) {
             }
 
             await loadPadProblem(tabId, currentPad, previousPad === null);
-            if ((removals.get(tabId) ?? 0) !== gen) {
+            if (generation(tabId) !== gen) {
                 return;
             }
         }
 
         // A panel left open on a non-pad tab arms nothing; the tab is armed once it turns out to be a pad.
-        if (!store.isArmed(tabId) && (ports.get(tabId)?.size ?? 0) > 0) {
+        if (!store.isArmed(tabId) && hasPanel(tabId)) {
             store.arm(tabId);
         }
 
@@ -380,13 +390,7 @@ export function createBackground(deps: Deps) {
         }
 
         persist(tabId);
-        try {
-            const settings = await deps.getSettings();
-            isAutoOn = settings.autoAnalyze;
-        } catch {
-            // Keep the last known setting
-        }
-
+        await readSettings();
         if (!store.has(tabId)) {
             return;
         } // Tab was removed while settings loaded
@@ -463,9 +467,9 @@ export function createBackground(deps: Deps) {
             considerAuto(previous); // No panel shows it any more: its pending review is cancelled
         }
 
-        const gen = removals.get(id) ?? 0;
+        const gen = generation(id);
         await ensureLoaded(id);
-        if ((removals.get(id) ?? 0) !== gen) {
+        if (generation(id) !== gen) {
             return;
         } // Tab was closed while its record loaded
 
@@ -478,7 +482,7 @@ export function createBackground(deps: Deps) {
 
         // Before the port can receive a push: a restarted worker has no packs yet and would show the pack as none.
         await refreshPacks();
-        if ((removals.get(id) ?? 0) !== gen) {
+        if (generation(id) !== gen) {
             return;
         } // Tab was closed while the packs loaded
 
@@ -497,12 +501,7 @@ export function createBackground(deps: Deps) {
             await loadPadProblem(id, padUrl, true);
         }
 
-        try {
-            const settings = await deps.getSettings(); // A restarted worker has not read it yet
-            isAutoOn = settings.autoAnalyze;
-        } catch {
-            // Keep the last known setting
-        }
+        await readSettings(); // A restarted worker has not read it yet
 
         if (isNewlyArmed) {
             // Start the session with the code the interviewer sees now, then review it if auto-analyze owes it.
@@ -687,7 +686,7 @@ export function createBackground(deps: Deps) {
     }
 
     function onTabRemoved(tabId: number): void {
-        removals.set(tabId, (removals.get(tabId) ?? 0) + 1);
+        removals.set(tabId, generation(tabId) + 1);
         loading.delete(tabId);
         cancelTimer(tabId);
         lastStart.delete(tabId);

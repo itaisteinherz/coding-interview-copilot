@@ -77,8 +77,8 @@ export function createHistoryRecorder(deps: HistoryDeps) {
 
         await lock(async () => {
             const at = now();
-            let index = await loadIndex(storage);
-            const got = await storage.get(PRUNED_KEY);
+            const [loaded, got] = await Promise.all([loadIndex(storage), storage.get(PRUNED_KEY)]);
+            let index = loaded;
             const pruned = got[PRUNED_KEY];
             if (typeof pruned !== 'number' || at - pruned >= PRUNE_EVERY_MS) {
                 index = await pruneLocked(index, at);

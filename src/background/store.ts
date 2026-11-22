@@ -84,10 +84,6 @@ function entryOf(r: Review, seq: number, change: string, durationMs?: number): T
         scale: r.scale,
         band: bandOf(r.score, r.scale),
         ...(durationMs !== undefined && {durationMs}),
-        issues: r.issues.map(({line, endLine, category, message}) => ({
-            line, endLine, category, message,
-        })),
-        questions: r.questions.map(q => q.question),
         change,
     };
 }

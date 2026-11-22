@@ -62,9 +62,8 @@ export type RelayMessage = {kind: 'snapshot'; snapshot: Snapshot} | {kind: 'no-e
 
 /**
 What the panel's timeline keeps of each review in a tab (the newest one included): enough to draw the sparkline,
-the score change and one line per earlier review, and to match issues and questions without the full review.
+the score change and one line per earlier review.
 */
-export type IssueFingerprint = Pick<Issue, 'line' | 'endLine' | 'category' | 'message'>;
 export type TimelineEntry = {
     /**
     1 for the tab's first review; keeps counting past the timeline cap.
@@ -75,8 +74,6 @@ export type TimelineEntry = {
     scale: ScoreScale;
     band: Band;
     durationMs?: number;
-    issues: IssueFingerprint[];
-    questions: string[];
     /**
     Generated locally from the issue diff against the entry before it, e.g. "1 fixed, 1 new".
     */

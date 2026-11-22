@@ -1,4 +1,6 @@
+import {issueRange} from './highlights.js';
 import {matchLines} from './line-map.js';
+import {plural} from './text.js';
 import type {Issue, Question} from './types.js';
 
 /**
@@ -47,9 +49,6 @@ export function jaccard(a: Set<string>, b: Set<string>): number {
 
 type IssueLike = Pick<Issue, 'line' | 'endLine' | 'category' | 'message'>;
 
-const rangeOf = (i: IssueLike): [number, number] | null =>
-    (i.line === null ? null : [i.line, Math.max(i.endLine ?? i.line, i.line)]);
-
 /**
 Same category, similar text and, when both have lines, overlapping or nearby lines once the previous issue's
 lines are mapped onto the current code with `mapLine`. A line-less ("general") issue matches on category and text.
@@ -71,8 +70,8 @@ function issueScore(previous: IssueLike, current: IssueLike, mapLine: (line: num
         return 0;
     }
 
-    const was = rangeOf(previous);
-    const is = rangeOf(current);
+    const was = issueRange(previous);
+    const is = issueRange(current);
     if (was && is) {
         const start = mapLine(was[0]);
         const end = Math.max(start, mapLine(was[1]));
@@ -156,18 +155,16 @@ export function diffReviews(previous: ReviewLike, current: ReviewLike): ReviewDi
     };
 }
 
-const count = (n: number, word: string) => `${n} ${word}`;
-
 /**
 One short line for the timeline: "1 fixed, 1 new", "no issue changes", or for a first review its issue count.
 */
 export function changeText(diff: ReviewDiff | null, issueCount = 0): string {
     if (!diff) {
-        return `first review · ${issueCount === 0 ? 'no issues' : `${issueCount} issue${issueCount === 1 ? '' : 's'}`}`;
+        return `first review · ${issueCount === 0 ? 'no issues' : plural(issueCount, 'issue')}`;
     }
 
     const fixed = diff.fixed.length;
     const added = diff.issues.filter(t => t === 'new').length;
-    const parts = [fixed > 0 ? count(fixed, 'fixed') : '', added > 0 ? count(added, 'new') : ''].filter(Boolean);
+    const parts = [fixed > 0 ? `${fixed} fixed` : '', added > 0 ? `${added} new` : ''].filter(Boolean);
     return parts.length === 0 ? 'no issue changes' : parts.join(', ');
 }

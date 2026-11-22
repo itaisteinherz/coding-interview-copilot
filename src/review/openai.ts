@@ -16,10 +16,13 @@ import {
     type Transport,
 } from './http.js';
 import {
-    NO_STRUCTURED_REVIEW,
+    type Connection,
     type ReviewError,
+    type ReviewOptions,
     buildReview,
-    safeMessage,
+    cutOffError,
+    mapApiError,
+    refusalError,
 } from './output.js';
 import {
     buildUserMessage,
@@ -46,11 +49,13 @@ export type OpenAiCaps = {
     The model caches a prompt only up to a marked breakpoint, and never caches top-level `instructions`.
     */
     breakpoints(model: string): boolean;
+    /**
+    Retries a bare 404 once: Together intermittently answers a valid model with one.
+    */
+    retryNotFound: boolean;
 };
 
-export const NO_CAPS: OpenAiCaps = {cacheKey: false, breakpoints: () => false};
-
-type Connection = {apiKey: string; baseUrl: string};
+export const NO_CAPS: OpenAiCaps = {cacheKey: false, breakpoints: () => false, retryNotFound: false};
 
 /**
 A local server takes no key, but the Authorization header still needs a value.
@@ -64,41 +69,6 @@ async function call(c: Connection, path: string, body: string | undefined, trans
         body,
         headers: {authorization: `Bearer ${c.apiKey.trim() === '' ? LOCAL_KEY : c.apiKey}`},
     }, transport);
-}
-
-export function mapError(error: unknown): ReviewError {
-    const message = safeMessage(error);
-    if (error instanceof ConnectionError) {
-        return {kind: 'network', message};
-    }
-
-    if (!(error instanceof ApiError)) {
-        // The reply could not be read as a review.
-        return {kind: 'bad-output', message};
-    }
-
-    if (error.status === 401) {
-        return {kind: 'auth', message};
-    }
-
-    if (error.status === 429) {
-        return {kind: 'rate-limit', message};
-    }
-
-    if (error.status === 404) {
-        return {kind: 'bad-model', message: `${message} Check the base URL and the exact model id.`};
-    }
-
-    // Some models only take some effort values (DeepSeek-V4.1-Flash on Together rejects "medium"
-    // with a 400); the provider's text says which values work, so it is kept after the advice.
-    // eslint-disable-next-line unicorn/prefer-ternary -- one `if` per error class reads clearer than a nested ternary
-    if (error.status === 400 && /reasoning[\s._]?effort/iu.test(message)) {
-        return {kind: 'bad-model', message: `The model rejected the reasoning effort setting. Pick another reasoning effort in the extension options. (${message})`};
-    }
-
-    // Any other API failure (400, 403, 5xx, a failure inside the stream) is reported as "network" with
-    // its message: the panel only needs a readable one-liner, and the union has no better fit.
-    return {kind: 'network', message};
 }
 
 type OutputItem = {type: string; content?: Array<{type: string; text?: string; refusal?: string}>};
@@ -240,10 +210,6 @@ const NOT_FOUND_RETRY_MS = 500;
 const isTransientNotFound = (error: unknown): boolean => error instanceof ApiError && error.status === 404
     && error.fields.code !== 'model_not_found' && !/<html|model/iu.test(error.message);
 
-type ReviewOptions = Connection & {
-    model: string; reasoningEffort: ReasoningEffort; scale: ScoreScale; cacheKey?: string; onPhase?: (p: Phase) => void;
-};
-
 function reviewBody(s: Snapshot, ctx: ReviewContext, options: ReviewOptions, caps: OpenAiCaps, hasBreakpoints: boolean): string {
     const cacheKey = caps.cacheKey && options.cacheKey !== undefined && options.cacheKey !== '' ? options.cacheKey : undefined;
     /* eslint-disable @typescript-eslint/naming-convention -- OpenAI Responses API field names */
@@ -267,12 +233,11 @@ function reviewOf(s: Snapshot, response: ResponseBody, scale: ScoreScale): Revie
     const messages = (response.output ?? []).filter(item => item.type === 'message');
     const refusal = messages.flatMap(item => item.content ?? []).find(part => part.type === 'refusal');
     if (refusal) {
-        return {kind: 'refusal', message: refusal.refusal ?? 'The model declined to review this code.'};
+        return refusalError(refusal.refusal);
     }
 
     if (response.status === 'incomplete') {
-        const reason = response.incomplete_details?.reason ?? 'unknown';
-        return {kind: 'incomplete', message: `The model's response was cut off (${reason}).`};
+        return cutOffError(response.incomplete_details?.reason ?? 'unknown');
     }
 
     // The last message whose text is a review: a provider may send a preamble message before it.
@@ -282,9 +247,7 @@ function reviewOf(s: Snapshot, response: ResponseBody, scale: ScoreScale): Revie
         parsed = parseReview(textOf(item)) ?? parsed;
     }
 
-    return parsed
-        ? buildReview(s, parsed, {servedBy: response.model ?? '', usage: mapUsage(response.usage), scale})
-        : {kind: 'bad-output', message: NO_STRUCTURED_REVIEW};
+    return buildReview(s, parsed, {servedBy: response.model ?? '', usage: mapUsage(response.usage), scale});
 }
 
 export async function reviewWithOpenAi(
@@ -310,7 +273,7 @@ export async function reviewWithOpenAi(
                 return attempt(false);
             }
 
-            if (!isTransientNotFound(error)) {
+            if (!caps.retryNotFound || !isTransientNotFound(error)) {
                 throw error;
             }
 
@@ -319,7 +282,7 @@ export async function reviewWithOpenAi(
         });
         options.onPhase?.('checking');
     } catch (error) {
-        return mapError(error);
+        return mapApiError(error);
     }
 
     return reviewOf(s, response, options.scale);
@@ -349,7 +312,7 @@ export async function checkKeyWithOpenAi(options: Connection & {model: string}, 
     } catch (error) {
         // A bad key or a connection failure won't be fixed by listing; anything else might be a missing endpoint.
         if (error instanceof ConnectionError || (error instanceof ApiError && error.status === 401)) {
-            return mapError(error);
+            return mapApiError(error);
         }
     }
 
@@ -368,7 +331,7 @@ export async function checkKeyWithOpenAi(options: Connection & {model: string}, 
             }
         }
     } catch (error) {
-        return mapError(error);
+        return mapApiError(error);
     }
 
     const hint = similar.length > 0 ? ` Did you mean ${similar.slice(0, 3).map(id => `"${id}"`).join(' or ')}?` : '';
@@ -392,7 +355,7 @@ export async function listOpenAiModels(options: Connection, transport: Transport
             }
         }
     } catch (error) {
-        return mapError(error);
+        return mapApiError(error);
     }
 
     return {models: [...ids].sort((a, b) => a.localeCompare(b))};

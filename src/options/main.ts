@@ -112,7 +112,7 @@ async function refreshModels(saved = currentModel()): Promise<void> {
 
     const baseUrl = cleanBaseUrl($<HTMLInputElement>('baseUrl').value);
     const apiKey = $<HTMLInputElement>('apiKey').value.trim();
-    if (baseUrl === null || baseUrl === '' || isMissingKey({apiKey, baseUrl})) {
+    if (baseUrl === null || isMissingKey({apiKey, baseUrl})) {
         renderModels(null, saved);
         setMessage('modelMsg', 'Add a valid base URL and API key to load the available models.');
         return;
@@ -188,7 +188,7 @@ async function requestLocalAccess(url: string): Promise<void> {
 // eslint-disable-next-line unicorn/consistent-boolean-name -- an action that reports whether it saved, not a predicate
 async function saveBaseUrl(): Promise<boolean> {
     const url = cleanBaseUrl($<HTMLInputElement>('baseUrl').value);
-    if (url === null || url === '') {
+    if (url === null) {
         setMessage('baseUrlMsg', BAD_BASE_URL, 'error');
         return false;
     }
@@ -206,23 +206,38 @@ async function saveBaseUrl(): Promise<boolean> {
     return true;
 }
 
-async function renderOrigins(): Promise<void> {
-    const list = $('origins');
-    list.textContent = '';
-    const settings = await getSettings();
-    for (const origin of settings.customOrigins) {
-        const li = document.createElement('li');
-        const span = document.createElement('span');
-        span.textContent = origin;
-        const rm = document.createElement('button');
-        rm.type = 'button';
-        rm.textContent = 'Remove';
-        rm.addEventListener('click', () => {
-            void removeOrigin(origin);
-        });
-        li.append(span, rm);
-        list.append(li);
+/**
+One row of a list on this page: its label and a button that removes the item.
+*/
+function listRow(label: HTMLElement, action: string, onClick: () => void, ariaLabel?: string): HTMLLIElement {
+    const li = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = action;
+    if (ariaLabel !== undefined) {
+        button.setAttribute('aria-label', ariaLabel);
     }
+
+    button.addEventListener('click', onClick);
+    li.append(label, button);
+    return li;
+}
+
+function span(text: string, className?: string): HTMLSpanElement {
+    const element = document.createElement('span');
+    element.textContent = text;
+    if (className !== undefined) {
+        element.className = className;
+    }
+
+    return element;
+}
+
+async function renderOrigins(): Promise<void> {
+    const settings = await getSettings();
+    $('origins').replaceChildren(...settings.customOrigins.map(origin => listRow(span(origin), 'Remove', () => {
+        void removeOrigin(origin);
+    })));
 }
 
 async function removeOrigin(origin: string): Promise<void> {
@@ -243,7 +258,7 @@ async function removeOrigin(origin: string): Promise<void> {
 
 async function addOrigin(): Promise<void> {
     const pattern = toMatchPattern($<HTMLInputElement>('originInput').value);
-    if (pattern === null || pattern === '') {
+    if (pattern === null) {
         setMessage('originMsg', 'Enter a full http(s) URL such as https://pad.example.com (no wildcards).', 'error');
         return;
     }
@@ -270,29 +285,18 @@ async function addOrigin(): Promise<void> {
 }
 
 async function renderPacks(): Promise<void> {
-    const list = $('packs');
-    list.textContent = '';
-    for (const pack of await getPacks()) {
-        const li = document.createElement('li');
-        const span = document.createElement('span');
-        span.textContent = pack.title;
+    const packs = await getPacks();
+    const rows = packs.map(pack => {
+        const label = span(pack.title);
         if (pack.source !== undefined) {
-            const from = document.createElement('span');
-            from.className = 'from';
-            from.textContent = pack.source;
-            span.append(' ', from);
+            label.append(' ', span(pack.source, 'from'));
         }
 
-        const rm = document.createElement('button');
-        rm.type = 'button';
-        rm.textContent = 'Delete';
-        rm.setAttribute('aria-label', `Delete ${pack.title}`);
-        rm.addEventListener('click', () => {
+        return listRow(label, 'Delete', () => {
             void removePack(pack.id).then(renderPacks);
-        });
-        li.append(span, rm);
-        list.append(li);
-    }
+        }, `Delete ${pack.title}`);
+    });
+    $('packs').replaceChildren(...rows);
 }
 
 /**
@@ -330,7 +334,7 @@ async function importPacks(input: HTMLInputElement): Promise<void> {
 async function testKey(): Promise<void> {
     await baseUrlSettled();
     const baseUrl = cleanBaseUrl($<HTMLInputElement>('baseUrl').value);
-    if (baseUrl === null || baseUrl === '') {
+    if (baseUrl === null) {
         setMessage('testMsg', BAD_BASE_URL, 'error');
         return;
     }
