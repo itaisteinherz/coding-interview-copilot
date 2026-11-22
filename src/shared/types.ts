@@ -22,14 +22,10 @@ export const SUMMARY_LABELS: ReadonlyArray<[keyof ReviewSummary, string]> = [
 export type Review = {
     score: number;
     /**
-    The range the score is out of, stamped at review time; reviews persisted before it existed are out of 1-6.
+    The range the score is out of, stamped at review time.
     */
-    scale?: ScoreScale;
-    summary?: ReviewSummary;
-    /**
-    Free-text summary of reviews persisted before `summary` existed; new reviews do not set it.
-    */
-    scoreRationale?: string;
+    scale: ScoreScale;
+    summary: ReviewSummary;
     issues: Issue[];
     questions: Question[];
     reviewedCode: string;
@@ -76,10 +72,7 @@ export type TimelineEntry = {
     seq: number;
     reviewedAt: number;
     score: number;
-    /**
-    The review's scale; missing (1-6) for entries persisted before it existed.
-    */
-    scale?: ScoreScale;
+    scale: ScoreScale;
     band: Band;
     durationMs?: number;
     issues: IssueFingerprint[];

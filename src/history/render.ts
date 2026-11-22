@@ -56,7 +56,7 @@ export function renderList(container: HTMLElement, metas: SessionMeta[], selecte
             `${m.snapshotCount} snapshot${m.snapshotCount === 1 ? '' : 's'}`,
             `${m.reviewCount} review${m.reviewCount === 1 ? '' : 's'}`,
         ];
-        const score = element('span', 'score', m.lastScore === null ? '–' : formatScore(m.lastScore, m.lastScale));
+        const score = element('span', 'score', m.last === null ? '–' : formatScore(m.last.score, m.last.scale));
         const b = button('', 'session', () => {
             onSelect(m.id);
         });
@@ -176,11 +176,7 @@ function reviewEntry(r: HistoryReview, reviewed: HistorySnapshot | undefined): H
     const time = element('span', 'time', clock(r.at));
     const score = element('span', 'score', formatScore(r.score, r.scale));
     const section = element('section', 'entry review', element('h3', undefined, time, ' Review ', score), element('p', 'muted', meta.join(' · ')));
-    if (r.summary) {
-        section.append(summaryList(r.summary));
-    } else if (r.scoreRationale !== undefined && r.scoreRationale.trim() !== '') {
-        section.append(element('p', 'rationale', r.scoreRationale));
-    }
+    section.append(summaryList(r.summary));
 
     if (r.issues.length > 0) {
         section.append(element('h4', undefined, `Issues (${r.issues.length})`), element('ul', 'issues', ...r.issues.map(i => issueItem(i))));

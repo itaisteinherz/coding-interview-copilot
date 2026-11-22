@@ -98,15 +98,6 @@ describe('history page rendering', () => {
         expect(exported).toBe(1);
     });
 
-    it('renders a legacy review with its free-text rationale', () => {
-        const s = newSession('s', 'https://rustpad.io/#s', t0);
-        addReview(s, review('a', 1, t0, {summary: undefined, scoreRationale: 'Old style.'}), snap('a', 1, t0), {now: t0});
-        const detail = document.createElement('main');
-        renderSession(detail, s, {onExport() {}, onDelete() {}}, new Set());
-        expect(text(detail.querySelector('.rationale'))).toBe('Old style.');
-        expect(detail.querySelector('ul.summary')).toBeNull();
-    });
-
     it('loads from storage, exports the selected session and deletes with confirmation', async () => {
         const fake = fakeStorage();
         const a = session('a', t0);

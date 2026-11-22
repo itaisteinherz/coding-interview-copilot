@@ -1,6 +1,6 @@
 import type {ComponentChildren} from 'preact';
 import {useState} from 'preact/hooks';
-import {bandOf, isSameScale, scaleOf} from '../shared/score.js';
+import {bandOf, isSameScale} from '../shared/score.js';
 import {
     type Issue,
     type PanelState,
@@ -200,7 +200,7 @@ Verdict word, #n, time and duration, and the N NEW / N FIXED chips.
 */
 function CardHead({state}: {state: WithReview}) {
     const {review, changes} = state;
-    const scale = scaleOf(review);
+    const {scale} = review;
     const band = bandOf(review.score, scale);
     const duration = currentEntry(state)?.durationMs;
     const added = changes?.issues.filter(t => t === 'new').length ?? 0;
@@ -236,19 +236,14 @@ function ReviewCard({state, jump, collapsed, onShowAsk}: CardProps) {
         <article class={isDimmed ? 'rev dimmed' : 'rev'} aria-label={`Review ${n}${isDimmed ? ', outdated' : ', newest'}`}>
             {state.status === 'analyzing' && <p class='hold'>{`Still showing #${n} until #${n + 1} lands`}</p>}
             <CardHead state={state}/>
-            {/* The four labelled summary points; a review persisted before they existed shows its free-text rationale. */}
-            {review.summary
-                ? (
-                    <dl class='points'>
-                        {SUMMARY_LABELS.map(([key, label]) => (
-                            <>
-                                <dt>{label}</dt>
-                                <RichText as='dd' text={review.summary![key]}/>
-                            </>
-                        ))}
-                    </dl>
-                )
-                : <RichText as='p' class='rationale' text={review.scoreRationale ?? ''}/>}
+            <dl class='points'>
+                {SUMMARY_LABELS.map(([key, label]) => (
+                    <>
+                        <dt>{label}</dt>
+                        <RichText as='dd' text={review.summary[key]}/>
+                    </>
+                ))}
+            </dl>
             <Counts review={review} onShowAsk={onShowAsk}/>
             {(groups.length > 0 || fixed.length > 0) && (
                 <div class='issues'>
@@ -290,8 +285,8 @@ function Earlier({state, onOpenHistory}: {state: PanelState; onOpenHistory(): vo
 
     const rows = entries.map((entry, index) => {
         const before = index > 0 ? entries[index - 1] : undefined;
-        const scale = scaleOf(entry);
-        const isComparable = before !== undefined && isSameScale(scaleOf(before), scale);
+        const {scale} = entry;
+        const isComparable = before !== undefined && isSameScale(before.scale, scale);
         const delta = isComparable ? deltaText(before.score, entry.score) : undefined;
         let why = 'First review in this tab';
         if (before) {
@@ -466,7 +461,7 @@ export function announcement(state: PanelState): string {
     if (state.status === 'ready' && state.review && !state.stale) {
         const {review} = state;
         const counts = summaryParts(review).map(([, part]) => part).join(' · ');
-        const scale = scaleOf(review);
+        const {scale} = review;
         return `Review ready: ${review.score} / ${scale.max}, ${capitalize(bandOf(review.score, scale))}. ${counts === '' ? 'No issues found' : counts}`;
     }
 

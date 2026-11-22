@@ -129,9 +129,8 @@ export function addReview(s: Session, review: Review, snap: Snapshot, {now, prob
         at: review.reviewedAt,
         snapshotSeq: target.seq,
         score: review.score,
-        ...(review.scale && {scale: review.scale}),
-        ...(review.summary && {summary: review.summary}),
-        ...(review.scoreRationale !== undefined && {scoreRationale: review.scoreRationale}),
+        scale: review.scale,
+        summary: review.summary,
         issues: review.issues,
         questions: review.questions,
         model: review.servedBy,
@@ -188,8 +187,7 @@ export function metaOf(s: Session): SessionMeta {
         language: s.language,
         snapshotCount: s.snapshots.length,
         reviewCount: s.reviews.length,
-        lastScore: last?.score ?? null,
-        ...(last?.scale && {lastScale: last.scale}),
+        last: last ? {score: last.score, scale: last.scale} : null,
     };
 }
 

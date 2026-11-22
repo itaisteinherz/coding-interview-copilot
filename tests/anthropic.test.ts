@@ -14,9 +14,11 @@ import {
     reviewWithClaude,
 } from '../src/review/anthropic.js';
 import {buildUserParts, systemPrompt} from '../src/review/prompt.js';
-import {LEGACY_SCALE} from '../src/shared/score.js';
+import type {ScoreScale} from '../src/shared/score.js';
 import type {Review} from '../src/shared/types.js';
 import type {ReviewError} from '../src/review/output.js';
+
+const LEGACY_SCALE: ScoreScale = {min: 1, max: 6};
 
 const snap = {
     code: 'def f():\n  pass', language: 'python', versionId: 7, capturedAt: 0,

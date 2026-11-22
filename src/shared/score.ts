@@ -4,12 +4,6 @@ The range reviews score in: whole numbers, 0 <= min < max <= 100, at least 2 poi
 export type ScoreScale = {min: number; max: number};
 
 export const DEFAULT_SCALE: ScoreScale = {min: 1, max: 5};
-/**
-The fixed range before it was configurable: a review or timeline entry without a scale is out of 6.
-*/
-export const LEGACY_SCALE: ScoreScale = {min: 1, max: 6};
-
-export const scaleOf = (x: {scale?: ScoreScale}): ScoreScale => x.scale ?? LEGACY_SCALE;
 export const isSameScale = (a: ScoreScale, b: ScoreScale): boolean => a.min === b.min && a.max === b.max;
 
 export function parseScale(min: number, max: number): ScoreScale | {error: string} {

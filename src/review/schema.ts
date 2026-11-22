@@ -40,7 +40,7 @@ export const reviewSchema = z.object({
 
 // Compile-time check: the schema's inferred type is assignable to the shared types.
 type Parsed = z.infer<typeof reviewSchema>;
-type Expected = Omit<Review, 'reviewedCode' | 'reviewedVersionId' | 'reviewedAt' | 'servedBy'>;
+type Expected = Omit<Review, 'reviewedCode' | 'reviewedVersionId' | 'reviewedAt' | 'servedBy' | 'scale'>;
 type AssertAssignable<From extends To, To> = [From, To];
 export type SchemaMatchesSharedTypes = [
     AssertAssignable<Parsed, Expected>,

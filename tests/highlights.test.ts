@@ -3,7 +3,9 @@ import {issueItems, sanitizeHighlightItems} from '../src/shared/highlights.js';
 import type {Issue, Review} from '../src/shared/types.js';
 
 const rev = (issues: Issue[]): Review => ({
-    score: 1, scoreRationale: '', issues, questions: [], reviewedCode: '', reviewedVersionId: 1, reviewedAt: 0, servedBy: 'm',
+    score: 1, scale: {min: 1, max: 6}, summary: {
+        overall: '', strengths: '', weaknesses: '', complexity: '',
+    }, issues, questions: [], reviewedCode: '', reviewedVersionId: 1, reviewedAt: 0, servedBy: 'm',
 });
 const issue = (line: number | null, endLine: number | null): Issue => ({
     line, endLine, severity: 'warning', category: 'bug', message: 'm',

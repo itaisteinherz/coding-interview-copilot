@@ -3,7 +3,6 @@ import {clock} from '../shared/clock.js';
 import {
     DEFAULT_SCALE,
     bandOf,
-    scaleOf,
     type ScoreScale,
 } from '../shared/score.js';
 import {PHASES, type PanelState, type Phase} from '../shared/types.js';
@@ -29,7 +28,7 @@ function Score({state, scale}: {state: PanelState; scale: ScoreScale}) {
     const previous = previousEntry(state);
     const delta = previous && deltaText(previous.score, review.score);
     return (
-        <span id='score' class={`score ${bandOf(review.score, scaleOf(review))}`} data-score={String(review.score)}>
+        <span id='score' class={`score ${bandOf(review.score, review.scale)}`} data-score={String(review.score)}>
             {previous && delta
                 ? (
                     <>
@@ -40,7 +39,7 @@ function Score({state, scale}: {state: PanelState; scale: ScoreScale}) {
                     </>
                 )
                 : (
-                    <><b>{String(review.score)}</b> <span class='of'>{`/${scaleOf(review).max}`}</span></>
+                    <><b>{String(review.score)}</b> <span class='of'>{`/${review.scale.max}`}</span></>
                 )}
         </span>
     );
@@ -54,7 +53,7 @@ This tab's review scores on the shown review's range, oldest to newest; a hollow
 */
 export function Sparkline({state}: {state: PanelState}) {
     const scores = scoresOnScale(state);
-    const scale = state.review ? scaleOf(state.review) : DEFAULT_SCALE;
+    const scale = state.review ? state.review.scale : DEFAULT_SCALE;
     const yOf = (score: number) => (SPARK_H - 3 - ((score - scale.min) / (scale.max - scale.min) * (SPARK_H - 6))).toFixed(1);
 
     const isPending = state.status === 'analyzing' && scores.length > 0;
@@ -132,7 +131,7 @@ function scoreTitle(state: PanelState): string {
 
     const previous = previousEntry(state);
     const change = previous ? `, ${deltaText(previous.score, review.score).word.toLowerCase()} ${previous.score}` : '';
-    const scale = scaleOf(review);
+    const {scale} = review;
     const scores = scoresOnScale(state).join(', ');
     return `#${reviewNumber(state)} scored ${review.score}/${scale.max} ${capitalize(bandOf(review.score, scale))}${change}. Scores in this tab: ${scores}. ${title}`;
 }
