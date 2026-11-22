@@ -148,9 +148,10 @@ Manual checks:
   but nothing inspects the cursors and selections the candidate's Rustpad UI draws.
 - Switching the pad language in Rustpad's dropdown after the first snapshot (Review Focus 3): the demo switches the
   language once, before typing, so a mid-session switch still needs a manual look.
-- Auto-analyze: turn it on in the options, open the panel and type continuously in the pad for ~15 s. Reviews start
-  about every 5 s (the first right away), the banner reads "Code changed — updating automatically…" with no button,
-  and the last review is of the final code. While typing without a pause the page posts a snapshot at least every 2 s.
+- Auto-analyze: turn it on in the options, open the panel and type in the pad for ~40 s without stopping, then stop.
+  The first review starts right away; while typing the next one waits, starting about 30 s after the first change;
+  once you stop, a review of the final code starts 4 s later (no sooner than 10 s after the last). The banner reads
+  "Code changed — updating automatically…" with no button. While typing without a pause the page posts a snapshot at least every 2 s.
   Unit-tested with fake timers in `tests/service-worker.test.ts` and `tests/bridge.test.ts`.
 - A real provider's behaviour (rate limits, refusals, slow reasoning models) beyond the live-mode run.
 - Service-worker lifetime: reviews and snapshots are mirrored to `chrome.storage.session` and restored when Chrome
