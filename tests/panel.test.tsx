@@ -14,6 +14,7 @@ import type {Pack} from '../src/shared/pack.js';
 
 const review: Review = {
     score: 4,
+    scale: {min: 1, max: 6},
     summary: {
         overall: 'o', strengths: 's', weaknesses: 'w', complexity: 'c',
     },
@@ -62,20 +63,6 @@ afterEach(() => {
 });
 
 describe('Panel', () => {
-    it('renders a record persisted before the timeline, changes, ticks and pad URL existed', () => {
-        const {summary: _, reviewedCode: __, ...oldReview} = review;
-        // As chrome.storage hands it back, typed by what newer versions write.
-        const old = structuredClone<unknown>({
-            snapshot: null, noEditor: false, review: {...oldReview, scoreRationale: 'Old `free` text.'}, error: null,
-        }) as PersistedTab;
-        const store = new TabStore();
-        store.hydrate(1, old);
-        const {$} = mount(store.state(1, []));
-        expect($('#panel-review .rev p.rationale').textContent).toBe('Old free text.');
-        expect($('#panel-review dl.points')).toBeNull();
-        expect($('#score').dataset.score).toBe('4');
-    });
-
     it('shows Review, Ask or Setup and keeps one tab panel visible', () => {
         const {$} = mount(ready);
         expect($('#panel-review').hidden).toBe(false);

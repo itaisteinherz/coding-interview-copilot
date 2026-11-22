@@ -70,22 +70,22 @@ function questionLines(r: HistoryReview): string[] {
 }
 
 function reviewSection(r: HistoryReview, reviewed: HistorySnapshot | undefined): string[] {
-    const out = [`### ${clock(r.at)} — Review: ${formatScore(r.score, r.scale)}`, '', reviewMeta(r, reviewed), ''];
-    if (r.summary) {
-        const {summary} = r;
-        out.push(...SUMMARY_LABELS.map(([key, label]) => `- **${label}:** ${inline(summary[key])}`), '');
-    } else if (hasText(r.scoreRationale)) {
-        out.push(inline(r.scoreRationale), '');
-    }
-
-    out.push('**Issues**', '');
-    if (r.issues.length === 0) {
-        out.push('None.', '');
-    } else {
-        out.push(...r.issues.map(i => `- **${i.severity}** (${i.category}), ${lines(i)}: ${inline(i.message)}`), '');
-    }
-
-    return [...out, ...questionLines(r)];
+    const issues = r.issues.length === 0
+        ? ['None.']
+        : r.issues.map(i => `- **${i.severity}** (${i.category}), ${lines(i)}: ${inline(i.message)}`);
+    return [
+        `### ${clock(r.at)} — Review: ${formatScore(r.score, r.scale)}`,
+        '',
+        reviewMeta(r, reviewed),
+        '',
+        ...SUMMARY_LABELS.map(([key, label]) => `- **${label}:** ${inline(r.summary[key])}`),
+        '',
+        '**Issues**',
+        '',
+        ...issues,
+        '',
+        ...questionLines(r),
+    ];
 }
 
 function header(s: Session): string[] {

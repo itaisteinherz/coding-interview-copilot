@@ -14,8 +14,10 @@ import {
 } from '../src/review/client.js';
 import {REVIEW_FORMAT, reviewSchema} from '../src/review/schema.js';
 import {buildUserMessage, buildUserParts, systemPrompt} from '../src/review/prompt.js';
-import {LEGACY_SCALE} from '../src/shared/score.js';
+import type {ScoreScale} from '../src/shared/score.js';
 import type {Review} from '../src/shared/types.js';
+
+const LEGACY_SCALE: ScoreScale = {min: 1, max: 6};
 
 const snap = {
     code: 'def f():\n  pass', language: 'python', versionId: 7, capturedAt: 0,

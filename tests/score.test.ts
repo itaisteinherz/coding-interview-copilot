@@ -1,12 +1,13 @@
 import {describe, expect, it} from 'vitest';
 import {
     DEFAULT_SCALE,
-    LEGACY_SCALE,
     bandOf,
     normalizeScore,
     parseScale,
     scoreStep,
 } from '../src/shared/score.js';
+
+const LEGACY_SCALE = {min: 1, max: 6};
 
 describe('normalizeScore', () => {
     it.each([

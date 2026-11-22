@@ -45,6 +45,7 @@ export const snap = (code: string, versionId: number, capturedAt: number, langua
 
 export const review = (code: string, versionId: number, reviewedAt: number, extra: Partial<Review> = {}): Review => ({
     score: 4.5,
+    scale: {min: 1, max: 6},
     summary: {
         overall: 'Works.', strengths: 'Clear names.', weaknesses: 'No tests.', complexity: 'O(n) time.',
     },

@@ -5,7 +5,7 @@ import type {
     TimelineEntry,
 } from '../shared/types.js';
 import type {ReviewError} from '../review/client.js';
-import {isSameScale, scaleOf} from '../shared/score.js';
+import {isSameScale} from '../shared/score.js';
 import type {IssueKind} from '../shared/highlights.js';
 
 /**
@@ -43,7 +43,7 @@ The review before the shown one, to compare scores with; undefined for a first r
 */
 export function previousEntry(state: PanelState): TimelineEntry | undefined {
     const previous = earlierEntries(state).at(-1);
-    return previous && state.review && isSameScale(scaleOf(previous), scaleOf(state.review)) ? previous : undefined;
+    return previous && state.review && isSameScale(previous.scale, state.review.scale) ? previous : undefined;
 }
 
 /**
@@ -54,8 +54,8 @@ export function scoresOnScale(state: PanelState): number[] {
         return [];
     }
 
-    const scale = scaleOf(state.review);
-    const scores = state.timeline.filter(entry => isSameScale(scaleOf(entry), scale)).map(entry => entry.score);
+    const {scale} = state.review;
+    const scores = state.timeline.filter(entry => isSameScale(entry.scale, scale)).map(entry => entry.score);
     if (!currentEntry(state)) {
         scores.push(state.review.score); // A review persisted before the timeline existed
     }

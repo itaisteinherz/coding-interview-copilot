@@ -57,14 +57,6 @@ describe('history session', () => {
         expect(addReview(s, review('a', 1, 15_000), snap('a', 1, 10_000), {now: 16_000})).toBe(false);
     });
 
-    it('keeps legacy reviews (scoreRationale, no summary)', () => {
-        const s = newSession('s1', pad, 0);
-        addReview(s, review('x', 1, 5000, {summary: undefined, scoreRationale: 'Fine.'}), snap('x', 1, 4000), {now: 5000});
-        expect(s.reviews[0].summary).toBeUndefined();
-        expect(s.reviews[0].scoreRationale).toBe('Fine.');
-        expect(s.snapshots).toHaveLength(1);
-    });
-
     it('caps the snapshot count by dropping unreviewed middle snapshots evenly', () => {
         const s = newSession('s1', pad, 0);
         const caps = {maxSnapshots: 10, maxCodeChars: 1e9};
@@ -113,7 +105,7 @@ describe('history session', () => {
         addSnapshot(s, snap('a', 1, 1000), {now: 1000});
         addReview(s, review('a', 1, 2000, {score: 3}), snap('a', 1, 1000), {now: 2000});
         expect(metaOf(s)).toEqual({
-            id: 's1', padUrl: pad, startedAt: 0, lastActivityAt: 2000, language: 'python', snapshotCount: 1, reviewCount: 1, lastScore: 3,
+            id: 's1', padUrl: pad, startedAt: 0, lastActivityAt: 2000, language: 'python', snapshotCount: 1, reviewCount: 1, last: {score: 3, scale: {min: 1, max: 6}},
         });
     });
 });

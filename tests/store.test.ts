@@ -8,7 +8,9 @@ const snap = (versionId: number, code = 'x = 1'): Snapshot => ({
     code, language: 'python', versionId, capturedAt: 0,
 });
 const review = (v: number, qs: string[] = ['why?']): Review => ({
-    score: 4, scoreRationale: '', issues: [], reviewedCode: '', reviewedVersionId: v, reviewedAt: 0, servedBy: 'm',
+    score: 4, scale: {min: 1, max: 6}, summary: {
+        overall: '', strengths: '', weaknesses: '', complexity: '',
+    }, issues: [], reviewedCode: '', reviewedVersionId: v, reviewedAt: 0, servedBy: 'm',
     questions: qs.map(question => ({question, why: '', lines: []})),
 });
 
@@ -243,6 +245,7 @@ describe('TabStore timeline, changes and asked questions', () => {
             seq: 1,
             reviewedAt: 1000,
             score: 3,
+            scale: {min: 1, max: 6},
             band: 'mixed',
             durationMs: 8000,
             issues: [{
@@ -261,16 +264,15 @@ describe('TabStore timeline, changes and asked questions', () => {
         expect(second.changes?.fixed.map(i => i.message)).toEqual(['no guard for k']);
     });
 
-    it('stamps each entry with its review\'s scale and bands it on that scale; an unstamped review bands on 1-6', () => {
+    it('stamps each entry with its review\'s scale and bands it on that scale', () => {
         const s = new TabStore();
         s.onSnapshot(1, snap(1));
         run(s, reviewWith(1, 1000, 4, []));
         run(s, {...reviewWith(1, 2000, 4, []), scale: {min: 1, max: 5}});
         expect(s.state(1, []).timeline.map(entry => [entry.score, entry.band, entry.scale])).toEqual([
-            [4, 'solid', undefined],
+            [4, 'solid', {min: 1, max: 6}],
             [4, 'strong', {min: 1, max: 5}],
         ]);
-        expect(s.state(1, []).timeline[0]).not.toHaveProperty('scale');
     });
 
     it('caps the timeline at 20 entries but keeps counting reviews', () => {

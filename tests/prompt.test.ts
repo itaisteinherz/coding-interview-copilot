@@ -7,7 +7,9 @@ import {
     systemPrompt,
 } from '../src/review/prompt.js';
 import type {Pack} from '../src/shared/pack.js';
-import {DEFAULT_SCALE, LEGACY_SCALE} from '../src/shared/score.js';
+import {DEFAULT_SCALE, type ScoreScale} from '../src/shared/score.js';
+
+const LEGACY_SCALE: ScoreScale = {min: 1, max: 6};
 
 const SYSTEM_PROMPT = systemPrompt(DEFAULT_SCALE);
 

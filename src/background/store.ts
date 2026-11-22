@@ -15,7 +15,7 @@ import {
     isSameQuestion,
     type ReviewDiff,
 } from '../shared/review-diff.js';
-import {bandOf, scaleOf} from '../shared/score.js';
+import {bandOf} from '../shared/score.js';
 
 /**
 Timeline entries kept per tab (the newest review included); older ones are dropped, the review count goes on.
@@ -81,8 +81,8 @@ function entryOf(r: Review, seq: number, change: string, durationMs?: number): T
         seq,
         reviewedAt: r.reviewedAt,
         score: r.score,
-        ...(r.scale && {scale: r.scale}),
-        band: bandOf(r.score, scaleOf(r)),
+        scale: r.scale,
+        band: bandOf(r.score, r.scale),
         ...(durationMs !== undefined && {durationMs}),
         issues: r.issues.map(({line, endLine, category, message}) => ({
             line, endLine, category, message,

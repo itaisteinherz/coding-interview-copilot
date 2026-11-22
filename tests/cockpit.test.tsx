@@ -23,6 +23,7 @@ import {DEFAULT_SCALE, type ScoreScale} from '../src/shared/score.js';
 
 const review: Review = {
     score: 5,
+    scale: {min: 1, max: 6},
     summary: {
         overall: 'o', strengths: 's', weaknesses: 'w', complexity: 'c',
     },
@@ -53,7 +54,7 @@ const base: PanelState = {
 };
 const mk = (p: Partial<PanelState> = {}): PanelState => ({...base, ...p});
 const entry = (seq: number, score: number, reviewedAt: number, durationMs?: number, scale?: ScoreScale): TimelineEntry => ({ // eslint-disable-line max-params -- a terse fixture builder
-    seq, reviewedAt, score, band: score <= 2 ? 'weak' : 'solid', durationMs, issues: [], questions: [], change: 'c', ...(scale && {scale}),
+    seq, reviewedAt, score, band: score <= 2 ? 'weak' : 'solid', durationMs, issues: [], questions: [], change: 'c', scale: scale ?? {min: 1, max: 6},
 });
 const progress = (phase: 'sending' | 'thinking' | 'writing', reached: Array<'sending' | 'started' | 'thinking' | 'writing'>, startedAt = 1000) => ({
     phase, reached, phaseStartedAt: startedAt, startedAt,

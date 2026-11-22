@@ -58,7 +58,7 @@ describe('history recorder', () => {
         expect(s.problem).toBe('Two sum');
         expect(s.snapshots.map(x => x.code)).toEqual(['a', 'ab']);
         expect(s.reviews).toHaveLength(1);
-        expect(h.index()?.s1).toMatchObject({snapshotCount: 2, reviewCount: 1, lastScore: 4.5});
+        expect(h.index()?.s1).toMatchObject({snapshotCount: 2, reviewCount: 1, last: {score: 4.5, scale: {min: 1, max: 6}}});
         // Each write touches only this session's key and the index.
         expect(h.writes.filter(w => w.some(k => k.startsWith('history:session:'))).every(w => w.length === 2)).toBe(true);
     });

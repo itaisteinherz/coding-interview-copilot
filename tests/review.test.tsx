@@ -7,6 +7,7 @@ import type {PanelState, Review, TimelineEntry} from '../src/shared/types.js';
 
 const review: Review = {
     score: 4.5,
+    scale: {min: 1, max: 6},
     summary: {
         overall: 'Solid but untested.',
         strengths: 'Clear `Counter` use.',
@@ -88,7 +89,7 @@ const bandFor = (score: number): TimelineEntry['band'] => {
 };
 
 const entry = (seq: number, score: number, reviewedAt: number, change: string, durationMs?: number): TimelineEntry => ({ // eslint-disable-line max-params -- a terse fixture builder
-    seq, reviewedAt, score, band: bandFor(score), durationMs, issues: [], questions: [], change,
+    seq, reviewedAt, score, band: bandFor(score), durationMs, issues: [], questions: [], change, scale: {min: 1, max: 6},
 });
 const progress = {
     phase: 'sending' as const, reached: ['sending' as const], phaseStartedAt: 0, startedAt: 0,
@@ -239,7 +240,7 @@ describe('review card', () => {
 
     it('renders model output as text, not HTML', () => {
         const bad = '<img src=x onerror=alert(1)>';
-        const r = render(mk({review: {...review, summary: {...review.summary!, overall: bad, strengths: bad}, issues: [{...review.issues[0], message: bad}]}}));
+        const r = render(mk({review: {...review, summary: {...review.summary, overall: bad, strengths: bad}, issues: [{...review.issues[0], message: bad}]}}));
         expect(r.querySelector('img')).toBeNull();
         expect(r.textContent).toContain(bad);
     });

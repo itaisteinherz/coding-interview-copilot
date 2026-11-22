@@ -98,16 +98,9 @@ describe('markdown export', () => {
         expect(md).toContain('````python\ns = """```"""\nprint(s)\n````');
     });
 
-    it('renders a legacy review (scoreRationale, no summary) and a session never reviewed', () => {
+    it('renders a session never reviewed', () => {
         const s = newSession('s1', 'https://rustpad.io/#x', t0);
         addSnapshot(s, snap('x = 1', 1, t0), {now: t0});
         expect(sessionMarkdown(s)).toContain('- **Final score:** not reviewed');
-        addReview(s, review('x = 1', 1, t0 + 1000, {
-            summary: undefined, scoreRationale: 'Fine\nmostly.', issues: [], questions: [], usage: undefined,
-        }), snap('x = 1', 1, t0), {now: t0 + 1000});
-        const md = sessionMarkdown(s);
-        expect(md).toContain('### 14:03:13 — Review: 4.5 / 6\n\n_reviewed code v1 (14:03:12) · model mock-model_\n\nFine mostly.\n\n**Issues**\n\nNone.');
-        expect(md).not.toContain('**Overall:**');
-        expect(md).not.toContain('Questions to ask');
     });
 });
