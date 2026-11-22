@@ -361,7 +361,7 @@ function Pending({state}: {state: WithReview}) {
                 <span class='when'>{`· ${when}`}</span>
             </div>
             <p class='pend-note'>
-                {state.autoUpdating ? 'Updating automatically… progress is in the bar above.' : 'Analyze was clicked… progress is in the bar above.'}
+                {state.progress?.isAuto ? 'Updating automatically… progress is in the bar above.' : 'Analyze was clicked… progress is in the bar above.'}
             </p>
         </div>
     );
@@ -373,15 +373,17 @@ The code changed since the shown review and no review is running. Auto-analyze r
 function Stale({state, onAnalyze}: {state: WithReview; onAnalyze(): void}) {
     const n = reviewNumber(state);
     const when = state.snapshot ? `${shortTime(state.snapshot.capturedAt)} · ` : '';
+    const isUpdating = state.auto === 'on';
+    const why = state.auto === 'backed-off' ? 'The automatic review failed; it runs again when the code changes.' : 'Auto-analyze is off.';
     return (
         <div class='pend changed stale'>
             <div class='pend-head'>
                 <span class='warn-dot' aria-hidden='true'/>
                 <b>{`Code changed since #${n}`}</b>
-                {!state.autoUpdating && state.status === 'ready' && <button type='button' class='pend-btn' onClick={onAnalyze}>Re-analyze</button>}
+                {!isUpdating && state.status === 'ready' && <button type='button' class='pend-btn' onClick={onAnalyze}>Re-analyze</button>}
             </div>
             <p class='pend-note'>
-                {state.autoUpdating ? `${when}Updating automatically…` : `${when}Auto-analyze is off. #${n} below may be out of date.`}
+                {isUpdating ? `${when}Updating automatically…` : `${when}${why} #${n} below may be out of date.`}
             </p>
         </div>
     );

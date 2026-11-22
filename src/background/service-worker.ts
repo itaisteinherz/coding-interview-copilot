@@ -13,6 +13,7 @@ import {safeMessage} from '../review/output.js';
 import {PACKS_KEY, getPacks} from '../packs.js';
 import type {Pack} from '../shared/pack.js';
 import type {
+    PanelState,
     PanelToWorker,
     RelayMessage,
     Snapshot,
@@ -150,7 +151,16 @@ export function createBackground(deps: Deps) {
         return snapshot !== null && snapshot.code.trim() !== '' && !(review && isReviewOf(review, snapshot)) && failedCode.get(tabId) !== snapshot.code;
     }
 
-    const panelState = (tabId: number) => ({...store.state(tabId, packs), autoUpdating: isAutoOwed(tabId)});
+    function autoStatus(tabId: number): PanelState['auto'] {
+        if (!isAutoOn) {
+            return 'off';
+        }
+
+        const {snapshot} = store.peek(tabId);
+        return snapshot !== null && failedCode.get(tabId) === snapshot.code ? 'backed-off' : 'on';
+    }
+
+    const panelState = (tabId: number): PanelState => ({...store.state(tabId, packs), auto: autoStatus(tabId)});
 
     const push = (tabId: number) => {
         const state = panelState(tabId);
@@ -263,7 +273,7 @@ export function createBackground(deps: Deps) {
         const wait = Math.max((lastStart.get(tabId) ?? -Infinity) + AUTO_SPACING_MS, settledAt) - now();
         cancelTimer(tabId);
         if (wait <= 0) {
-            void analyze(tabId);
+            void analyze(tabId, true);
             return;
         }
 
@@ -273,10 +283,10 @@ export function createBackground(deps: Deps) {
         }, wait));
     }
 
-    async function analyze(tabId: number): Promise<void> {
+    async function analyze(tabId: number, isAuto = false): Promise<void> {
         cancelTimer(tabId);
         await ensureLoaded(tabId);
-        const begun = store.beginAnalysis(tabId, now());
+        const begun = store.beginAnalysis(tabId, now(), isAuto);
         push(tabId);
         if ('skip' in begun) {
             return;
@@ -371,7 +381,9 @@ export function createBackground(deps: Deps) {
         const currentPad = store.peek(tabId).padUrl;
         if (currentPad !== null && currentPad !== previousPad) {
             if (previousPad !== null) {
-                store.resetClock(tabId); // Another pad, another interview
+                // Another pad, another interview: as for another question, the old pad's reviews do not carry over.
+                store.resetForQuestion(tabId);
+                failedCode.delete(tabId);
             }
 
             await loadPadProblem(tabId, currentPad, previousPad === null);
