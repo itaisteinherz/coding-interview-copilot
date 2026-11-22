@@ -87,19 +87,19 @@ export type PanelState = {
     error: ReviewError | null;
     stale: boolean;
     /**
-    Set by the worker: Auto-analyze is on and will review the changed code by itself (pending or running), so the panel
-    needs no Re-analyze prompt. False when auto is off or the current code already failed (retried on the next change).
+    Set by the worker. 'on': Auto-analyze reviews changed code by itself, so the panel needs no Re-analyze prompt.
+    'backed-off': it is on, but the current code's review failed, so it waits for the next change.
     */
-    autoUpdating?: boolean;
+    auto?: 'off' | 'on' | 'backed-off';
     problem: string;
     /**
     Summed over this tab's successful reviews; null until one reports usage.
     */
     totalUsage: Usage | null;
     /**
-    Null unless analyzing; `reached` lists every phase accepted so far, in order.
+    Null unless analyzing; `reached` lists every phase accepted so far, in order. `isAuto`: Auto-analyze started it.
     */
-    progress: {phase: Phase; reached: Phase[]; phaseStartedAt: number; startedAt: number} | null;
+    progress: {phase: Phase; reached: Phase[]; phaseStartedAt: number; startedAt: number; isAuto?: boolean} | null;
     /**
     This tab's reviews, oldest first, the shown review last (capped). Empty before the first review.
     */

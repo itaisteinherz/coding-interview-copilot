@@ -472,8 +472,8 @@ describe('alerts, re-review and code changed', () => {
             ...fifth(),
             status: 'analyzing' as const,
             stale: true,
-            autoUpdating: true,
-            progress,
+            auto: 'on' as const,
+            progress: {...progress, isAuto: true},
             snapshot: {
                 code: 'x', language: 'py', versionId: 9, capturedAt: review.reviewedAt + 120_000,
             },
@@ -487,8 +487,8 @@ describe('alerts, re-review and code changed', () => {
         const card = r.querySelector('.rev')!;
         expect(card.classList.contains('dimmed')).toBe(true);
         expect(card.querySelector('.hold')!.textContent).toBe('Still showing #5 until #6 lands');
-        // A manual re-run (auto off) says so.
-        render({...state, autoUpdating: false}, {}, r);
+        // A manual re-run says so, even with auto-analyze on.
+        render({...state, progress: {...progress, isAuto: false}}, {}, r);
         expect(r.querySelector('.pend-note')!.textContent).toBe('Analyze was clicked… progress is in the bar above.');
         expect(r.querySelector('.stale')).toBeNull();
     });
@@ -528,16 +528,17 @@ describe('alerts, re-review and code changed', () => {
             code: 'x', language: 'js', versionId: 5, capturedAt: 0,
         };
         const r = render(mk({
-            review, snapshot, stale: true, autoUpdating: true,
+            review, snapshot, stale: true, auto: 'on',
         }));
         const banner = r.querySelector('.stale')!;
         expect(banner.querySelector('.pend-note')!.textContent).toMatch(/ · Updating automatically…$/u);
         expect(banner.querySelector('button')).toBeNull();
-        // Auto on but backed off after a failure (autoUpdating false): the manual prompt comes back
+        // Auto on but backed off after a failure: the manual prompt comes back, and auto-analyze is not called off
         render(mk({
-            review, snapshot, stale: true, autoUpdating: false,
+            review, snapshot, stale: true, auto: 'backed-off',
         }), {}, r);
         expect(r.querySelector(':scope .stale button')!.textContent).toBe('Re-analyze');
+        expect(r.querySelector(':scope .stale .pend-note')!.textContent).toMatch(/ · The automatic review failed; it runs again when the code changes\. #\d+ below may be out of date\.$/u);
     });
 
     it('shows no code-changed banner without a review or when the code is current', () => {

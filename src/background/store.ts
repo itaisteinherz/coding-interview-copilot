@@ -227,6 +227,7 @@ export class TabStore {
     beginAnalysis(
         tabId: number,
         now = Date.now(),
+        isAuto = false,
     ): {requestId: number; snapshot: Snapshot; ctx: Omit<ReviewContext, 'pack'>} | {skip: 'empty' | 'no-snapshot'} {
         const t = this.tab(tabId);
         if (!t.snapshot) {
@@ -242,7 +243,7 @@ export class TabStore {
         t.clockStartedAt ??= now; // The interview clock counts from the first review
         t.error = null;
         t.progress = {
-            phase: 'sending', reached: ['sending'], phaseStartedAt: now, startedAt: now,
+            phase: 'sending', reached: ['sending'], phaseStartedAt: now, startedAt: now, isAuto,
         };
         return {
             requestId,
@@ -344,14 +345,7 @@ export class TabStore {
     }
 
     /**
-  The tab moved to another pad: its interview clock waits for that pad's first review.
-  */
-    resetClock(tabId: number): void {
-        this.tab(tabId).clockStartedAt = null;
-    }
-
-    /**
-  Another question on this tab: its reviews, ticks, usage and clock belong to the old one. A review still
+  Another question (or pad) on this tab: its reviews, ticks, usage and clock belong to the old one. A review still
   running is dropped when it finishes (its request id is no longer newer than the finished one).
   */
     resetForQuestion(tabId: number): void {
