@@ -640,18 +640,23 @@ describe('service worker', () => {
             expect(record(5).isArmed).toBe(true);
             delete record(6).isArmed; // As written by an older version
             const rc = vi.fn(async (s: Snapshot) => review(s.versionId));
-            const auto = (d: Map<string, unknown>) => createBackground({
+            const history = {
+                snapshot: vi.fn(async (_tabId: number) => {}), startSession: vi.fn(async () => {}), review: vi.fn(async () => {}), forgetTab: vi.fn(),
+            };
+            const second = createBackground({
                 store: new TabStore(),
                 getSettings: async () => ({...DEFAULT_SETTINGS, autoAnalyze: true, apiKeys: {'https://api.openai.com': 'k'}}),
                 reviewCode: rc,
-                loadTab: async id => d.get(`tab:${id}`) as never,
+                loadTab: async id => data.get(`tab:${id}`) as never,
+                history,
             });
-            const second = auto(data);
             await second.onRelayMessage({kind: 'snapshot', snapshot: snap(2)}, 6);
-            await flush();
-            expect(rc).not.toHaveBeenCalled();
             await second.onRelayMessage({kind: 'snapshot', snapshot: snap(2)}, 5);
             await flush();
+            // Only the armed tab is still recorded; neither is reviewed until a panel shows it again.
+            expect(history.snapshot.mock.calls.map(c => c[0])).toEqual([5]);
+            expect(rc).not.toHaveBeenCalled();
+            await subscribe(second, 5);
             expect(rc).toHaveBeenCalledTimes(1);
         });
 
@@ -1017,7 +1022,7 @@ describe('service worker', () => {
             expect(vi.getTimerCount()).toBe(0);
         });
 
-        it('once a panel was opened the tab stays reviewed after the panel disconnects', async () => {
+        it('reviews pause while no panel shows the tab, and resume with the latest code when one does', async () => {
             const {
                 starts, edit, open, advance,
             } = clock({}, undefined, false);
@@ -1026,10 +1031,34 @@ describe('service worker', () => {
             expect(starts).toHaveLength(0);
             const p = await open(1); // Arming reviews what the interviewer now sees
             expect(starts.map(s => s.code)).toEqual(['a']);
-            p.disconnect();
-            await edit(2, 'b');
-            await advance(10_000);
-            expect(starts.map(s => s.code)).toEqual(['a', 'b']);
+            await edit(2, 'b'); // Due at 20 s
+            p.disconnect(); // Panel closed (or another tab shown): the pending review is cancelled
+            await edit(3, 'c');
+            await advance(60_000);
+            expect(starts.map(s => s.code)).toEqual(['a']);
+            await open(1); // Back on the tab: the latest code at once (the spacing has long passed)
+            expect(starts.map(s => s.code)).toEqual(['a', 'c']);
+        });
+
+        it('switching the panel to another tab pauses the first tab\'s reviews', async () => {
+            const {
+                bg, starts, edit, advance,
+            } = clock({}, undefined, false);
+            const p = fakePort();
+            bg.onPanelConnect(p.port);
+            await edit(1, 'a', 1);
+            await edit(1, 'x', 2);
+            p.send({kind: 'subscribe', tabId: 1});
+            await flush();
+            expect(starts.map(s => s.code)).toEqual(['a']);
+            await edit(2, 'b', 1); // Due at 10 s
+            p.send({kind: 'subscribe', tabId: 2}); // The interviewer switched tabs
+            await flush();
+            await advance(60_000);
+            expect(starts.map(s => s.code).sort()).toEqual(['a', 'x']); // Tab 2 reviewed, tab 1's change waits
+            p.send({kind: 'subscribe', tabId: 1});
+            await flush();
+            expect(starts.map(s => s.code).sort()).toEqual(['a', 'b', 'x']);
         });
 
         it('a panel on a tab that is no pad does not arm it', async () => {

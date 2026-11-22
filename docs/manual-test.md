@@ -152,6 +152,8 @@ Manual checks:
   The first review starts right away; while typing the next one waits, starting about 30 s after the first change;
   once you stop, a review of the final code starts 4 s later (no sooner than 10 s after the last). The banner reads
   "Code changed — updating automatically…" with no button. While typing without a pause the page posts a snapshot at least every 2 s.
+  Then close the side panel (or switch to another tab), type more, and wait: no review starts. Reopen the panel (or
+  switch back): the latest code is reviewed right away.
   Unit-tested with fake timers in `tests/service-worker.test.ts` and `tests/bridge.test.ts`.
 - A real provider's behaviour (rate limits, refusals, slow reasoning models) beyond the live-mode run.
 - Service-worker lifetime: reviews and snapshots are mirrored to `chrome.storage.session` and restored when Chrome
