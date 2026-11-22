@@ -1,3 +1,4 @@
+import type {IssueKind} from '../shared/highlights.js';
 import {makeOverlay, type OverlayBox, type ScrollerLike} from './overlay.js';
 import type {ActiveKind} from './style.js';
 
@@ -7,7 +8,6 @@ import type {ActiveKind} from './style.js';
 // transaction (no `dispatch`). Its content DOM is typed as two read-only values (cast to a Node only to
 // observe it), and its scroller as scroll position and size: only overlay.ts holds it as an element.
 
-type IssueKind = 'integrity' | 'error' | 'warning' | 'info';
 type LineMark = {start: number; end: number; kind: IssueKind; message: string};
 type HoverMark = {start: number; end: number; kind: ActiveKind};
 

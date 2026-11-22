@@ -1,4 +1,5 @@
 import {DEFAULT_SCALE, parseScale, type ScoreScale} from './shared/score.js';
+import {noop} from './shared/noop.js';
 
 export type ReasoningEffort = 'low' | 'medium' | 'high';
 export const REASONING_EFFORTS: readonly ReasoningEffort[] = ['low', 'medium', 'high'];
@@ -78,6 +79,11 @@ export function isLocal(baseUrl: string): boolean {
     }
 }
 
+/**
+No key is needed for a local server; every other provider needs one.
+*/
+export const isMissingKey = (o: {apiKey: string; baseUrl: string}): boolean => o.apiKey.trim() === '' && !isLocal(o.baseUrl);
+
 export function activeApiKey(s: Pick<Settings, 'apiKeys' | 'baseUrl'>): string {
     return s.apiKeys[originOf(s.baseUrl)] ?? '';
 }
@@ -116,6 +122,6 @@ export async function saveSettings(p: Partial<Settings>): Promise<void> {
         await chrome.storage.local.set({[SETTINGS_KEY]: {...current, ...p}});
     });
     // The queue keeps going after a failed save; the failure still reaches this save's caller.
-    saveQueue = save.catch(() => undefined);
+    saveQueue = save.catch(noop);
     return save;
 }

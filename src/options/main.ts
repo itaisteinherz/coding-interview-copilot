@@ -7,11 +7,13 @@ import {
     activeApiKey,
     getSettings,
     isLocal,
+    isMissingKey,
     originOf,
     saveSettings,
     REASONING_EFFORTS,
     type ReasoningEffort,
 } from '../settings.js';
+import {noop} from '../shared/noop.js';
 import {bindSettingCheckbox} from './checkboxes.js';
 import {OTHER_MODEL, buildModelOptions, withoutSnapshots} from './models.js';
 import {bindScoreScale} from './scale.js';
@@ -81,7 +83,7 @@ export function failureText(error: ReviewError): string {
 let baseUrlChange: Promise<unknown> = Promise.resolve();
 
 function trackBaseUrlChange(change: Promise<void>): Promise<void> {
-    baseUrlChange = change.catch(() => undefined);
+    baseUrlChange = change.catch(noop);
     return change;
 }
 
@@ -106,7 +108,7 @@ async function refreshModels(saved = currentModel()): Promise<void> {
 
     const baseUrl = cleanBaseUrl($<HTMLInputElement>('baseUrl').value);
     const apiKey = $<HTMLInputElement>('apiKey').value.trim();
-    if (baseUrl === null || baseUrl === '' || (apiKey === '' && !isLocal(baseUrl))) {
+    if (baseUrl === null || baseUrl === '' || isMissingKey({apiKey, baseUrl})) {
         renderModels(null, saved);
         setMessage('modelMsg', 'Add a valid base URL and API key to load the available models.');
         return;

@@ -2,18 +2,19 @@
 // line classes (on the line's background element) or boxes in the CodeMirror 6 overlay (overlay.ts),
 // all carrying the same `cic-line`/`cic-active` and kind classes.
 
+import type {IssueKind} from '../shared/highlights.js';
+
 export const styleId = 'cic-highlight-style';
 
-type Kind = 'error' | 'warning' | 'info' | 'integrity';
 /**
 `ref`: a hovered range that is no issue (a question's line chip).
 */
-export type ActiveKind = Kind | 'ref';
+export type ActiveKind = IssueKind | 'ref';
 
 // Tints keep code readable; the bar in the line-number strip (Rustpad disables the glyph margin) and
 // the overview-ruler mark use the solid colour. Severity reads red > amber > slate (a neutral info
 // tint, so it isn't mistaken for a selection); purple is integrity.
-const colours: Array<[name: Kind, rgb: string, tintRgb: string, alpha: number]> = [
+const colours: Array<[name: IssueKind, rgb: string, tintRgb: string, alpha: number]> = [
     ['error', '220, 38, 38', '220, 38, 38', 0.14],
     ['warning', '217, 119, 6', '245, 158, 11', 0.16],
     ['info', '100, 116, 139', '100, 116, 139', 0.14],
@@ -22,7 +23,7 @@ const colours: Array<[name: Kind, rgb: string, tintRgb: string, alpha: number]> 
 // On a dark editor the light tints all but vanish (about 1.1:1), so they get a stronger alpha.
 const darkAlpha = 0.24;
 
-export const solidColour = Object.fromEntries(colours.map(([name, rgb]) => [name, `rgb(${rgb})`])) as Record<Kind, string>;
+export const solidColour = Object.fromEntries(colours.map(([name, rgb]) => [name, `rgb(${rgb})`])) as Record<IssueKind, string>;
 
 // The line(s) of the panel row under the pointer or keyboard focus: a much stronger tint of the same
 // colour, a solid bar along the code's left edge and a wider bar in the line-number strip. It sits on

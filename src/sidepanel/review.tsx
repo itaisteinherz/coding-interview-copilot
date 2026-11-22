@@ -1,11 +1,11 @@
 import type {ComponentChildren} from 'preact';
 import {useState} from 'preact/hooks';
 import {bandOf, isSameScale, scaleOf} from '../shared/score.js';
-import type {
-    Issue,
-    PanelState,
-    Review,
-    ReviewSummary,
+import {
+    type Issue,
+    type PanelState,
+    type Review,
+    SUMMARY_LABELS,
 } from '../shared/types.js';
 import type {ReviewError} from '../review/client.js';
 import {
@@ -187,10 +187,6 @@ function Counts({review, onShowAsk}: {review: Review; onShowAsk(): void}) {
         </p>
     );
 }
-
-const SUMMARY_LABELS: Array<[keyof ReviewSummary, string]> = [
-    ['overall', 'Overall'], ['strengths', 'Strengths'], ['weaknesses', 'Issues'], ['complexity', 'Complexity'],
-];
 
 type CardProps = {
     state: WithReview;

@@ -1,5 +1,10 @@
 import type {BridgeMessage, HighlightItem} from '../shared/types.js';
-import {isLineNumber, sanitizeHighlightItems} from '../shared/highlights.js';
+import {
+    isLineNumber,
+    kindOf,
+    sanitizeHighlightItems,
+    type IssueKind,
+} from '../shared/highlights.js';
 import {makeLineMapper} from '../shared/line-map.js';
 import {BUILD_ID} from '../shared/build.js';
 import {claimOnce} from '../shared/once.js';
@@ -35,7 +40,6 @@ function escapeHover(text: string): string {
         .replaceAll('>', '&gt;');
 }
 
-type IssueKind = HighlightItem['severity'] | 'integrity';
 type MappedItem = {start: number; end: number; kind: IssueKind; message: string};
 
 /**
@@ -52,7 +56,7 @@ function mapItems({reviewedCode, items}: Highlights, current: string, lineCount:
         }
 
         mapped.push({
-            start: range.start, end: Math.min(range.end, lineCount), kind: item.category === 'integrity' ? 'integrity' : item.severity, message: item.message,
+            start: range.start, end: Math.min(range.end, lineCount), kind: kindOf(item), message: item.message,
         });
     }
 
@@ -87,7 +91,7 @@ The hovered range's colour: that of the issue with exactly this range (the most 
 function activeKind(items: HighlightItem[], {start, end}: Hover): ActiveKind {
     const kinds = new Set<ActiveKind>(items
         .filter(i => i.start === start && i.end === end)
-        .map(i => (i.category === 'integrity' ? 'integrity' : i.severity)));
+        .map(i => kindOf(i)));
     return kindRank.find(k => kinds.has(k)) ?? 'ref';
 }
 

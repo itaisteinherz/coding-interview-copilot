@@ -119,7 +119,7 @@ export function createBackground(deps: Deps) {
             return false;
         }
 
-        const {snapshot, review} = store.state(tabId, packs);
+        const {snapshot, review} = store.peek(tabId);
         return snapshot !== null && snapshot.code.trim() !== '' && !(review && isReviewOf(review, snapshot)) && failedCode.get(tabId) !== snapshot.code;
     }
 
@@ -148,7 +148,7 @@ export function createBackground(deps: Deps) {
             return;
         }
 
-        const {review} = store.state(tabId, packs);
+        const {review} = store.peek(tabId);
         const message: WorkerToTab = review && typeof review.reviewedCode === 'string'
             ? {
                 kind: 'highlights', reviewedCode: review.reviewedCode, reviewedAt: review.reviewedAt, items: isEnabled ? issueItems(review) : [],
@@ -167,7 +167,7 @@ export function createBackground(deps: Deps) {
   Lines refer to the review the worker holds for the tab; the bridge drops it unless that review's highlights are what it holds.
   */
     function sendReveal(tabId: number, start: number, end: number): void {
-        const {review} = store.state(tabId, packs);
+        const {review} = store.peek(tabId);
         if (!review || typeof review.reviewedCode !== 'string') {
             return; // No review, or one persisted before highlights existed: nothing to map lines against
         }
@@ -186,7 +186,7 @@ export function createBackground(deps: Deps) {
     async function sendHover(tabId: number, start: number | null, end?: number): Promise<void> {
         const seq = (hoverSeq.get(tabId) ?? 0) + 1;
         hoverSeq.set(tabId, seq);
-        const {review} = store.state(tabId, packs);
+        const {review} = store.peek(tabId);
         if (start === null) {
             void deps.sendToTab?.(tabId, {kind: 'hover', reviewedAt: review?.reviewedAt ?? 0, start: null})?.catch(noop);
             return;
@@ -231,7 +231,7 @@ export function createBackground(deps: Deps) {
             return;
         }
 
-        if (store.state(tabId, packs).status === 'analyzing' || timers.has(tabId)) {
+        if (store.peek(tabId).isAnalyzing || timers.has(tabId)) {
             return;
         }
 
@@ -322,9 +322,9 @@ export function createBackground(deps: Deps) {
             return;
         }
 
-        const previousPad = store.state(tabId, packs).padUrl;
+        const previousPad = store.peek(tabId).padUrl;
         store.onSnapshot(tabId, message.snapshot, padUrl);
-        const currentPad = store.state(tabId, packs).padUrl;
+        const currentPad = store.peek(tabId).padUrl;
         if (currentPad !== null && currentPad !== previousPad) {
             if (previousPad !== null) {
                 store.resetClock(tabId); // Another pad, another interview
@@ -342,7 +342,7 @@ export function createBackground(deps: Deps) {
         }
 
         if (store.isArmed(tabId)) {
-            void deps.history?.snapshot(tabId, message.snapshot, {padUrl, problem: store.state(tabId, packs).problem}).catch(noop);
+            void deps.history?.snapshot(tabId, message.snapshot, {padUrl, problem: store.peek(tabId).problem}).catch(noop);
         }
 
         persist(tabId);
@@ -363,7 +363,7 @@ export function createBackground(deps: Deps) {
 
     // The whole pad record, so saving the problem never drops the pack (or the other way round).
     function savePadRecord(tabId: number): void {
-        const {padUrl, problem} = store.state(tabId, packs);
+        const {padUrl, problem} = store.peek(tabId);
         const packId = store.packId(tabId);
         if (padUrl !== null) {
             void deps.savePad?.(padUrl, packId === null ? {problem} : {problem, packId})?.catch(noop);
@@ -379,7 +379,7 @@ export function createBackground(deps: Deps) {
 
         try {
             const record = await deps.loadPad(padUrl);
-            if (!store.has(tabId) || store.state(tabId, packs).padUrl !== padUrl) {
+            if (!store.has(tabId) || store.peek(tabId).padUrl !== padUrl) {
                 return;
             } // Closed or moved on while loading
 
@@ -391,7 +391,7 @@ export function createBackground(deps: Deps) {
                 return;
             }
 
-            const hasTyped = store.state(tabId, packs).problem !== '';
+            const hasTyped = store.peek(tabId).problem !== '';
             const hasPack = store.packId(tabId) !== null;
             if (saved === '' && savedPack === null) {
                 if (hasTyped || hasPack) {
@@ -411,7 +411,7 @@ export function createBackground(deps: Deps) {
         } catch {
             // Best effort. After a pad change the old pad's problem and pack must not carry over (or be saved under
             // the new key), so clear them as for a pad with no record; a pad the tab has just learned of keeps its own.
-            if (!shouldKeepTyped && store.has(tabId) && store.state(tabId, packs).padUrl === padUrl) {
+            if (!shouldKeepTyped && store.has(tabId) && store.peek(tabId).padUrl === padUrl) {
                 store.setProblem(tabId, '');
                 store.setPack(tabId, null);
             }
@@ -419,7 +419,7 @@ export function createBackground(deps: Deps) {
     }
 
     function didArmPad(id: number): boolean {
-        const {padUrl, snapshot} = store.state(id, packs);
+        const {padUrl, snapshot} = store.peek(id);
         return (padUrl !== null || snapshot !== null) && store.arm(id);
     }
 
@@ -457,8 +457,8 @@ export function createBackground(deps: Deps) {
             persist(id);
         }
 
-        const {padUrl} = store.state(id, packs);
-        if (padUrl !== null && store.state(id, packs).problem === '') {
+        const {padUrl} = store.peek(id);
+        if (padUrl !== null && store.peek(id).problem === '') {
             await loadPadProblem(id, padUrl, true);
         }
 
@@ -471,7 +471,7 @@ export function createBackground(deps: Deps) {
 
         if (isNewlyArmed) {
             // Start the session with the code the interviewer sees now, then review it if auto-analyze owes it.
-            const {snapshot, padUrl: pad, problem} = store.state(id, packs);
+            const {snapshot, padUrl: pad, problem} = store.peek(id);
             if (snapshot) {
                 void deps.history?.snapshot(id, snapshot, {padUrl: pad ?? undefined, problem}).catch(noop);
             }
