@@ -289,6 +289,25 @@ describe('service worker', () => {
             expect(startedAt(await subscribe())).toBeNull();
         });
 
+        it('moving the tab to another pad starts over: the old pad\'s review and timeline do not carry over', async () => {
+            const bg = createBackground({
+                store: new TabStore(),
+                getSettings: async () => ({...DEFAULT_SETTINGS, apiKeys: {'https://api.openai.com': 'k'}}),
+                reviewCode: vi.fn(async (s: Snapshot) => review(s.versionId)),
+                loadPad: async () => undefined,
+            });
+            const p = fakePort();
+            bg.onPanelConnect(p.port);
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1, 'https://rustpad.io/#abc');
+            p.send({kind: 'subscribe', tabId: 1});
+            await flush();
+            p.send({kind: 'analyze'});
+            await flush();
+            expect(p.sent.at(-1)!.state).toMatchObject({status: 'ready', timeline: [{seq: 1}]});
+            await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(2)}, 1, 'https://rustpad.io/#def');
+            expect(p.sent.at(-1)!.state).toMatchObject({review: null, timeline: [], clockStartedAt: null});
+        });
+
         it('removing a tab keeps its pad\'s problem', async () => {
             const {bg, pads, setProblem} = padSetup();
             await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1, PAD);
@@ -1120,6 +1139,26 @@ describe('service worker', () => {
             expect(starts).toHaveLength(0);
         });
 
+        it('marks a review as automatic or manual while it runs', async () => {
+            const {bg, edit, advance} = clock({}, async s => reviewOf(s));
+            const p = fakePort();
+            bg.onPanelConnect(p.port);
+            p.send({kind: 'subscribe', tabId: 1});
+            await flush();
+            await edit(1, 'a');
+            await flush();
+            await edit(2, 'b');
+            // The first state that shows the review running, since the last reset.
+            const running = () => p.sent.find(m => m.state.progress)?.state.progress;
+            p.sent.length = 0;
+            await advance(10_000);
+            expect(running()).toMatchObject({isAuto: true});
+            p.sent.length = 0;
+            p.send({kind: 'analyze'});
+            await flush();
+            expect(running()).toMatchObject({isAuto: false});
+        });
+
         it('tells the panel whether the change will be reviewed automatically', async () => {
             let isFailing = false;
             const {
@@ -1131,15 +1170,15 @@ describe('service worker', () => {
             await flush();
             await edit(1, 'a');
             await flush();
-            expect(p.sent.at(-1)!.state).toMatchObject({stale: false, autoUpdating: false});
+            expect(p.sent.at(-1)!.state).toMatchObject({stale: false, auto: 'on'});
             await edit(2, 'b'); // Pending until 10 s
-            expect(p.sent.at(-1)!.state).toMatchObject({status: 'ready', stale: true, autoUpdating: true});
+            expect(p.sent.at(-1)!.state).toMatchObject({status: 'ready', stale: true, auto: 'on'});
             isFailing = true;
             await advance(10_000);
-            expect(p.sent.at(-1)!.state).toMatchObject({status: 'error', stale: true, autoUpdating: false}); // Backed off
+            expect(p.sent.at(-1)!.state).toMatchObject({status: 'error', stale: true, auto: 'backed-off'});
             await change({autoAnalyze: false});
             await edit(3, 'c');
-            expect(p.sent.at(-1)!.state).toMatchObject({stale: true, autoUpdating: false});
+            expect(p.sent.at(-1)!.state).toMatchObject({stale: true, auto: 'off'});
         });
     });
 
