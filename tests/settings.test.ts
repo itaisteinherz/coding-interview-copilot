@@ -8,7 +8,6 @@ import {
     PROVIDER_PRESETS,
     activeApiKey,
     getSettings,
-    isAnthropic,
     isLocal,
     originOf,
     saveSettings,
@@ -128,15 +127,6 @@ describe('provider kinds', () => {
         expect(PROVIDER_PRESETS.anthropic).toEqual({label: 'Anthropic', baseUrl: 'https://api.anthropic.com', model: 'claude-opus-5-5'});
         expect(PROVIDER_PRESETS.ollama).toEqual({label: 'Ollama (local)', baseUrl: 'http://localhost:11434/v1', model: ''});
         expect(PROVIDER_PRESETS.lmstudio).toEqual({label: 'LM Studio (local)', baseUrl: 'http://localhost:1234/v1', model: ''});
-    });
-    it('isAnthropic matches only the Anthropic API origin', () => {
-        expect(isAnthropic('https://api.anthropic.com')).toBe(true);
-        expect(isAnthropic('https://api.anthropic.com/v1')).toBe(true);
-        // eslint-disable-next-line unicorn/prefer-https -- plain http to the Anthropic host is not the Anthropic API
-        expect(isAnthropic('http://api.anthropic.com')).toBe(false);
-        expect(isAnthropic('https://api.anthropic.com.example.com')).toBe(false);
-        expect(isAnthropic('https://api.openai.com/v1')).toBe(false);
-        expect(isAnthropic('not a url')).toBe(false);
     });
     it('isLocal matches loopback hosts only', () => {
         expect(isLocal('http://localhost:11434/v1')).toBe(true);

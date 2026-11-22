@@ -10,9 +10,9 @@ import {
     checkKeyWithClaude,
     listClaudeModels,
     readMessageStream,
-    retryDelay,
     reviewWithClaude,
 } from '../src/review/anthropic.js';
+import {retryDelay} from '../src/review/http.js';
 import {buildUserParts, systemPrompt} from '../src/review/prompt.js';
 import type {ScoreScale} from '../src/shared/score.js';
 import type {Review} from '../src/shared/types.js';

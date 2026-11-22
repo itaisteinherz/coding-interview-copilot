@@ -1,5 +1,10 @@
 import {isBuiltinPattern, toMatchPattern} from '../background/origins.js';
-import {checkKey, listModels, type ReviewError} from '../review/client.js';
+import {
+    checkKey,
+    isMissingKey,
+    listModels,
+    type ReviewError,
+} from '../review/client.js';
 import {errorHeadline} from '../sidepanel/view.js';
 import {addPacks, getPacks, removePack} from '../packs.js';
 import {
@@ -7,7 +12,6 @@ import {
     activeApiKey,
     getSettings,
     isLocal,
-    isMissingKey,
     originOf,
     saveSettings,
     REASONING_EFFORTS,

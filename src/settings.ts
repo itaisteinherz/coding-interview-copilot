@@ -62,10 +62,6 @@ export function originOf(baseUrl: string): string {
     }
 }
 
-export function isAnthropic(baseUrl: string): boolean {
-    return originOf(baseUrl) === 'https://api.anthropic.com';
-}
-
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /**
@@ -78,11 +74,6 @@ export function isLocal(baseUrl: string): boolean {
         return false;
     }
 }
-
-/**
-No key is needed for a local server; every other provider needs one.
-*/
-export const isMissingKey = (o: {apiKey: string; baseUrl: string}): boolean => o.apiKey.trim() === '' && !isLocal(o.baseUrl);
 
 export function activeApiKey(s: Pick<Settings, 'apiKeys' | 'baseUrl'>): string {
     return s.apiKeys[originOf(s.baseUrl)] ?? '';
