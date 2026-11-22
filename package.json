@@ -21,7 +21,6 @@
     "esbuild": "^0.28.2",
     "globals": "^17.14.0",
     "jsdom": "^31.0.1",
-    "openai": "^7.60.0",
     "puppeteer-core": "^25.18.1",
     "tsx": "^4.23.15",
     "typescript": "npm:@typescript/typescript6@^6.0.2",

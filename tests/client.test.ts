@@ -4,14 +4,16 @@ import {
     it,
     vi,
 } from 'vitest';
-import OpenAI from 'openai';
 import {
     checkKey,
     hasCacheBreakpoints,
+    isMissingKey,
     listModels,
+    providerFor,
     reviewCode,
     type ReviewError,
 } from '../src/review/client.js';
+import type {Transport} from '../src/review/http.js';
 import {REVIEW_FORMAT, reviewSchema} from '../src/review/schema.js';
 import {buildUserMessage, buildUserParts, systemPrompt} from '../src/review/prompt.js';
 import type {ScoreScale} from '../src/shared/score.js';
@@ -39,28 +41,6 @@ const parsed = {
         line: null, endLine: null, severity: 'info', category: 'style', message: 'm',
     }], questions: [{question: 'q', why: 'w', lines: [1]}],
 };
-// ReviewCode streams (bytes keep arriving, so MV3 does not kill the worker on a slow reasoning model);
-// the fake's "parse" stands in for the stream's final parsed response.
-const mk = (parse: (...a: any[]) => any, events: object[] = []) =>
-    ({
-        responses: {
-            stream(...a: any[]) {
-                let handler: (event: object) => void = () => {};
-                return {
-                    on(_name: string, fn: (event: object) => void) {
-                        handler = fn;
-                    },
-                    async finalResponse() {
-                        for (const event of events) {
-                            handler(event);
-                        }
-
-                        return parse(...a);
-                    },
-                };
-            },
-        },
-    }) as unknown as OpenAI;
 const sse = (events: object[]) =>
     new Response(events.map((event: any) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''), {
         status: 200,
@@ -68,6 +48,27 @@ const sse = (events: object[]) =>
     });
 const ok = (extra: object = {}) => ({
     status: 'completed', model: 'gpt-x-2026', output: [], output_parsed: parsed, ...extra,
+});
+const apiError = (status: number, error: object) => Response.json({error}, {status});
+const noWait = async () => {};
+/**
+A fake fetch for POST /responses: `parse` gets the request body (without `stream`) and returns either an HTTP
+response or a response body whose `output_parsed` becomes the reply's output text, streamed after `events`.
+*/
+const mk = (parse: (body: any) => any, events: object[] = []): Transport => ({
+    sleep: noWait,
+    async fetch(_url, init) {
+        const {stream: _stream, ...body} = JSON.parse(init!.body as string);
+        const result = await parse(body);
+        if (result instanceof Response) {
+            return result;
+        }
+
+        const {output_parsed: out, output = [], ...rest} = result;
+        const text = out === null || out === undefined ? [] : [{type: 'message', content: [{type: 'output_text', text: JSON.stringify(out)}]}];
+        const response = {...rest, output: [...output, ...text]};
+        return sse([...events, {type: rest.status === 'incomplete' ? 'response.incomplete' : 'response.completed', response}]);
+    },
 });
 const isError = (r: Review | ReviewError): r is ReviewError => 'kind' in r;
 
@@ -208,8 +209,7 @@ describe('reviewCode', () => {
 
     it('retries once without breakpoints when the model rejects the cache fields', async () => {
         const message = 'prompt_cache_options is not supported on this model';
-        const rejected = new OpenAI.BadRequestError(400, {param: 'prompt_cache_options', message}, message, new Headers());
-        const parse = vi.fn().mockRejectedValueOnce(rejected).mockResolvedValue(ok());
+        const parse = vi.fn().mockResolvedValueOnce(apiError(400, {param: 'prompt_cache_options', message})).mockResolvedValue(ok());
         const r = await reviewCode(snap, ctx, {...options, baseUrl: 'https://api.openai.com/v1', model: 'gpt-6.9-new'}, mk(parse));
         expect('kind' in r).toBe(false);
         expect(parse).toHaveBeenCalledTimes(2);
@@ -219,8 +219,7 @@ describe('reviewCode', () => {
 
     it('after a rejection, later reviews on that model send no cache fields; other models still do', async () => {
         const message = 'prompt_cache_options is not supported on this model';
-        const rejected = new OpenAI.BadRequestError(400, {param: 'prompt_cache_options', message}, message, new Headers());
-        const parse = vi.fn().mockRejectedValueOnce(rejected).mockResolvedValue(ok());
+        const parse = vi.fn().mockResolvedValueOnce(apiError(400, {param: 'prompt_cache_options', message})).mockResolvedValue(ok());
         const on = (model: string) => ({...options, baseUrl: 'https://api.openai.com/v1', model});
         await reviewCode(snap, ctx, on('gpt-6.8-once'), mk(parse));
         await reviewCode(snap, ctx, on('gpt-6.8-once'), mk(parse));
@@ -231,7 +230,7 @@ describe('reviewCode', () => {
     });
 
     it('does not retry other 400s', async () => {
-        const parse = vi.fn().mockRejectedValue(new OpenAI.BadRequestError(400, {message: 'bad schema'}, 'bad schema', new Headers()));
+        const parse = vi.fn(async () => apiError(400, {message: 'bad schema'}));
         await reviewCode(snap, ctx, {...options, baseUrl: 'https://api.openai.com/v1', model: 'gpt-6.2-astra'}, mk(parse));
         expect(parse).toHaveBeenCalledTimes(1);
     });
@@ -273,13 +272,31 @@ describe('reviewCode', () => {
         expect(parse).not.toHaveBeenCalled();
     });
     it.each([
-        ['auth', new OpenAI.AuthenticationError(401, {}, 'bad key', new Headers())],
-        ['rate-limit', new OpenAI.RateLimitError(429, {}, 'slow', new Headers())],
-        ['network', new OpenAI.APIConnectionError({message: 'down'})],
-        ['network', new OpenAI.APIConnectionTimeoutError()],
-        ['network', new OpenAI.InternalServerError(500, {}, 'boom', new Headers())],
-    ])('maps %s errors', async (kind, error) => {
-        expect(await reviewCode(snap, ctx, options, mk(() => Promise.reject(error)))).toMatchObject({kind});
+        ['auth', async () => apiError(401, {message: 'bad key'})],
+        ['rate-limit', async () => apiError(429, {message: 'slow'})],
+        ['network', async () => {
+            throw new TypeError('Failed to fetch');
+        }],
+        ['network', async () => apiError(500, {message: 'boom'})],
+        ['network', async () => apiError(403, {message: 'forbidden'})],
+    ])('maps %s errors', async (kind, parse) => {
+        expect(await reviewCode(snap, ctx, options, mk(parse))).toMatchObject({kind});
+    });
+    it('retries a rate limit or server error twice, then reports it', async () => {
+        const parse = vi.fn(async () => apiError(503, {message: 'overloaded'}));
+        expect(await reviewCode(snap, ctx, options, mk(parse))).toMatchObject({kind: 'network', message: '503 overloaded'});
+        expect(parse).toHaveBeenCalledTimes(3);
+    });
+    it('maps an error event or a failed response inside the stream to network', async () => {
+        for (const event of [{type: 'error', message: 'stream broke'}, {type: 'response.failed', response: {error: {message: 'stream broke'}}}]) {
+            // eslint-disable-next-line no-await-in-loop -- two cases, in order
+            const r = await reviewCode(snap, ctx, options, {sleep: noWait, fetch: async () => sse([{type: 'response.created'}, event])});
+            expect(r).toEqual({kind: 'network', message: 'stream broke'});
+        }
+    });
+    it('reports a stream that ends before the reply is complete', async () => {
+        const r = await reviewCode(snap, ctx, options, {sleep: noWait, fetch: async () => sse([{type: 'response.created'}])});
+        expect(r).toMatchObject({kind: 'network'});
     });
     it('refusal wins over parsed output', async () => {
         const out = [{type: 'message', content: [{type: 'refusal', refusal: 'no can do'}]}];
@@ -337,16 +354,17 @@ describe('reviewCode', () => {
             expect(isError(await run(p))).toBe(false);
         });
     });
-    it('bad-output when the SDK throws a non-API error while parsing', async () => {
-        expect(await reviewCode(snap, ctx, options, mk(() => Promise.reject(new SyntaxError('bad json'))))).toMatchObject({kind: 'bad-output'});
+    it('bad-output when the reply text is not JSON', async () => {
+        const out = [{type: 'message', content: [{type: 'output_text', text: '{"score": 4'}]}];
+        expect(await reviewCode(snap, ctx, options, mk(async () => ok({output: out, output_parsed: null})))).toMatchObject({kind: 'bad-output'});
     });
 
-    it('sends requests to the configured baseUrl when no client is injected', async () => {
+    it('sends requests to the configured baseUrl', async () => {
         const urls: string[] = [];
         const orig = fetch;
         globalThis.fetch = (async (u: any) => {
             urls.push(String(u instanceof Request ? u.url : u));
-            return new Response('{}', {status: 500});
+            return new Response('{}', {status: 400});
         }) as any;
         try {
             await reviewCode(snap, ctx, {...options, baseUrl: 'https://api.together.ai/v1'});
@@ -388,31 +406,28 @@ describe('reviewCode', () => {
 });
 
 describe('checkKey', () => {
-    const models = (retrieve: any, list: any = async () => ({object: 'list', data: []})) => ({models: {retrieve}, get: list}) as unknown as OpenAI;
-    const nf = () => new OpenAI.NotFoundError(404, {}, 'no such route', new Headers());
+    const models = (retrieve: () => Promise<Response>, list: () => unknown = async () => ({object: 'list', data: []})): Transport => ({
+        sleep: noWait,
+        fetch: async url => ((url as string).endsWith('/models') ? Response.json(await list()) : retrieve()),
+    });
+    const nf = () => new Response('no such route', {status: 404});
     it('ok when retrieve works', async () => {
-        expect(await checkKey(options, models(async () => ({})))).toBeNull();
+        expect(await checkKey(options, models(async () => Response.json({id: 'gpt-x'})))).toBeNull();
     });
     it('maps auth errors without falling back', async () => {
         const list = vi.fn();
-        const r = await checkKey(options, models(async () => {
-            throw new OpenAI.AuthenticationError(401, {}, 'bad', new Headers());
-        }, list));
+        const r = await checkKey(options, models(async () => apiError(401, {message: 'bad'}), list));
         expect(r).toMatchObject({kind: 'auth'});
         expect(list).not.toHaveBeenCalled();
     });
     it('falls back to list and finds the model', async () => {
-        expect(await checkKey(options, models(async () => {
-            throw nf();
-        }, async () => ({object: 'list', data: [{id: 'gpt-x'}]})))).toBeNull();
+        expect(await checkKey(options, models(async () => nf(), async () => ({object: 'list', data: [{id: 'gpt-x'}]})))).toBeNull();
     });
     it('reports bad-model when the model is not listed', async () => {
-        expect(await checkKey(options, models(async () => {
-            throw nf();
-        }, async () => [{id: 'other'}]))).toMatchObject({kind: 'bad-model', message: 'Model "gpt-x" isn\'t offered by this provider.'});
+        expect(await checkKey(options, models(async () => nf(), async () => [{id: 'other'}]))).toMatchObject({kind: 'bad-model', message: 'Model "gpt-x" isn\'t offered by this provider.'});
     });
     it('no-key', async () => {
-        expect(await checkKey({...options, apiKey: ''}, models(async () => ({})))).toMatchObject({kind: 'no-key'});
+        expect(await checkKey({...options, apiKey: ''}, models(async () => Response.json({})))).toMatchObject({kind: 'no-key'});
     });
 });
 
@@ -576,7 +591,7 @@ describe('provider error pages', () => {
 });
 
 describe('listModels', () => {
-    const lister = (items: object[]) => ({get: async () => items}) as unknown as OpenAI;
+    const lister = (items: object[]): Transport => ({fetch: async () => Response.json(items)});
 
     it('keeps only text-generation models when the provider labels types (Together)', async () => {
         const r = await listModels(options, lister([
@@ -616,16 +631,12 @@ describe('listModels', () => {
     });
 
     it('maps list failures', async () => {
-        const failing = {
-            async get() {
-                throw new OpenAI.AuthenticationError(401, {}, 'bad key', new Headers());
-            },
-        } as unknown as OpenAI;
+        const failing: Transport = {fetch: async () => apiError(401, {message: 'bad key'})};
         expect(await listModels(options, failing)).toMatchObject({kind: 'auth'});
     });
 });
 
-describe('model list shapes (real client, stubbed fetch)', () => {
+describe('model list shapes (stubbed global fetch)', () => {
     const run = async (body: unknown) => {
         const orig = fetch;
         globalThis.fetch = (async () => Response.json(body));
@@ -746,6 +757,16 @@ describe('provider dispatch', () => {
         expect(f.calls[0].headers.get('x-api-key')).toBe('sk-ant-test');
         expect(f.calls[0].headers.get('authorization')).toBeNull();
         expect(f.calls[0].headers.get('anthropic-beta')).toBe('server-side-fallback-2026-07-01');
+    });
+
+    it('picks the provider by origin; local servers need no key', () => {
+        expect(providerFor('https://api.anthropic.com/v1')).toBe(providerFor('https://api.anthropic.com'));
+        expect(providerFor('https://api.anthropic.com')).not.toBe(providerFor('https://api.anthropic.com.example.com'));
+        expect(providerFor('https://api.openai.com/v1')).not.toBe(providerFor('https://api.together.ai/v1'));
+        expect(providerFor('https://api.together.ai/v1')).toBe(providerFor('https://llm.example.org/v1'));
+        expect([providerFor('http://localhost:11434/v1').needsKey, providerFor('https://api.together.ai/v1').needsKey]).toEqual([false, true]);
+        expect(isMissingKey({apiKey: ' ', baseUrl: 'http://127.0.0.1:1234/v1'})).toBe(false);
+        expect(isMissingKey({apiKey: ' ', baseUrl: 'https://api.openai.com/v1'})).toBe(true);
     });
 
     it('still needs a key for Anthropic', async () => {

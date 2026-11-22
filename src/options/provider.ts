@@ -1,5 +1,6 @@
 import {toMatchPattern} from '../background/origins.js';
 import {isLocal} from '../settings.js';
+import {providerFor} from '../review/client.js';
 
 /**
 The base URL is set by the provider preset; only "Custom" lets the user type one.
@@ -18,7 +19,7 @@ export function syncKeyField(
     fields: {label: HTMLElement; input: HTMLInputElement; test: HTMLButtonElement; note: HTMLElement},
     baseUrl: string,
 ): void {
-    const isLocalProvider = isLocal(baseUrl);
+    const isLocalProvider = !providerFor(baseUrl).needsKey;
     fields.label.hidden = isLocalProvider;
     fields.input.hidden = isLocalProvider;
     fields.note.hidden = !isLocalProvider;

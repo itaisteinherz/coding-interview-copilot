@@ -1,5 +1,4 @@
 import {z} from 'zod';
-import {zodTextFormat} from 'openai/helpers/zod';
 import type {
     Issue,
     Question,
@@ -49,4 +48,51 @@ export type SchemaMatchesSharedTypes = [
     AssertAssignable<Parsed['summary'], ReviewSummary>,
 ];
 
-export const REVIEW_FORMAT = zodTextFormat(reviewSchema, 'code_review');
+/**
+Strict structured output: zod's JSON schema without the `$schema` tag and the safe-integer bounds it
+adds to every int (structured outputs reject `minimum`/`maximum`). Objects already come out closed
+(`additionalProperties: false`) with every field required.
+*/
+function strict(node: unknown): unknown {
+    if (Array.isArray(node)) {
+        return node.map(n => strict(n));
+    }
+
+    if (node === null || typeof node !== 'object') {
+        return node;
+    }
+
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(node)) {
+        const isSafeIntBound = (key === 'minimum' || key === 'maximum') && Math.abs(value as number) === Number.MAX_SAFE_INTEGER;
+        if (key !== '$schema' && !isSafeIntBound) {
+            out[key] = strict(value);
+        }
+    }
+
+    return out;
+}
+
+/**
+The review's JSON schema, as both the Responses API and the Claude API take it.
+*/
+export const REVIEW_JSON_SCHEMA = strict(z.toJSONSchema(reviewSchema)) as Record<string, unknown>;
+
+/**
+The Responses API's structured-output format.
+*/
+export const REVIEW_FORMAT = {
+    type: 'json_schema', name: 'code_review', strict: true, schema: REVIEW_JSON_SCHEMA,
+} as const;
+
+/**
+The review in a model's JSON reply, or undefined when the text is not JSON or does not match the schema.
+*/
+export function parseReview(text: string): z.infer<typeof reviewSchema> | undefined {
+    try {
+        const parsed = reviewSchema.safeParse(JSON.parse(text));
+        return parsed.success ? parsed.data : undefined;
+    } catch {
+        return undefined;
+    }
+}
