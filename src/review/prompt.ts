@@ -38,7 +38,7 @@ export const systemPrompt = (scale: ScoreScale): string => `You are a senior sof
 The code may be unfinished; judge what exists, and note what is missing.
 ${scoreRubric(scale)}
 ${[
-    'When a scoring rubric is given, score against it instead of the generic scale above.',
+    'When scoring guidelines are given, score against them on the range above instead of the generic scale.',
     'A reference solution shows one good answer; the candidate need not match it, and a different correct approach is not a flaw.',
     'Known pitfalls are mistakes to check for, not a checklist to reward.',
 ].join(' ')}
@@ -75,13 +75,10 @@ function packBlocks(pack: Pack | null): string[] {
         return [];
     }
 
-    const rubric = Object.entries(pack.scoring)
-        .sort(([a], [b]) => Number(a) - Number(b))
-        .map(([score, text]) => `${score}: ${text}`);
     const blocks: Array<[tag: string, body: string]> = [
         ['reference_solution', pack.reference.trim()],
         ['known_pitfalls', pack.pitfalls.map(p => `- ${p}`).join('\n')],
-        ['scoring_rubric', rubric.join('\n')],
+        ['scoring_rubric', pack.scoring.trim()],
     ];
     return blocks.filter(([, body]) => body !== '').map(([tag, body]) => `<${tag}>\n${esc(body)}\n</${tag}>`);
 }

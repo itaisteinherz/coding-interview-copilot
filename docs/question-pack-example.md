@@ -43,11 +43,7 @@ def top_k_frequent(nums: list[int], k: int) -> list[int]:
 
 ## Scoring
 
-1: No way to count frequencies, or returns the wrong kind of answer.
-2: Counts correctly but picks the top k wrongly, or does not run.
-3: Correct with a full sort, O(n log n); misses edge cases such as k equal to the number of distinct values.
-4: Correct and explains its cost: a full sort, or a heap with minor issues, up to a heap of size k or bucket sort with clear names that states O(n log k) or O(n).
-5: Optimal and idiomatic; discusses heap versus bucket sort and when each wins.
+Weak if the candidate cannot count frequencies in one pass, or returns the wrong kind of answer. A correct solution that sorts every distinct value, O(n log n), is fair, more so if it handles edge cases such as k equal to the number of distinct values. Strong means a heap of size k or bucket sort, with clear names and the cost stated as O(n log k) or O(n). Excellent also weighs heap against bucket sort and says when each wins.
 
 ## Questions
 

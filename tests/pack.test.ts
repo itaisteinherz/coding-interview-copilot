@@ -47,15 +47,15 @@ describe('parsePack', () => {
             'Do you need every element fully sorted, or only the top k?',
             'What does a heap of size k give you? Which end do you pop?',
         ]);
-        expect(Object.keys(pack.scoring)).toEqual(['1', '2', '3', '4', '5']);
-        expect(pack.scoring[4]).toBe('Correct and explains its cost: a full sort, or a heap with minor issues, up to a heap of size k or bucket sort with clear names that states O(n log k) or O(n).');
+        expect(pack.scoring).toContain('heap of size k');
+        expect(pack.scoring).not.toMatch(/^\d+:/mu);
         expect(pack.questions).toHaveLength(4);
         expect(pack.questions[0]).toBe('What is the time complexity of your solution, and where does it come from?');
     });
 
     it('needs only a title and a problem; other sections default to empty', () => {
         expect(parsePack('# T\n## Problem\nSolve it.', 'x')).toEqual({
-            id: 'x', title: 'T', problem: 'Solve it.', reference: '', pitfalls: [], hints: [], scoring: {}, questions: [],
+            id: 'x', title: 'T', problem: 'Solve it.', reference: '', pitfalls: [], hints: [], scoring: '', questions: [],
         });
     });
 
@@ -72,15 +72,13 @@ describe('parsePack', () => {
         expect(parsePack('# T\n## Hints\n- one', 'x')).toEqual({error: 'It has no \'## Problem\' section.'});
     });
 
-    it('rejects a scoring line without a whole score from 0 to 100', () => {
-        const error = (line: string) => ({error: `Scoring line '${line}' must start with a whole score from 0 to 100.`});
-        expect(parsePack('# T\n## Problem\nP\n## Scoring\n5: good\n101: too high', 'x')).toEqual(error('101: too high'));
-        expect(parsePack('# T\n## Problem\nP\n## Scoring\n4.5: half', 'x')).toEqual(error('4.5: half'));
-        expect(parsePack('# T\n## Problem\nP\n## Scoring\nexcellent', 'x')).toEqual(error('excellent'));
+    it('keeps the Scoring section as free text, numbered lines included', () => {
+        expect(parsed('# T\n## Problem\nP\n## Scoring\nStrong hire if O(n log k).\n\nexcellent\n4.5: half\n- 5: top\n').scoring)
+            .toBe('Strong hire if O(n log k).\n\nexcellent\n4.5: half\n- 5: top');
     });
 
-    it('accepts any whole score from 0 to 100', () => {
-        expect(parsed('# T\n## Problem\nP\n## Scoring\n0: nothing\n- 73: decent\n100: perfect').scoring).toEqual({0: 'nothing', 73: 'decent', 100: 'perfect'});
+    it('keeps a code fence in Scoring intact', () => {
+        expect(parsed('# T\n## Problem\nP\n## Scoring\n```\n# not a title\n```').scoring).toBe('```\n# not a title\n```');
     });
 
     it('rejects a pack longer than MAX_PACK_CHARS', () => {
@@ -98,10 +96,6 @@ describe('parsePack', () => {
     it('keeps hints in order, bulleted or numbered', () => {
         expect(parsed('# T\n## Problem\nP\n## Hints\n- c\n- a\n- b').hints).toEqual(['c', 'a', 'b']);
         expect(parsed('# T\n## Problem\nP\n## Hints\n3. third\n1. first').hints).toEqual(['third', 'first']);
-    });
-
-    it('accepts scoring lines as "5: text" and "- 5: text"', () => {
-        expect(parsed('# T\n## Problem\nP\n## Scoring\n5: plain\n- 6: bulleted').scoring).toEqual({5: 'plain', 6: 'bulleted'});
     });
 });
 
@@ -126,7 +120,7 @@ describe('splitProblems', () => {
 
 describe('packGroups', () => {
     const pack = (id: string, source?: string): Pack => ({
-        id, title: id, problem: 'p', reference: '', pitfalls: [], hints: [], scoring: {}, questions: [], ...(source !== undefined && {source}),
+        id, title: id, problem: 'p', reference: '', pitfalls: [], hints: [], scoring: '', questions: [], ...(source !== undefined && {source}),
     });
 
     it('groups a file\'s problems where its first one was, and leaves single problems ungrouped', () => {

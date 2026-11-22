@@ -43,7 +43,7 @@ const pack: Pack = {
     reference: 'heap',
     pitfalls: ['Sorting everything'],
     hints: ['Count first', 'Then <b>keep</b> only k'],
-    scoring: {5: 'Heap'},
+    scoring: '5: Heap',
     questions: ['What if nums is a stream?', 'How would you test it?'],
 };
 const other: Pack = {...pack, id: 'p2', title: 'Two sum'};
