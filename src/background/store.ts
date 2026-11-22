@@ -61,7 +61,6 @@ export type PersistedTab = {
     review: Review | null;
     error: ReviewError | null;
     totalUsage?: Usage;
-    // Added with the timeline; missing in records written by older versions.
     timeline?: TimelineEntry[];
     reviewCount?: number;
     changes?: ReviewDiff | null;
@@ -69,7 +68,7 @@ export type PersistedTab = {
     padUrl?: string | null;
     packId?: string | null;
     clockStartedAt?: number | null;
-    // Added with the opt-in gate; records from older versions lack it and count as not armed.
+    // A record without it (one the tests write by hand) counts as not armed.
     isArmed?: boolean;
 };
 
@@ -95,10 +94,9 @@ function entryOf(r: Review, seq: number, change: string, durationMs?: number): T
 
 /**
 True when `r` is a review of the code in `s`: the same version, or the same text under a newer version (e.g. an edit undone).
-A review persisted before reviewedCode existed only matches by version.
 */
 export function isReviewOf(r: Review, s: Snapshot): boolean {
-    return r.reviewedVersionId === s.versionId || (typeof r.reviewedCode === 'string' && r.reviewedCode === s.code);
+    return r.reviewedVersionId === s.versionId || r.reviewedCode === s.code;
 }
 
 export class TabStore {
@@ -176,12 +174,7 @@ export class TabStore {
             return;
         }
 
-        let timeline = Array.isArray(rec.timeline) ? rec.timeline : [];
-        if (rec.review && timeline.at(-1)?.reviewedAt !== rec.review.reviewedAt) {
-            // A record from before the timeline existed: its review becomes the first entry.
-            timeline = [entryOf(rec.review, 1, changeText(null, rec.review.issues.length))];
-        }
-
+        const timeline = rec.timeline ?? [];
         this.tabs.set(tabId, {
             ...this.fresh(),
             snapshot: rec.snapshot,

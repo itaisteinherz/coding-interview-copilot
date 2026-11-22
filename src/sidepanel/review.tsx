@@ -227,8 +227,6 @@ function ReviewCard({state, jump, collapsed, onShowAsk}: CardProps) {
     const isDimmed = state.stale || state.status === 'analyzing' || state.error !== null;
     const n = reviewNumber(state);
     const fixed = changes?.fixed ?? [];
-    // A review persisted before highlights existed has no reviewedCode: nothing to map its lines onto.
-    const rowJump = typeof review.reviewedCode === 'string' ? jump : undefined;
     const hasWorse = review.issues.some(i => kindOf(i) === 'error' || kindOf(i) === 'warning');
     const tagged = review.issues.map((issue, index) => ({issue, kind: kindOf(issue), tag: changes?.issues[index]}));
     const groups = SECTION_ORDER
@@ -263,7 +261,7 @@ function ReviewCard({state, jump, collapsed, onShowAsk}: CardProps) {
                             collapsed={collapsed}
                             note={kind === 'info' && !hasWorse ? 'no errors or warnings' : undefined}
                         >
-                            {rows.map(row => <IssueRow {...row} jump={rowJump}/>)}
+                            {rows.map(row => <IssueRow {...row} jump={jump}/>)}
                         </IssueGroup>
                     ))}
                     {fixed.length > 0 && (
@@ -273,7 +271,7 @@ function ReviewCard({state, jump, collapsed, onShowAsk}: CardProps) {
                     )}
                 </div>
             )}
-            {rowJump && review.issues.some(i => i.line !== null) && (
+            {review.issues.some(i => i.line !== null) && (
                 <p class='hint'>Hover a row to highlight it in the pad; click to jump there.</p>
             )}
         </article>

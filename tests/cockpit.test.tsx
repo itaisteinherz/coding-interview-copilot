@@ -459,7 +459,7 @@ describe('Ask tab', () => {
         expect((document.activeElement as HTMLInputElement).dataset.question).toBe('Why a heap?');
     });
 
-    it('line chips hover and reveal as on the Review tab; plain text without reviewedCode', () => {
+    it('line chips hover and reveal as on the Review tab', () => {
         const calls: unknown[] = [];
         const jump: Jump = {
             onReveal(a, b) {
@@ -474,10 +474,6 @@ describe('Ask tab', () => {
         chip.dispatchEvent(new MouseEvent('mouseenter'));
         chip.click();
         expect(calls).toEqual([['hover', 'pointer', {start: 4, end: 4}], ['reveal', 4, 4]]);
-        const {reviewedCode: _dropped, ...legacy} = review;
-        rerenderWith(mk({review: legacy as unknown as Review}));
-        expect(root.querySelector('button.ref')).toBeNull();
-        expect(root.querySelector('.ref')!.textContent).toBe('L4');
     });
 
     it('empty states: before a review, and a review without questions', () => {

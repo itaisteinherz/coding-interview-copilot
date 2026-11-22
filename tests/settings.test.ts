@@ -86,22 +86,6 @@ describe('settings', () => {
         expect(activeApiKey(await getSettings())).toBe('');
         expect(originOf('https://api.together.ai/v1/')).toBe('https://api.together.ai');
     });
-    it('migrates a legacy apiKey to the origin of the stored baseUrl', async () => {
-        await chrome.storage.local.set({settings: {apiKey: 'old', baseUrl: 'https://api.together.ai/v1'}});
-        const s = await getSettings();
-        expect(s.apiKeys).toEqual({'https://api.together.ai': 'old'});
-        expect('apiKey' in s).toBe(false);
-        await saveSettings({autoAnalyze: true});
-        expect(((await chrome.storage.local.get('settings')) as any).settings.apiKey).toBeUndefined();
-    });
-    it('drops the retired autoIdleMs (old 20 s idle wait) from stored settings and keeps autoAnalyze', async () => {
-        await chrome.storage.local.set({settings: {autoAnalyze: true, autoIdleMs: 20_000}});
-        const s = await getSettings();
-        expect(s.autoAnalyze).toBe(true);
-        expect('autoIdleMs' in s).toBe(false);
-        await saveSettings({model: 'm'});
-        expect('autoIdleMs' in ((await chrome.storage.local.get('settings')) as any).settings).toBe(false);
-    });
     it('applies two saves that run at the same time, so neither update is lost', async () => {
         await Promise.all([saveSettings({model: 'm'}), saveSettings({autoAnalyze: false})]);
         const s = await getSettings();

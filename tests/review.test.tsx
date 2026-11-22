@@ -553,7 +553,6 @@ describe('click to jump', () => {
     const issue = (over: Partial<Review['issues'][number]>): Review['issues'][number] => ({
         line: 9, endLine: 11, severity: 'info', category: 'style', message: 'x', ...over,
     });
-    const {reviewedCode: _dropped, ...legacy} = {...review, issues: [issue({})]};
 
     it('a row with a line is a button: click, Enter and Space reveal its lines; Space does not scroll the panel', () => {
         const t = track();
@@ -573,7 +572,6 @@ describe('click to jump', () => {
 
     it.each([
         ['rows without a line', withIssues(issue({line: null, endLine: null}))],
-        ['rows of a review without reviewedCode (persisted before highlights)', mk({review: legacy as unknown as Review})],
     ])('%s neither reveal nor highlight', (_, state) => {
         const t = track();
         const r = render(state, t.jump);
