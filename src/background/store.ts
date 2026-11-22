@@ -354,6 +354,31 @@ export class TabStore {
         this.tab(tabId).clockStartedAt = null;
     }
 
+    /**
+  Another question on this tab: its reviews, ticks, usage and clock belong to the old one. A review still
+  running is dropped when it finishes (its request id is no longer newer than the finished one).
+  */
+    resetForQuestion(tabId: number): void {
+        const t = this.tabs.get(tabId);
+        if (!t) {
+            return;
+        }
+
+        Object.assign(t, {
+            review: null,
+            error: null,
+            timeline: [],
+            reviewCount: 0,
+            changes: null,
+            asked: [],
+            totalUsage: noUsage(),
+            clockStartedAt: null,
+            progress: null,
+            finishedId: t.startedId,
+        });
+        t.starts.clear();
+    }
+
     drop(tabId: number): void {
         this.tabs.delete(tabId);
     }

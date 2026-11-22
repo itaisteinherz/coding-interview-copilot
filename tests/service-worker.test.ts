@@ -7,7 +7,12 @@ import {
 } from 'vitest';
 import {createBackground, type PadRecord, type PortLike} from '../src/background/service-worker.js';
 import {TabStore} from '../src/background/store.js';
-import {DEFAULT_SETTINGS as SHIPPED_DEFAULTS, originOf, type Settings} from '../src/settings.js';
+import {
+    AUTO_SPACING_MS,
+    DEFAULT_SETTINGS as SHIPPED_DEFAULTS,
+    originOf,
+    type Settings,
+} from '../src/settings.js';
 import type {ReviewError} from '../src/review/client.js';
 import type {Pack} from '../src/shared/pack.js';
 import type {
@@ -299,17 +304,39 @@ describe('service worker', () => {
         const pack: Pack = {
             id: 'p1', title: 'Top k', problem: 'Return the k most frequent.', reference: 'heap', pitfalls: [], hints: ['Count first'], scoring: '', questions: ['Why a heap?'],
         };
+        const other: Pack = {
+            ...pack, id: 'p2', title: 'Cycle', problem: 'Detect a cycle.',
+        };
 
         // One storage stub (pads, tabs, packs) shared by every worker booted over it, as after a restart.
-        function packSetup() {
+        const makeRc = () => vi.fn(async (s: Snapshot, _ctx?: unknown) => review(s.versionId));
+        function packSetup(o: {autoAnalyze?: boolean; rc?: ReturnType<typeof makeRc>} = {}) {
             const pads = new Map<string, PadRecord>();
             const tabs = new Map<number, unknown>();
-            const packs: Pack[] = [pack];
-            const rc = vi.fn(async (s: Snapshot) => review(s.versionId));
+            const packs: Pack[] = [pack, other];
+            const rc = o.rc ?? makeRc();
+            const history = {
+                snapshot: vi.fn(async () => {}),
+                review: vi.fn(async () => {}),
+                startSession: vi.fn(async () => {}),
+                prune: vi.fn(async () => {}),
+                forgetTab: vi.fn(),
+            };
+            const timers: Array<{run: () => void; isCleared: boolean}> = [];
+            const clock = {now: 1_000_000};
             const boot = (getPacks = async () => [...packs]) => createBackground({
+                now: () => clock.now,
                 store: new TabStore(),
-                getSettings: async () => ({...DEFAULT_SETTINGS, apiKeys: {'https://api.openai.com': 'k'}}),
+                getSettings: async () => ({...DEFAULT_SETTINGS, autoAnalyze: o.autoAnalyze ?? false, apiKeys: {'https://api.openai.com': 'k'}}),
                 reviewCode: rc,
+                history,
+                setTimeout(run) {
+                    timers.push({run, isCleared: false});
+                    return timers.length - 1;
+                },
+                clearTimeout(h) {
+                    timers[h as number].isCleared = true;
+                },
                 getPacks,
                 loadPad: async url => pads.get(url),
                 async savePad(url, rec) {
@@ -330,9 +357,97 @@ describe('service worker', () => {
             };
 
             return {
-                boot, subscribe, pads, packs, rc,
+                boot, subscribe, pads, packs, rc, history, timers, clock,
             };
         }
+
+        describe('switching questions', () => {
+            const reviewed = async (o: Parameters<typeof packSetup>[0] = {}) => {
+                const t = packSetup(o);
+                const bg = t.boot();
+                await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1, PAD);
+                const p = await t.subscribe(bg, 1);
+                p.send({kind: 'set-pack', packId: 'p1'});
+                await flush();
+                p.send({kind: 'analyze'});
+                await flush();
+                await flush();
+                expect(p.sent.at(-1)!.state.timeline).toHaveLength(1);
+                return {...t, bg, p};
+            };
+
+            it('another question clears the tab\'s reviews and starts a new History session from the current code', async () => {
+                const {p, history} = await reviewed();
+                p.send({kind: 'set-pack', packId: 'p2'});
+                await flush();
+                const st = p.sent.at(-1)!.state;
+                expect(st.problem).toBe('Detect a cycle.');
+                expect([st.review, st.error, st.changes, st.totalUsage, st.clockStartedAt]).toEqual([null, null, null, null, null]);
+                expect([st.timeline, st.asked]).toEqual([[], []]);
+                expect(st.snapshot).toEqual(snap(1));
+                expect(history.startSession).toHaveBeenCalledWith(1, snap(1), {padUrl: PAD, problem: 'Detect a cycle.'});
+            });
+
+            it('None or the same question again keeps the reviews and the History session', async () => {
+                const {p, history} = await reviewed();
+                p.send({kind: 'set-pack', packId: 'p1'});
+                await flush();
+                p.send({kind: 'set-pack', packId: null});
+                await flush();
+                expect(p.sent.at(-1)!.state.timeline).toHaveLength(1);
+                expect(history.startSession).not.toHaveBeenCalled();
+            });
+
+            it('the first pick, before any review, starts no new History session', async () => {
+                const t = packSetup();
+                const bg = t.boot();
+                await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1, PAD);
+                const p = await t.subscribe(bg, 1);
+                p.send({kind: 'set-pack', packId: 'p1'});
+                await flush();
+                expect(t.history.startSession).not.toHaveBeenCalled();
+            });
+
+            it('a review still running for the old question is dropped', async () => {
+                let resolve!: (r: Review) => void;
+                const rc = makeRc();
+                const {p, history} = await reviewed({rc});
+                // eslint-disable-next-line unicorn/prefer-promise-with-resolvers -- Promise.withResolvers is past this project's TypeScript lib
+                rc.mockImplementationOnce(async () => new Promise<Review>(r => {
+                    resolve = r;
+                }));
+                p.send({kind: 'analyze'});
+                await flush();
+                expect(p.sent.at(-1)!.state.status).toBe('analyzing');
+                p.send({kind: 'set-pack', packId: 'p2'});
+                await flush();
+                resolve(review(1));
+                await flush();
+                const st = p.sent.at(-1)!.state;
+                expect([st.status, st.review]).toEqual(['ready', null]);
+                expect(history.review).toHaveBeenCalledTimes(1); // Only the first question's review
+            });
+
+            it('with auto-analyze on, the code is reviewed again for the new question', async () => {
+                const {
+                    p, rc, timers, clock,
+                } = await reviewed({autoAnalyze: true});
+                const before = rc.mock.calls.length;
+                p.send({kind: 'set-pack', packId: 'p2'});
+                await flush();
+                clock.now += AUTO_SPACING_MS; // Past the spacing between two automatic starts
+                const due = timers.filter(t => !t.isCleared);
+                for (const timer of due) {
+                    timer.isCleared = true;
+                    timer.run();
+                }
+
+                await flush();
+                await flush();
+                expect(rc.mock.calls.length).toBe(before + 1);
+                expect(rc.mock.calls.at(-1)![1]).toMatchObject({problem: 'Detect a cycle.', previousQuestions: []});
+            });
+        });
 
         it('set-pack stores the pack in the tab and the pad record and sets the problem to the pack\'s', async () => {
             const {boot, subscribe, pads} = packSetup();
