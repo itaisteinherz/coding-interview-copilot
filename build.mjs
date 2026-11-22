@@ -6,9 +6,9 @@ import {
 } from 'node:fs';
 import {build} from 'esbuild';
 
-const entries = [
-    'src/page/bridge.ts',
-    'src/content/relay.ts',
+// Page scripts keep readable identifiers: tests/readonly-guard.test.ts audits their shipped bundles by name.
+const pageEntries = ['src/page/bridge.ts', 'src/content/relay.ts'];
+const extensionEntries = [
     'src/background/service-worker.ts',
     'src/sidepanel/main.tsx',
     'src/options/main.ts',
@@ -22,8 +22,7 @@ const buildId = `${version}+${Date.now()}`;
 rmSync('dist', {recursive: true, force: true});
 mkdirSync('dist', {recursive: true});
 
-await build({
-    entryPoints: entries,
+const options = {
     outdir: 'dist',
     outbase: '.',
     bundle: true,
@@ -32,6 +31,12 @@ await build({
     sourcemap: false,
     logLevel: 'info',
     define: {__CIC_BUILD__: JSON.stringify(buildId)},
-});
+};
+await Promise.all([
+    build({
+        ...options, entryPoints: pageEntries, minifyWhitespace: true, minifySyntax: true,
+    }),
+    build({...options, entryPoints: extensionEntries, minify: true}),
+]);
 
 cpSync('static', 'dist', {recursive: true});
