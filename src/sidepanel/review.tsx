@@ -1,5 +1,6 @@
 import type {ComponentChildren} from 'preact';
 import {useState} from 'preact/hooks';
+import {issueRange} from '../shared/highlights.js';
 import {bandOf, isSameScale} from '../shared/score.js';
 import {
     type Issue,
@@ -36,9 +37,6 @@ const STATUS_TEXT: Partial<Record<PanelState['status'], [text: string, hint?: st
     'no-editor': ['Couldn\'t find a supported editor on this page.', 'Reload the tab once the pad has loaded.'],
 };
 
-const KIND_LABEL: Record<Kind, string> = {
-    integrity: 'Integrity', error: 'Error', warning: 'Warning', info: 'Info',
-};
 // Sections in the panel: integrity first. The count line counts severities first.
 const SECTION_ORDER: Kind[] = ['integrity', 'error', 'warning', 'info'];
 const SUMMARY_ORDER: Kind[] = ['error', 'warning', 'info', 'integrity'];
@@ -46,8 +44,10 @@ const SUMMARY_ORDER: Kind[] = ['error', 'warning', 'info', 'integrity'];
 type Tag = 'new' | 'same' | 'fixed';
 type WithReview = PanelState & {review: Review};
 
-const lineEnd = (i: Issue) => Math.max(i.endLine ?? i.line!, i.line!);
-const LineCell = ({issue}: {issue: Issue}) => <span class='line'>{issue.line === null ? '—' : rangeText(issue.line, lineEnd(issue))}</span>;
+function LineCell({issue}: {issue: Issue}) {
+    const range = issueRange(issue);
+    return <span class='line'>{range ? rangeText(...range) : '—'}</span>;
+}
 
 /**
 A row of the shown review; it reveals and highlights its lines when `jump` is given and it has a line.
@@ -55,8 +55,9 @@ A row of the shown review; it reveals and highlights its lines when `jump` is gi
 function IssueRow({issue, kind, tag, jump}: {issue: Issue; kind: Kind; tag?: Tag; jump?: Jump}) {
     // The chip adds nothing under a heading that already names it ("integrity" under "Integrity").
     const hasChip = issue.category !== kind;
+    const range = issueRange(issue);
     return (
-        <div class={`issue sev-${kind}`} {...(jump && issue.line !== null ? jumpProps(issue.line, lineEnd(issue), jump) : {})}>
+        <div class={`issue sev-${kind}`} {...(jump && range ? jumpProps(...range, jump) : {})}>
             <LineCell issue={issue}/>
             <RichText as='span' class='msg' text={issue.message}>
                 {(hasChip || tag !== undefined) && (
@@ -251,7 +252,7 @@ function ReviewCard({state, jump, collapsed, onShowAsk}: CardProps) {
                         <IssueGroup
                             key={kind}
                             group={kind}
-                            label={KIND_LABEL[kind]}
+                            label={capitalize(kind)}
                             n={rows.length}
                             collapsed={collapsed}
                             note={kind === 'info' && !hasWorse ? 'no errors or warnings' : undefined}

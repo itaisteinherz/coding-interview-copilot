@@ -10,12 +10,7 @@ const maxTableCells = 4_000_000;
  */
 export function makeLineMapper(reviewed: string, current: string): (start: number, end: number) => LineRange | null {
     const oldLines = reviewed.split('\n');
-    const newLines = current.split('\n');
-    const oldToNew = new Int32Array(oldLines.length).fill(-1);
-
-    if (current !== '') {
-        fillMapping(oldLines, newLines, oldToNew);
-    }
+    const oldToNew = current === '' ? new Int32Array(oldLines.length).fill(-1) : matchLines(oldLines, current.split('\n'));
 
     return (start, end) => {
         if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || start > end || end > oldLines.length) {
@@ -46,10 +41,6 @@ export function matchLines(oldLines: string[], newLines: string[]): Int32Array {
     const oldToNew = new Int32Array(oldLines.length).fill(-1);
     fillMapping(oldLines, newLines, oldToNew);
     return oldToNew;
-}
-
-export function mapRange(reviewed: string, current: string, start: number, end: number): LineRange | null {
-    return makeLineMapper(reviewed, current)(start, end);
 }
 
 function fillMapping(oldLines: string[], newLines: string[], oldToNew: Int32Array): void {

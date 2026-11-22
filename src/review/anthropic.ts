@@ -9,16 +9,18 @@ import type {ScoreScale} from '../shared/score.js';
 import {noop} from '../shared/noop.js';
 import {
     ApiError,
-    ConnectionError,
     send,
     serverEvents,
     type Transport,
 } from './http.js';
 import {
-    NO_STRUCTURED_REVIEW,
+    type Connection,
     type ReviewError,
+    type ReviewOptions,
     buildReview,
-    safeMessage,
+    cutOffError,
+    mapApiError,
+    refusalError,
 } from './output.js';
 import {buildUserParts, systemPrompt, type ReviewContext} from './prompt.js';
 import {REVIEW_JSON_SCHEMA, parseReview} from './schema.js';
@@ -35,7 +37,6 @@ const FALLBACK_MODELS = new Set(['claude-opus-5-5', 'claude-sonnet-5-5', 'claude
 
 export const REVIEW_OUTPUT_FORMAT = {type: 'json_schema', schema: REVIEW_JSON_SCHEMA} as const;
 
-type Connection = {apiKey: string; baseUrl: string};
 type Call = {method: 'GET' | 'POST'; body?: string; beta?: string};
 
 /**
@@ -166,33 +167,6 @@ export async function readMessageStream(body: ReadableStream<Uint8Array> | null,
     throw new ApiError('The response ended before the message was complete.');
 }
 
-function mapClaudeError(error: unknown): ReviewError {
-    const message = safeMessage(error);
-    if (error instanceof ConnectionError) {
-        return {kind: 'network', message};
-    }
-
-    if (!(error instanceof ApiError)) {
-        return {kind: 'bad-output', message};
-    }
-
-    if (error.status === 401 || error.fields.type === 'authentication_error') {
-        return {kind: 'auth', message};
-    }
-
-    if (error.status === 429 || error.fields.type === 'rate_limit_error') {
-        return {kind: 'rate-limit', message};
-    }
-
-    // eslint-disable-next-line unicorn/prefer-ternary -- one `if` per error class reads clearer than a nested ternary
-    if (error.status === 404) {
-        return {kind: 'bad-model', message: `${message} Check the base URL and the exact model id.`};
-    }
-
-    // As in the OpenAI client: any other API failure is reported as "network" with its message.
-    return {kind: 'network', message};
-}
-
 function phaseOf(event: StreamEvent): Phase | undefined {
     if (event.type === 'message_start') {
         return 'started';
@@ -254,9 +228,7 @@ export function reviewRequestBody(s: Snapshot, ctx: ReviewContext, options: {mod
 export async function reviewWithClaude(
     s: Snapshot,
     ctx: ReviewContext,
-    options: Connection & {
-        model: string; reasoningEffort: ReasoningEffort; scale: ScoreScale; onPhase?: (p: Phase) => void;
-    },
+    options: ReviewOptions,
     transport: Transport = {},
 ): Promise<Review | ReviewError> {
     let message;
@@ -276,19 +248,19 @@ export async function reviewWithClaude(
         });
         options.onPhase?.('checking');
     } catch (error) {
-        return mapClaudeError(error);
+        return mapApiError(error);
     }
 
     if (message.stop_reason === 'refusal') {
-        return {kind: 'refusal', message: message.stop_details?.explanation ?? 'The model declined to review this code.'};
+        return refusalError(message.stop_details?.explanation);
     }
 
+    // eslint-disable-next-line unicorn/prefer-ternary -- one `if` per stop reason reads clearer than a nested ternary
     if (message.stop_reason === 'max_tokens' || message.stop_reason === 'model_context_window_exceeded') {
-        return {kind: 'incomplete', message: `The model's response was cut off (${message.stop_reason}).`};
+        return cutOffError(message.stop_reason);
     }
 
-    const parsed = parseReview(replyText(message.content));
-    return parsed ? buildReview(s, parsed, {servedBy: message.model, usage: mapUsage(message.usage), scale: options.scale}) : {kind: 'bad-output', message: NO_STRUCTURED_REVIEW};
+    return buildReview(s, parseReview(replyText(message.content)), {servedBy: message.model, usage: mapUsage(message.usage), scale: options.scale});
 }
 
 /**
@@ -300,7 +272,7 @@ export async function checkKeyWithClaude(options: Connection & {model: string}, 
         await response.body?.cancel().catch(noop);
         return null;
     } catch (error) {
-        return mapClaudeError(error);
+        return mapApiError(error);
     }
 }
 
@@ -331,7 +303,7 @@ export async function listClaudeModels(options: Connection, transport: Transport
     try {
         await collectModels(options, transport, ids, {pagesLeft: 20});
     } catch (error) {
-        return mapClaudeError(error);
+        return mapApiError(error);
     }
 
     return {models: ids.sort((a, b) => a.localeCompare(b))};

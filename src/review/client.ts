@@ -1,6 +1,5 @@
-import {type ReasoningEffort, isLocal, originOf} from '../settings.js';
-import type {Phase, Review, Snapshot} from '../shared/types.js';
-import type {ScoreScale} from '../shared/score.js';
+import {isLocal, originOf} from '../settings.js';
+import type {Review, Snapshot} from '../shared/types.js';
 import {checkKeyWithClaude, listClaudeModels, reviewWithClaude} from './anthropic.js';
 import type {Transport} from './http.js';
 import {
@@ -10,16 +9,16 @@ import {
     reviewWithOpenAi,
     type OpenAiCaps,
 } from './openai.js';
-import {MAX_CODE_CHARS, type ReviewError} from './output.js';
+import {
+    MAX_CODE_CHARS,
+    type Connection,
+    type ReviewError,
+    type ReviewOptions,
+} from './output.js';
 import type {ReviewContext} from './prompt.js';
 
 export type {ReviewError} from './output.js';
 export {type ReviewContext} from './prompt.js';
-
-type Connection = {apiKey: string; baseUrl: string};
-type ReviewOptions = Connection & {
-    model: string; reasoningEffort: ReasoningEffort; scale: ScoreScale; cacheKey?: string; onPhase?: (p: Phase) => void;
-};
 
 /**
 How the extension talks to one kind of provider. Every provider difference lives in this table.
@@ -58,10 +57,10 @@ const openAiCompatible = (caps: OpenAiCaps, {needsKey}: {needsKey: boolean}): Pr
 const CLAUDE: Provider = {
     needsKey: true, review: reviewWithClaude, checkKey: checkKeyWithClaude, listModels: listClaudeModels,
 };
-const OPENAI = openAiCompatible({cacheKey: true, breakpoints: isGptWithBreakpoints}, {needsKey: true});
+const OPENAI = openAiCompatible({...NO_CAPS, cacheKey: true, breakpoints: isGptWithBreakpoints}, {needsKey: true});
 const LOCAL = openAiCompatible(NO_CAPS, {needsKey: false});
 // Together and any other OpenAI-compatible provider: the plain request, no OpenAI-only fields.
-const COMPATIBLE = openAiCompatible(NO_CAPS, {needsKey: true});
+const COMPATIBLE = openAiCompatible({...NO_CAPS, retryNotFound: true}, {needsKey: true});
 
 const BY_ORIGIN = new Map<string, Provider>([
     ['https://api.anthropic.com', CLAUDE],
@@ -76,11 +75,6 @@ export function providerFor(baseUrl: string): Provider {
 True when the base URL's provider needs a key and none is set.
 */
 export const isMissingKey = (o: Connection): boolean => o.apiKey.trim() === '' && providerFor(o.baseUrl).needsKey;
-
-/**
-True when this provider and model take explicit prompt-cache breakpoints.
-*/
-export const hasCacheBreakpoints = (o: {baseUrl: string; model: string}): boolean => providerFor(o.baseUrl) === OPENAI && isGptWithBreakpoints(o.model);
 
 export async function reviewCode(s: Snapshot, ctx: ReviewContext, options: ReviewOptions, transport?: Transport): Promise<Review | ReviewError> {
     if (isMissingKey(options)) {

@@ -1,9 +1,16 @@
 import type {
     HighlightItem,
+    Issue,
     IssueCategory,
     Review,
     Severity,
 } from './types.js';
+
+/**
+An issue's first and last line, or null for a general issue.
+*/
+export const issueRange = (i: Pick<Issue, 'line' | 'endLine'>): [number, number] | null =>
+    (i.line === null ? null : [i.line, Math.max(i.endLine ?? i.line, i.line)]);
 
 /**
 Editor-highlight items for a review's issues; issues without a line are skipped.
@@ -11,14 +18,12 @@ Editor-highlight items for a review's issues; issues without a line are skipped.
 export function issueItems(review: Review): HighlightItem[] {
     const items: HighlightItem[] = [];
     for (const i of review.issues) {
-        if (i.line === null) {
-            continue;
+        const range = issueRange(i);
+        if (range) {
+            items.push({
+                start: range[0], end: range[1], severity: i.severity, category: i.category, message: i.message,
+            });
         }
-
-        const end = i.endLine ?? i.line;
-        items.push({
-            start: i.line, end: Math.max(end, i.line), severity: i.severity, category: i.category, message: i.message,
-        });
     }
 
     return items;
@@ -41,20 +46,25 @@ A 1-based line number: a safe integer >= 1.
 */
 export const isLineNumber = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 1;
 
+/**
+`start` and `end` are line numbers that form a range (`end` not before `start`).
+*/
+export const isLineRange = <T extends {start?: unknown; end?: unknown}>(r: T): r is T & {start: number; end: number} =>
+    isLineNumber(r.start) && isLineNumber(r.end) && r.end >= r.start;
+
 function toItem(x: unknown): HighlightItem | null {
     if (typeof x !== 'object' || x === null) {
         return null;
     }
 
-    const {
-        start, end, severity, category, message,
-    } = x as Record<string, unknown>;
-    if (typeof message !== 'string' || !isLineNumber(start) || !isLineNumber(end) || end < start || !severities.has(severity) || !categories.has(category)) {
+    const r = x as Record<string, unknown>;
+    const {severity, category, message} = r;
+    if (typeof message !== 'string' || !isLineRange(r) || !severities.has(severity) || !categories.has(category)) {
         return null;
     }
 
     return {
-        start, end, severity: severity as Severity, category: category as IssueCategory, message: message.slice(0, maxHighlightMessage),
+        start: r.start, end: r.end, severity: severity as Severity, category: category as IssueCategory, message: message.slice(0, maxHighlightMessage),
     };
 }
 

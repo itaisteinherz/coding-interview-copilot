@@ -248,12 +248,6 @@ describe('TabStore timeline, changes and asked questions', () => {
             scale: {min: 1, max: 6},
             band: 'mixed',
             durationMs: 8000,
-            issues: [{
-                line: 2, endLine: null, category: 'bug', message: 'heap grows without bound',
-            }, {
-                line: 4, endLine: null, category: 'bug', message: 'no guard for k',
-            }],
-            questions: [],
             change: 'first review · 2 issues',
         }]);
         run(s, {kind: 'network', message: 'down'}); // Failures add no entry

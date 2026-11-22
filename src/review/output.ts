@@ -1,12 +1,15 @@
 import type {z} from 'zod';
+import type {ReasoningEffort} from '../settings.js';
 import {normalizeScore, type ScoreScale} from '../shared/score.js';
 import type {
     Issue,
+    Phase,
     Review,
     ReviewSummary,
     Snapshot,
     Usage,
 } from '../shared/types.js';
+import {ApiError, ConnectionError} from './http.js';
 import type {reviewSchema} from './schema.js';
 
 /**
@@ -17,8 +20,12 @@ export type ReviewError = {
     message: string;
 };
 
+export type Connection = {apiKey: string; baseUrl: string};
+export type ReviewOptions = Connection & {
+    model: string; reasoningEffort: ReasoningEffort; scale: ScoreScale; cacheKey?: string; onPhase?: (p: Phase) => void;
+};
+
 export const MAX_CODE_CHARS = 100_000;
-export const NO_STRUCTURED_REVIEW = 'The model returned no structured review.';
 const MAX_MESSAGE_CHARS = 200;
 
 /**
@@ -34,6 +41,46 @@ export function safeMessage(error: unknown): string {
 
     return message.length > MAX_MESSAGE_CHARS ? `${message.slice(0, MAX_MESSAGE_CHARS)}…` : message;
 }
+
+/**
+A failed request as the panel shows it. Any API failure without a better fit (400, 403, 5xx, a failure
+inside the stream) is reported as "network" with its message: the panel only needs a readable one-liner.
+*/
+export function mapApiError(error: unknown): ReviewError {
+    const message = safeMessage(error);
+    if (error instanceof ConnectionError) {
+        return {kind: 'network', message};
+    }
+
+    if (!(error instanceof ApiError)) {
+        // The reply could not be read as a review.
+        return {kind: 'bad-output', message};
+    }
+
+    if (error.status === 401 || error.fields.type === 'authentication_error') {
+        return {kind: 'auth', message};
+    }
+
+    if (error.status === 429 || error.fields.type === 'rate_limit_error') {
+        return {kind: 'rate-limit', message};
+    }
+
+    if (error.status === 404) {
+        return {kind: 'bad-model', message: `${message} Check the base URL and the exact model id.`};
+    }
+
+    // Some models only take some effort values (DeepSeek-V4.1-Flash on Together rejects "medium"
+    // with a 400); the provider's text says which values work, so it is kept after the advice.
+    // eslint-disable-next-line unicorn/prefer-ternary -- one `if` per error class reads clearer than a nested ternary
+    if (error.status === 400 && /reasoning[\s._]?effort/iu.test(message)) {
+        return {kind: 'bad-model', message: `The model rejected the reasoning effort setting. Pick another reasoning effort in the extension options. (${message})`};
+    }
+
+    return {kind: 'network', message};
+}
+
+export const refusalError = (explanation?: string): ReviewError => ({kind: 'refusal', message: explanation ?? 'The model declined to review this code.'});
+export const cutOffError = (reason: string): ReviewError => ({kind: 'incomplete', message: `The model's response was cut off (${reason}).`});
 
 /**
  Keeps issue lines inside the reviewed code (1..lineCount). Models sometimes report lines past the end
@@ -74,14 +121,18 @@ export function isDegenerate(p: {summary: ReviewSummary; issues: Array<{message:
 }
 
 /**
-The Review for schema-valid output, or bad-output when it is degenerate. The score is normalized on `scale`,
+The Review for schema-valid output, or bad-output when there is none or it is degenerate. The score is normalized on `scale`,
 which the review keeps, so it still reads right after the configured range changes.
 */
 export function buildReview(
     s: Snapshot,
-    p: z.infer<typeof reviewSchema>,
+    p: z.infer<typeof reviewSchema> | undefined,
     {servedBy, usage, scale}: {servedBy: string; usage: Usage | undefined; scale: ScoreScale},
 ): Review | ReviewError {
+    if (!p) {
+        return {kind: 'bad-output', message: 'The model returned no structured review.'};
+    }
+
     if (isDegenerate(p)) {
         return {kind: 'bad-output', message: 'The model returned an incomplete review; try again.'};
     }

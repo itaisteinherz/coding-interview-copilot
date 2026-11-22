@@ -6,7 +6,6 @@ import {
 } from 'vitest';
 import {
     checkKey,
-    hasCacheBreakpoints,
     isMissingKey,
     listModels,
     providerFor,
@@ -176,13 +175,16 @@ describe('reviewCode', () => {
         ['gpt-5-mini', false],
         ['gpt-5.1', false],
         ['o9-mini', false],
-    ])('cache breakpoints on OpenAI for %s: %s', (model, expected) => {
-        expect(hasCacheBreakpoints({baseUrl: 'https://api.openai.com/v1', model})).toBe(expected);
+    ])('cache breakpoints on OpenAI for %s: %s', async (model, expected) => {
+        const parse = vi.fn().mockResolvedValue(ok());
+        await reviewCode(snap, ctx, {...options, baseUrl: 'https://api.openai.com/v1', model}, mk(parse));
+        expect(Object.hasOwn(parse.mock.calls[0][0] as object, 'prompt_cache_options')).toBe(expected);
     });
 
-    it('no cache breakpoints off OpenAI, whatever the model', () => {
-        expect(hasCacheBreakpoints({baseUrl: 'https://api.together.ai/v1', model: 'gpt-6.2-astra'})).toBe(false);
-        expect(hasCacheBreakpoints({baseUrl: 'http://localhost:11434/v1', model: 'gpt-6.2-astra'})).toBe(false);
+    it.each(['https://api.together.ai/v1', 'http://localhost:11434/v1'])('no cache breakpoints on %s, whatever the model', async baseUrl => {
+        const parse = vi.fn().mockResolvedValue(ok());
+        await reviewCode(snap, ctx, {...options, baseUrl, model: 'gpt-6.2-astra'}, mk(parse));
+        expect(parse.mock.calls[0][0]).not.toHaveProperty('prompt_cache_options');
     });
 
     it('on GPT-5.6 and later, sends the instructions as a developer message and one explicit breakpoint after the pad\'s part', async () => {
@@ -605,6 +607,16 @@ describe('provider error pages', () => {
                 const r = (await reviewCode(snap, ctx, together)) as ReviewError;
                 expect(r.kind).toBe('bad-model');
                 expect(f.calls).toHaveLength(2);
+            } finally {
+                f.restore();
+            }
+        });
+
+        it('does not retry it on OpenAI, where a 404 is a real one', async () => {
+            const f = stubFetch(bare404);
+            try {
+                expect(await reviewCode(snap, ctx, {...together, baseUrl: 'https://api.openai.com/v1'})).toMatchObject({kind: 'bad-model'});
+                expect(f.calls).toHaveLength(1);
             } finally {
                 f.restore();
             }

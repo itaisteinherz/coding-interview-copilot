@@ -1,5 +1,5 @@
 import type {BridgeMessage, WorkerToTab} from '../shared/types.js';
-import {isLineNumber, sanitizeHighlightItems} from '../shared/highlights.js';
+import {isLineRange, sanitizeHighlightItems} from '../shared/highlights.js';
 
 /**
 Runtime check for messages posted by the MAIN-world bridge (untrusted page input).
@@ -50,11 +50,11 @@ export function isWorkerToTab(x: unknown): x is WorkerToTab {
     }
 
     if (m.kind === 'reveal') {
-        return isLineNumber(m.start) && isLineNumber(m.end) && m.end >= m.start;
+        return isLineRange(m);
     }
 
     if (m.kind === 'hover') {
-        return m.start === null || (isLineNumber(m.start) && isLineNumber(m.end) && m.end >= m.start);
+        return m.start === null || isLineRange(m);
     }
 
     const hasCode = typeof m.reviewedCode === 'string';
