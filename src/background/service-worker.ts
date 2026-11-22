@@ -149,7 +149,7 @@ export function createBackground(deps: Deps) {
         }
 
         const {review} = store.peek(tabId);
-        const message: WorkerToTab = review && typeof review.reviewedCode === 'string'
+        const message: WorkerToTab = review
             ? {
                 kind: 'highlights', reviewedCode: review.reviewedCode, reviewedAt: review.reviewedAt, items: isEnabled ? issueItems(review) : [],
             }
@@ -168,8 +168,8 @@ export function createBackground(deps: Deps) {
   */
     function sendReveal(tabId: number, start: number, end: number): void {
         const {review} = store.peek(tabId);
-        if (!review || typeof review.reviewedCode !== 'string') {
-            return; // No review, or one persisted before highlights existed: nothing to map lines against
+        if (!review) {
+            return; // Nothing to map lines against
         }
 
         void deps.sendToTab?.(tabId, {
@@ -192,7 +192,7 @@ export function createBackground(deps: Deps) {
             return;
         }
 
-        if (end === undefined || !review || typeof review.reviewedCode !== 'string') {
+        if (end === undefined || !review) {
             return;
         }
 

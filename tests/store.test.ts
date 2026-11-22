@@ -302,7 +302,7 @@ describe('TabStore timeline, changes and asked questions', () => {
         expect(st.changes?.newQuestions).toEqual([false, false, true]);
     });
 
-    it('persists timeline, changes, asked and the pad URL; older records load with empty defaults', () => {
+    it('persists timeline, changes, asked and the pad URL; records missing them load with empty defaults', () => {
         const a = new TabStore();
         a.onSnapshot(1, snap(1), 'https://rustpad.io/#x');
         run(a, reviewWith(1, 1, 3, [issue(2, 'a b c')], ['q?']));
@@ -326,8 +326,7 @@ describe('TabStore timeline, changes and asked questions', () => {
         expect(legacy.changes).toBeNull();
         expect(legacy.asked).toEqual([]);
         expect(legacy.padUrl).toBeNull();
-        // The review a record from an older version holds becomes the first timeline entry.
-        expect(legacy.timeline.map(entry => [entry.seq, entry.reviewedAt, entry.score])).toEqual([[1, 2, 4]]);
+        expect(legacy.timeline).toEqual([]);
     });
 });
 

@@ -90,25 +90,16 @@ export function activeApiKey(s: Pick<Settings, 'apiKeys' | 'baseUrl'>): string {
 
 export async function getSettings(): Promise<Settings> {
     const got = await chrome.storage.local.get(SETTINGS_KEY);
-    // AutoIdleMs (the old 20 s idle wait) is gone: dropped here so it is not saved back.
-    const {apiKey: legacy, autoIdleMs: _idle, ...stored} = (got[SETTINGS_KEY] as (Partial<Settings> & {apiKey?: string; autoIdleMs?: unknown}) | undefined) ?? {};
+    const stored = (got[SETTINGS_KEY] as Partial<Settings> | undefined) ?? {};
     const s: Settings = {...DEFAULT_SETTINGS, ...stored, apiKeys: {...stored.apiKeys}};
     if (!REASONING_EFFORTS.includes(s.reasoningEffort)) {
         s.reasoningEffort = DEFAULT_SETTINGS.reasoningEffort;
     }
 
-    // Settings from before the range was configurable have none: they get the 1-5 default, as does a broken value.
+    // A missing or broken range gets the 1-5 default.
     const {min, max} = (s.scoreScale ?? {}) as {min?: unknown; max?: unknown};
     const scale = typeof min === 'number' && typeof max === 'number' ? parseScale(min, max) : {error: 'missing'};
     s.scoreScale = 'error' in scale ? DEFAULT_SETTINGS.scoreScale : scale;
-
-    // Legacy single key: it was entered for whichever provider was stored, so bind it to that origin.
-    const trimmedLegacy = legacy?.trim() ?? '';
-    if (legacy !== undefined && trimmedLegacy !== '') {
-        const o = originOf(s.baseUrl);
-        s.apiKeys[o] ||= legacy;
-    }
-
     return s;
 }
 

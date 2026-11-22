@@ -100,8 +100,6 @@ function ReviewQuestions({state, jump, onAsk}: AskTabProps) {
         return <p class='empty-state muted'>{`Review #${n} has no questions to ask.`}</p>;
     }
 
-    // A review persisted before highlights existed has no reviewedCode: its line chips are plain text.
-    const chipJump = typeof review.reviewedCode === 'string' ? jump : undefined;
     const cards = review.questions.map((q, index) => ({q, isNew: state.changes?.newQuestions[index] === true, isAsked: state.asked.includes(q.question)}));
     // Not asked yet first, in the review's order; asked ones drop to the bottom.
     const ordered = [...cards].sort((x, y) => Number(x.isAsked) - Number(y.isAsked));
@@ -112,7 +110,7 @@ function ReviewQuestions({state, jump, onAsk}: AskTabProps) {
                 <span class='asked-count'><b>{String(cards.filter(card => card.isAsked).length)}</b>{` of ${cards.length} asked`}</span>
             </div>
             <ol class='qlist'>
-                {ordered.map(card => <QuestionCard key={card.q.question} {...card} jump={chipJump} onAsk={onAsk}/>)}
+                {ordered.map(card => <QuestionCard key={card.q.question} {...card} jump={jump} onAsk={onAsk}/>)}
             </ol>
             <p class='hint'>
                 Tick a card once you have asked it; it drops to the bottom.

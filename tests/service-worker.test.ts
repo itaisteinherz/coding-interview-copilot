@@ -1193,25 +1193,6 @@ describe('service worker', () => {
             });
         });
 
-        it('sends empty items for a hydrated review without reviewedCode', async () => {
-            const store = new TabStore();
-            const sendToTab = vi.fn(async () => {});
-            const {reviewedCode: _dropped, ...legacy} = withIssues(1);
-            const bg = createBackground({
-                store,
-                getSettings: async () => ({...DEFAULT_SETTINGS}),
-                reviewCode: vi.fn(),
-                sendToTab,
-                loadTab: async () => ({
-                    snapshot: snap(1), noEditor: false, review: legacy as unknown as Review, error: null,
-                }),
-            });
-            await bg.onRelayMessage({kind: 'hello'}, 9);
-            expect(sendToTab).toHaveBeenCalledWith(9, {
-                kind: 'highlights', reviewedCode: '', reviewedAt: 0, items: [],
-            });
-        });
-
         it('turning highlights off in the settings sends to every tab; unrelated changes send nothing', async () => {
             const t = await analyzeTab(ok());
             await t.bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 6);
@@ -1311,22 +1292,10 @@ describe('service worker', () => {
             }]]);
         });
 
-        it('sends no reveal without a review, or for a review without reviewedCode', async () => {
+        it('sends no reveal without a review', async () => {
             const t = await analyzeTab(ok());
             t.sendToTab.mockClear();
             t.p.send({kind: 'reveal', start: 4, end: 6});
-            await flush();
-            expect(t.sendToTab).not.toHaveBeenCalled();
-            const {reviewedCode: _dropped, ...legacy} = withIssues(1);
-            t.store.hydrate(8, {
-                snapshot: snap(1), noEditor: false, review: legacy as unknown as Review, error: null,
-            });
-            const p = fakePort();
-            t.bg.onPanelConnect(p.port);
-            p.send({kind: 'subscribe', tabId: 8});
-            await flush();
-            t.sendToTab.mockClear();
-            p.send({kind: 'reveal', start: 2, end: 2});
             await flush();
             expect(t.sendToTab).not.toHaveBeenCalled();
         });
