@@ -1,6 +1,6 @@
 import {render} from 'preact';
-import {getPacks} from '../packs.js';
-import {getSettings} from '../settings.js';
+import {PACKS_KEY, getPacks} from '../packs.js';
+import {SETTINGS_KEY, getSettings} from '../settings.js';
 import type {Pack} from '../shared/pack.js';
 import type {PanelState} from '../shared/types.js';
 import {PanelConnection, pinnedTabId} from './connection.js';
@@ -122,11 +122,11 @@ const conn = new PanelConnection({
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && 'settings' in changes) {
+    if (area === 'local' && Object.hasOwn(changes, SETTINGS_KEY)) {
         void loadSettings();
     }
 
-    if (area === 'local' && 'packs' in changes) {
+    if (area === 'local' && Object.hasOwn(changes, PACKS_KEY)) {
         void loadPacks();
     }
 });

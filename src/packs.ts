@@ -10,11 +10,11 @@ One stored problem: its own Markdown, and the file it came from.
 */
 type StoredPack = {id: string; markdown: string; source?: string};
 
-const KEY = 'packs';
+export const PACKS_KEY = 'packs';
 
 async function stored(): Promise<StoredPack[]> {
-    const got = await chrome.storage.local.get(KEY);
-    const list = got[KEY] as StoredPack[] | undefined;
+    const got = await chrome.storage.local.get(PACKS_KEY);
+    const list = got[PACKS_KEY] as StoredPack[] | undefined;
     return Array.isArray(list) ? list : [];
 }
 
@@ -56,11 +56,11 @@ export async function addPacks(markdown: string, source?: string): Promise<Pack[
         added.push({pack: name === undefined ? pack : {...pack, source: name}, entry: {id: pack.id, markdown: text, ...(name !== undefined && {source: name})}});
     }
 
-    await chrome.storage.local.set({[KEY]: [...await stored(), ...added.map(a => a.entry)]});
+    await chrome.storage.local.set({[PACKS_KEY]: [...await stored(), ...added.map(a => a.entry)]});
     return added.map(a => a.pack);
 }
 
 export async function removePack(id: string): Promise<void> {
     const list = await stored();
-    await chrome.storage.local.set({[KEY]: list.filter(p => p.id !== id)});
+    await chrome.storage.local.set({[PACKS_KEY]: list.filter(p => p.id !== id)});
 }

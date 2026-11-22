@@ -1,4 +1,4 @@
-import {getSettings} from '../settings.js';
+import {SETTINGS_KEY, getSettings} from '../settings.js';
 import {createHistoryPage, downloadText} from './page.js';
 import {createLock, INDEX_KEY, SESSION_PREFIX} from './storage.js';
 
@@ -25,7 +25,7 @@ if (typeof chrome !== 'undefined' && Boolean(chrome.storage?.local)) {
     });
     // Live while an interview is running: the worker's writes show up as they land.
     chrome.storage.onChanged.addListener((changes, area) => {
-        if (area === 'local' && Object.keys(changes).some(k => k === INDEX_KEY || k === 'settings' || k.startsWith(SESSION_PREFIX))) {
+        if (area === 'local' && Object.keys(changes).some(k => k === INDEX_KEY || k === SETTINGS_KEY || k.startsWith(SESSION_PREFIX))) {
             void page.refresh();
         }
     });

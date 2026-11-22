@@ -51,7 +51,7 @@ export const DEFAULT_SETTINGS: Settings = {
     scoreScale: DEFAULT_SCALE,
 };
 
-const KEY = 'settings';
+export const SETTINGS_KEY = 'settings';
 
 export function originOf(baseUrl: string): string {
     try {
@@ -83,9 +83,9 @@ export function activeApiKey(s: Pick<Settings, 'apiKeys' | 'baseUrl'>): string {
 }
 
 export async function getSettings(): Promise<Settings> {
-    const got = await chrome.storage.local.get(KEY);
+    const got = await chrome.storage.local.get(SETTINGS_KEY);
     // AutoIdleMs (the old 20 s idle wait) is gone: dropped here so it is not saved back.
-    const {apiKey: legacy, autoIdleMs: _idle, ...stored} = (got[KEY] as (Partial<Settings> & {apiKey?: string; autoIdleMs?: unknown}) | undefined) ?? {};
+    const {apiKey: legacy, autoIdleMs: _idle, ...stored} = (got[SETTINGS_KEY] as (Partial<Settings> & {apiKey?: string; autoIdleMs?: unknown}) | undefined) ?? {};
     const s: Settings = {...DEFAULT_SETTINGS, ...stored, apiKeys: {...stored.apiKeys}};
     if (!REASONING_EFFORTS.includes(s.reasoningEffort)) {
         s.reasoningEffort = DEFAULT_SETTINGS.reasoningEffort;
@@ -113,7 +113,7 @@ let saveQueue: Promise<void> = Promise.resolve();
 export async function saveSettings(p: Partial<Settings>): Promise<void> {
     const save = saveQueue.then(async () => {
         const current = await getSettings();
-        await chrome.storage.local.set({[KEY]: {...current, ...p}});
+        await chrome.storage.local.set({[SETTINGS_KEY]: {...current, ...p}});
     });
     // The queue keeps going after a failed save; the failure still reaches this save's caller.
     saveQueue = save.catch(() => undefined);

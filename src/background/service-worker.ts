@@ -1,12 +1,13 @@
 import {
     AUTO_SPACING_MS,
     DEFAULT_SETTINGS,
+    SETTINGS_KEY,
     activeApiKey,
     getSettings,
     type Settings,
 } from '../settings.js';
 import {reviewCode} from '../review/client.js';
-import {getPacks} from '../packs.js';
+import {PACKS_KEY, getPacks} from '../packs.js';
 import type {Pack} from '../shared/pack.js';
 import type {
     PanelToWorker,
@@ -725,17 +726,21 @@ if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
             return;
         }
 
-        void sync();
-        if ('packs' in changes) {
+        if (Object.hasOwn(changes, PACKS_KEY)) {
             void bg.onPacksChanged().catch(noop);
         }
 
-        if (!('settings' in changes)) {
+        if (!(Object.hasOwn(changes, SETTINGS_KEY))) {
             return;
         }
 
         // Auto-analyze and highlight toggles are saved by the options page; react here.
-        const {oldValue, newValue} = changes.settings;
+        const {oldValue, newValue} = changes[SETTINGS_KEY];
+        // Only a change to the custom origins affects which pads get the content scripts.
+        if (JSON.stringify((oldValue as Partial<Settings> | undefined)?.customOrigins) !== JSON.stringify((newValue as Partial<Settings> | undefined)?.customOrigins)) {
+            void sync();
+        }
+
         void bg.onSettingsChanged(oldValue as Partial<Settings> | undefined, newValue as Partial<Settings> | undefined).catch(noop);
     });
     chrome.permissions.onRemoved.addListener(() => {
