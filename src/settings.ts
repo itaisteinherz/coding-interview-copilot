@@ -11,7 +11,8 @@ export type Settings = {
     apiKeys: Record<string, string>;
     model: string;
     /**
-  Re-review as the candidate types, at most one start per AUTO_SPACING_MS per tab.
+  Re-review as the candidate types: once the code has been unchanged for AUTO_SETTLE_MS, at most one start per
+  AUTO_SPACING_MS per tab, and no later than AUTO_MAX_WAIT_MS after a change while the candidate keeps typing.
   */
     autoAnalyze: boolean;
     customOrigins: string[];
@@ -38,7 +39,18 @@ export const PROVIDER_PRESETS = {
     lmstudio: {label: 'LM Studio (local)', baseUrl: 'http://localhost:1234/v1', model: ''},
 } as const;
 
-export const AUTO_SPACING_MS = 5000;
+/**
+At most one review start (automatic or Analyze) per this long per tab.
+*/
+export const AUTO_SPACING_MS = 10_000;
+/**
+An automatic review waits until the code has been unchanged this long (the candidate paused).
+*/
+export const AUTO_SETTLE_MS = 4000;
+/**
+A change is reviewed no later than this, even if the candidate never pauses.
+*/
+export const AUTO_MAX_WAIT_MS = 30_000;
 
 export const DEFAULT_SETTINGS: Settings = {
     apiKeys: {},

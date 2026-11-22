@@ -1,4 +1,6 @@
 import {
+    AUTO_MAX_WAIT_MS,
+    AUTO_SETTLE_MS,
     AUTO_SPACING_MS,
     DEFAULT_SETTINGS,
     SETTINGS_KEY,
@@ -12,6 +14,7 @@ import type {Pack} from '../shared/pack.js';
 import type {
     PanelToWorker,
     RelayMessage,
+    Snapshot,
     WorkerToPanel,
     WorkerToTab,
 } from '../shared/types.js';
@@ -62,6 +65,8 @@ export function createBackground(deps: Deps) {
     const ports = new Map<number, Set<PortLike>>();
     const timers = new Map<number, unknown>(); // Pending auto-analyze start per tab
     const lastStart = new Map<number, number>(); // Last review start per tab (auto or manual), for the spacing
+    const lastChange = new Map<number, number>(); // When the tab's code last changed, for the pause
+    const pendingSince = new Map<number, number>(); // The first change not yet in a started review, for the cap
     const failedCode = new Map<number, string>(); // Code whose last review failed: not retried automatically
     let isAutoOn = false; // Settings.autoAnalyze as last read
     let packs: Pack[] = []; // The stored packs as last read; a tab's pack id resolves against these
@@ -222,8 +227,10 @@ export function createBackground(deps: Deps) {
     };
 
     /**
-  Throttle with a trailing edge: start now if the last start is AUTO_SPACING_MS old, else once it is; a running review
-  is never joined by a second one (its completion calls this again). The start always takes the latest snapshot.
+  Starts an automatic review when one is owed and due: the code has been unchanged for AUTO_SETTLE_MS (or a change
+  has waited AUTO_MAX_WAIT_MS), and AUTO_SPACING_MS have passed since the last start. Otherwise it schedules itself for
+  that moment; each change reschedules it. A running review is never joined by a second one (its completion calls
+  this again), and the start always takes the latest snapshot.
   */
     function considerAuto(tabId: number): void {
         if (!isAutoOwed(tabId)) {
@@ -231,11 +238,16 @@ export function createBackground(deps: Deps) {
             return;
         }
 
-        if (store.peek(tabId).isAnalyzing || timers.has(tabId)) {
+        if (store.peek(tabId).isAnalyzing) {
             return;
         }
 
-        const wait = (lastStart.get(tabId) ?? -Infinity) + AUTO_SPACING_MS - now();
+        const settledAt = Math.min(
+            (lastChange.get(tabId) ?? -Infinity) + AUTO_SETTLE_MS,
+            (pendingSince.get(tabId) ?? -Infinity) + AUTO_MAX_WAIT_MS,
+        );
+        const wait = Math.max((lastStart.get(tabId) ?? -Infinity) + AUTO_SPACING_MS, settledAt) - now();
+        cancelTimer(tabId);
         if (wait <= 0) {
             void analyze(tabId);
             return;
@@ -257,6 +269,7 @@ export function createBackground(deps: Deps) {
         }
 
         lastStart.set(tabId, now());
+        pendingSince.delete(tabId); // Changes from here on wait for the next start
         const packId = store.packId(tabId);
         let result;
         try {
@@ -302,6 +315,22 @@ export function createBackground(deps: Deps) {
         void deps.history?.review(tabId, result, begun.snapshot, begun.ctx.problem).catch(noop);
     }
 
+    /**
+  Times a code change for the auto-analyze pause and cap. A pad's first snapshot is no change: opening a pad
+  reviews it right away.
+  */
+    function noteChange(tabId: number, next: Snapshot): void {
+        const {snapshot: previous} = store.peek(tabId);
+        if (!previous || previous.code === next.code) {
+            return;
+        }
+
+        lastChange.set(tabId, now());
+        if (!pendingSince.has(tabId)) {
+            pendingSince.set(tabId, now());
+        }
+    }
+
     async function onRelayMessage(message: RelayMessage, tabId: number, padUrl?: string): Promise<void> {
         const gen = removals.get(tabId) ?? 0;
         await ensureLoaded(tabId);
@@ -322,7 +351,8 @@ export function createBackground(deps: Deps) {
             return;
         }
 
-        const previousPad = store.peek(tabId).padUrl;
+        const {padUrl: previousPad} = store.peek(tabId);
+        noteChange(tabId, message.snapshot);
         store.onSnapshot(tabId, message.snapshot, padUrl);
         const currentPad = store.peek(tabId).padUrl;
         if (currentPad !== null && currentPad !== previousPad) {
@@ -656,6 +686,8 @@ export function createBackground(deps: Deps) {
         loading.delete(tabId);
         cancelTimer(tabId);
         lastStart.delete(tabId);
+        lastChange.delete(tabId);
+        pendingSince.delete(tabId);
         failedCode.delete(tabId);
         ports.delete(tabId);
         hoverSeq.delete(tabId);

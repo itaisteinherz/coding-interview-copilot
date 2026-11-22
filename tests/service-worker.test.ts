@@ -545,6 +545,8 @@ describe('service worker', () => {
             await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1, PAD);
             p.send({kind: 'subscribe', tabId: 1}); // Arms the pad tab at once
             await flush();
+            p.send({kind: 'analyze'});
+            await flush();
             await bg.onRelayMessage({kind: 'snapshot', snapshot: {...snap(2), code: 'x = 2'}}, 1, PAD);
             await flush();
             for (const resolve of pending) {
@@ -765,7 +767,7 @@ describe('service worker', () => {
         });
     });
 
-    describe('auto-analyze (throttled: at most one start per 5 s per tab)', () => {
+    describe('auto-analyze (after a 4 s pause, at most one start per 10 s, a 30 s cap while typing)', () => {
         // Real timers of the worker (setTimeout/Date.now) run on vitest's fake clock; setImmediate stays real for flush().
         type Rc = (s: Snapshot) => Promise<Review | ReviewError>;
         const code = (versionId: number, text: string): Snapshot => ({
@@ -835,7 +837,7 @@ describe('service worker', () => {
             vi.useRealTimers();
         });
 
-        it('reproduces the report: typing with short pauses for a minute now gets reviews every 5 s, not none', async () => {
+        it('typing without a 4 s pause still gets a review once a change has waited 30 s', async () => {
             const {starts, edit, advance} = clock();
             for (let i = 1; i <= 20; i++) { // A snapshot every 3 s, as the bridge posts them while the candidate types
                 // eslint-disable-next-line no-await-in-loop -- each step happens at its own time, in order
@@ -844,18 +846,37 @@ describe('service worker', () => {
                 await advance(3000);
             }
 
-            expect(starts.length).toBeGreaterThanOrEqual(10);
-            expect(starts.at(-1)!.code).toBe('x = 20');
+            // The first snapshot at once; then the change at 3 s is reviewed at 3 + 30 s, with the code of that moment.
+            expect(starts).toEqual([{at: 0, code: 'x = 1'}, {at: 33_000, code: 'x = 11'}]);
         });
 
-        it('the first change starts a review right away (no idle wait)', async () => {
+        it('the first snapshot of a tab (a pad just opened) starts a review right away', async () => {
             const {starts, edit} = clock();
             await edit(1, 'a');
             await flush();
             expect(starts).toEqual([{at: 0, code: 'a'}]);
         });
 
-        it('a burst of changes starts at most once per 5 s, the trailing start using the latest code', async () => {
+        it('a change is reviewed once the code has been unchanged for 4 s, at most every 10 s', async () => {
+            const {starts, edit, advance} = clock();
+            await edit(1, 'a'); // Start at 0
+            await advance(1000);
+            await edit(2, 'b'); // Settled at 5 s, but no sooner than 10 s after the last start
+            await advance(8999);
+            expect(starts).toHaveLength(1);
+            await advance(1);
+            expect(starts.at(-1)).toEqual({at: 10_000, code: 'b'});
+            await advance(2000);
+            await edit(3, 'c'); // At 12 s
+            await advance(7000);
+            await edit(4, 'd'); // At 19 s: the pause now ends at 23 s
+            await advance(3999);
+            expect(starts).toHaveLength(2);
+            await advance(1);
+            expect(starts.at(-1)).toEqual({at: 23_000, code: 'd'});
+        });
+
+        it('a burst of changes is reviewed once, after it stops, with the final code', async () => {
             const {
                 starts, edit, advance, store,
             } = clock();
@@ -866,14 +887,12 @@ describe('service worker', () => {
                 await advance(1000);
             }
 
-            await advance(10_000);
-            expect(starts.map(s => s.at)).toEqual([0, 5000, 10_000, 15_000]);
-            // Each start takes the newest code at that moment; the last one is the final code.
-            expect(starts.map(s => s.code)).toEqual(['v0', 'v4', 'v9', 'v11']); // The v5 and v10 edits land just after the 5 s and 10 s starts
+            await advance(20_000);
+            expect(starts).toEqual([{at: 0, code: 'v0'}, {at: 15_000, code: 'v11'}]); // 11 s + the 4 s pause
             expect(store.state(1, []).stale).toBe(false);
         });
 
-        it('changes during an in-flight review start the next one when it finishes, never two at once', async () => {
+        it('changes during an in-flight review start the next one after it, never two at once', async () => {
             const {
                 starts, edit, advance, maxRunning,
             } = clock({}, slow(8000));
@@ -882,24 +901,13 @@ describe('service worker', () => {
             await edit(2, 'b');
             await advance(1000);
             await edit(3, 'c');
-            await advance(6000); // First finishes at 8 s (> 5 s after its start): next starts right away
-            expect(starts).toEqual([{at: 0, code: 'a'}, {at: 8000, code: 'c'}]);
-            await advance(20_000);
+            await advance(6000); // The first finishes at 8 s; the next waits for the 10 s spacing
+            expect(starts).toHaveLength(1);
+            await advance(2000);
+            expect(starts).toEqual([{at: 0, code: 'a'}, {at: 10_000, code: 'c'}]);
+            await advance(30_000);
             expect(starts).toHaveLength(2);
             expect(maxRunning()).toBe(1);
-        });
-
-        it('a short in-flight review still keeps the 5 s spacing for the follow-up', async () => {
-            const {starts, edit, advance} = clock({}, slow(2000));
-            await edit(1, 'a');
-            await advance(1000);
-            await edit(2, 'b');
-            await advance(1000); // Finishes at 2 s
-            expect(starts).toHaveLength(1);
-            await advance(2999);
-            expect(starts).toHaveLength(1);
-            await advance(1);
-            expect(starts).toEqual([{at: 0, code: 'a'}, {at: 5000, code: 'b'}]);
         });
 
         it('code identical to the reviewed (or in-flight) code is skipped', async () => {
@@ -938,18 +946,18 @@ describe('service worker', () => {
             } = clock();
             await edit(1, 'a'); // Auto start at 0
             await advance(3000);
-            await edit(2, 'b'); // Pending until 5 s
+            await edit(2, 'b'); // Pending until 10 s
             const p = fakePort();
             bg.onPanelConnect(p.port);
             p.send({kind: 'subscribe', tabId: 1});
             await flush();
-            p.send({kind: 'analyze'}); // Manual at 3 s reviews 'b' and cancels the pending start
+            p.send({kind: 'analyze'}); // Manual at 3 s reviews 'b' at once and cancels the pending start
             await advance(1000);
-            await edit(3, 'c'); // At 4 s: next auto start no earlier than 3 + 5 = 8 s
-            await advance(3999);
+            await edit(3, 'c'); // At 4 s: next auto start no earlier than 3 + 10 = 13 s
+            await advance(8999);
             expect(starts.map(s => s.at)).toEqual([0, 3000]);
             await advance(1);
-            expect(starts).toEqual([{at: 0, code: 'a'}, {at: 3000, code: 'b'}, {at: 8000, code: 'c'}]);
+            expect(starts).toEqual([{at: 0, code: 'a'}, {at: 3000, code: 'b'}, {at: 13_000, code: 'c'}]);
         });
 
         it('a failed auto review is not retried for the same code; the next change retries', async () => {
@@ -961,7 +969,7 @@ describe('service worker', () => {
             await advance(10_000);
             expect(starts).toHaveLength(1);
             await edit(3, 'b');
-            await advance(0);
+            await advance(4000); // After the pause
             expect(starts.map(s => s.code)).toEqual(['a', 'b']);
             await advance(60_000);
             expect(starts).toHaveLength(2);
@@ -976,7 +984,7 @@ describe('service worker', () => {
             await edit(1, 'b', 2);
             await change({autoAnalyze: true});
             expect(starts.map(s => s.code).sort()).toEqual(['a', 'b']);
-            await edit(2, 'a2', 1); // Pending until 5 s
+            await edit(2, 'a2', 1); // Pending until 10 s
             await change({autoAnalyze: false});
             expect(vi.getTimerCount()).toBe(0);
             await advance(30_000);
@@ -1020,7 +1028,7 @@ describe('service worker', () => {
             expect(starts.map(s => s.code)).toEqual(['a']);
             p.disconnect();
             await edit(2, 'b');
-            await advance(5000);
+            await advance(10_000);
             expect(starts.map(s => s.code)).toEqual(['a', 'b']);
         });
 
@@ -1095,10 +1103,10 @@ describe('service worker', () => {
             await edit(1, 'a');
             await flush();
             expect(p.sent.at(-1)!.state).toMatchObject({stale: false, autoUpdating: false});
-            await edit(2, 'b'); // Pending until 5 s
+            await edit(2, 'b'); // Pending until 10 s
             expect(p.sent.at(-1)!.state).toMatchObject({status: 'ready', stale: true, autoUpdating: true});
             isFailing = true;
-            await advance(5000);
+            await advance(10_000);
             expect(p.sent.at(-1)!.state).toMatchObject({status: 'error', stale: true, autoUpdating: false}); // Backed off
             await change({autoAnalyze: false});
             await edit(3, 'c');
