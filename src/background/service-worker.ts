@@ -119,8 +119,12 @@ export function createBackground(deps: Deps) {
     /**
   Auto-analyze owes this tab a review: its code changed since the review (or has none), is not empty and did not just fail.
   */
+    /**
+  Auto-analyze spends requests only on a tab a side panel shows: closing the panel or switching tabs pauses it,
+  and coming back reviews the latest code. Window focus does not matter (the pad may sit on another screen).
+  */
     function isAutoOwed(tabId: number): boolean {
-        if (!isAutoOn || !store.isArmed(tabId)) {
+        if (!isAutoOn || !store.isArmed(tabId) || (ports.get(tabId)?.size ?? 0) === 0) {
             return false;
         }
 
@@ -456,6 +460,7 @@ export function createBackground(deps: Deps) {
     async function subscribePanel(port: PortLike, previous: number | null, id: number): Promise<void> {
         if (previous !== null) {
             ports.get(previous)?.delete(port);
+            considerAuto(previous); // No panel shows it any more: its pending review is cancelled
         }
 
         const gen = removals.get(id) ?? 0;
@@ -505,10 +510,9 @@ export function createBackground(deps: Deps) {
             if (snapshot) {
                 void deps.history?.snapshot(id, snapshot, {padUrl: pad ?? undefined, problem}).catch(noop);
             }
-
-            considerAuto(id);
         }
 
+        considerAuto(id); // The panel shows this tab now: review what auto-analyze owes it
         port.postMessage({kind: 'state', state: panelState(id)});
         await sendHighlights(id);
     }
@@ -675,6 +679,7 @@ export function createBackground(deps: Deps) {
         port.onDisconnect.addListener(() => {
             if (tabId !== null) {
                 ports.get(tabId)?.delete(port);
+                considerAuto(tabId); // Panel closed: pause the tab's reviews
             }
 
             clearHover(); // Panel closed or reloaded: no row is hovered any more
