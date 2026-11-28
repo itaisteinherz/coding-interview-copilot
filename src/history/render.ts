@@ -1,4 +1,5 @@
 // All candidate code and model text goes into the DOM as text nodes (textContent), never as HTML.
+import {kindOf} from '../shared/highlights.js';
 import {
     SUMMARY_LABELS,
     type Issue,
@@ -143,7 +144,7 @@ function issueLines(line: number | null, endLine: number | null): string {
 const issueItem = (i: Issue) => element(
     'li',
     undefined,
-    element('span', `sev ${i.severity}`, i.severity),
+    element('span', `sev ${kindOf(i)}`, i.severity),
     element('span', 'muted', ` ${issueLines(i.line, i.endLine)} · ${i.category} `),
     i.message,
 );
@@ -157,9 +158,18 @@ function questionItem(q: Question): HTMLElement {
     return li;
 }
 
-function summaryList(summary: ReviewSummary): HTMLElement {
+function summaryList(summary: ReviewSummary | string | undefined): HTMLElement {
+    // Sessions saved before v0.6.0 stored a single free-text summary string.
+    if (typeof summary === 'string') {
+        return element('p', undefined, summary);
+    }
+
+    if (summary === undefined || summary === null) {
+        return element('p', undefined, '');
+    }
+
     const items = SUMMARY_LABELS.map(([key, label]) => {
-        const text = summary[key];
+        const text = typeof summary[key] === 'string' ? summary[key] : '';
         const name = element('b', undefined, `${label}: `);
         return element('li', undefined, name, text);
     });

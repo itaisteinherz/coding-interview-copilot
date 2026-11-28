@@ -134,10 +134,15 @@ export function SetupTab({
     state, settings, packs, onProblem, onPack, onOpenHistory, onOpenOptions,
 }: SetupTabProps) {
     const problem = useRef<HTMLTextAreaElement>(null);
-    // The worker's text replaces the field's only while the user is not typing in it.
+    const lastPadUrl = useRef(state.padUrl);
+    // The worker's text replaces the field's unless the user is actively typing in this pad's field.
+    // Checking hasFocus() ensures switching browser tabs (which keeps document.activeElement) still syncs.
     useLayoutEffect(() => {
         const field = problem.current!;
-        if (field.ownerDocument.activeElement !== field && field.value !== state.problem) {
+        const hasPadChanged = lastPadUrl.current !== state.padUrl;
+        lastPadUrl.current = state.padUrl;
+        const isEditing = field.ownerDocument.activeElement === field && field.ownerDocument.hasFocus();
+        if ((hasPadChanged || !isEditing) && field.value !== state.problem) {
             field.value = state.problem;
         }
     });

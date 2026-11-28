@@ -29,8 +29,29 @@ The longest pack file may be.
 */
 export const MAX_FILE_CHARS = 500_000;
 
-const FENCE = /^\s*(?:```|~~~)/u;
+const FENCE = /^\s*(?<fence>`{3,}|~{3,})/u;
 const LIST_ITEM = /^\s*(?:[*+-]|\d+[).])\s(?<text>.*)$/u;
+
+type OpenFence = {char: string; length: number} | null;
+
+/**
+Updates CommonMark fenced-code state: a fence closes only on a line with the same fence character,
+at least as many characters, and no info string.
+*/
+function nextFence(open: OpenFence, line: string): OpenFence {
+    const match = FENCE.exec(line);
+    if (!match?.groups) {
+        return open;
+    }
+
+    const {fence} = match.groups;
+    const rest = line.slice(match[0].length);
+    if (open === null) {
+        return fence.startsWith('`') && rest.includes('`') ? null : {char: fence[0], length: fence.length};
+    }
+
+    return fence.startsWith(open.char) && fence.length >= open.length && rest.trim() === '' ? null : open;
+}
 
 /**
 List items in order; an indented line that is not an item continues the one before it.
@@ -49,7 +70,7 @@ function listItems(lines: string[]): string[] {
     return items.filter(Boolean);
 }
 
-const TITLE = /^# \S/u;
+const TITLE = /^# +\S/u;
 
 /**
 A pack file's problems, as Markdown: each starts at a `# Title` line outside a code fence and runs to the next.
@@ -57,12 +78,12 @@ Text before the first title is dropped; a file with no title comes back whole, s
 */
 export function splitProblems(markdown: string): string[] {
     const problems: string[][] = [];
-    let isInFence = false;
+    let openFence: OpenFence = null;
     for (const line of markdown.split(/\r?\n/u)) {
-        if (!isInFence && TITLE.test(line)) {
+        if (openFence === null && TITLE.test(line)) {
             problems.push([]);
-        } else if (FENCE.test(line)) {
-            isInFence = !isInFence;
+        } else {
+            openFence = nextFence(openFence, line);
         }
 
         problems.at(-1)?.push(line);
@@ -83,25 +104,22 @@ export function parsePack(markdown: string, id: string): Pack | {error: string} 
     let title: string | undefined;
     const sections = new Map<string, string[]>();
     let current: string[] | undefined;
-    let isInFence = false;
+    let openFence: OpenFence = null;
     for (const line of markdown.split(/\r?\n/u)) {
-        if (!isInFence && line.startsWith('## ')) {
+        if (openFence === null && line.startsWith('## ')) {
             const name = line.slice(3).trim().toLowerCase();
             current = sections.get(name) ?? [];
             sections.set(name, current);
             continue;
         }
 
-        if (title === undefined && !isInFence && line.startsWith('# ')) {
+        if (title === undefined && openFence === null && line.startsWith('# ')) {
             const heading = line.slice(2).trim();
             title = heading === '' ? undefined : heading; // An empty `# ` line is not the title
             continue;
         }
 
-        if (FENCE.test(line)) {
-            isInFence = !isInFence;
-        }
-
+        openFence = nextFence(openFence, line);
         current?.push(line);
     }
 

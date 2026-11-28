@@ -9,6 +9,7 @@ import {
     BUILTIN_MATCHES,
     injectIntoOpenTabs,
     isBuiltinPattern,
+    isPadUrl,
     openPadTabIds,
     syncContentScripts,
     toMatchPattern,
@@ -46,16 +47,48 @@ describe('syncContentScripts', () => {
         const [scripts] = c.scripting.registerContentScripts.mock.calls[0] as unknown as [any[]];
         expect(scripts).toEqual([
             {
-                id: 'bridge-https___pad_acme_dev__', matches: ['https://pad.acme.dev/*'], js: ['src/page/bridge.js'], world: 'MAIN', runAt: 'document_idle',
+                id: 'bridge-https_3a_2f_2fpad_2eacme_2edev_2f_2a', matches: ['https://pad.acme.dev/*'], js: ['src/page/bridge.js'], world: 'MAIN', runAt: 'document_idle',
             },
             {
-                id: 'relay-https___pad_acme_dev__', matches: ['https://pad.acme.dev/*'], js: ['src/content/relay.js'], runAt: 'document_idle',
+                id: 'relay-https_3a_2f_2fpad_2eacme_2edev_2f_2a', matches: ['https://pad.acme.dev/*'], js: ['src/content/relay.js'], runAt: 'document_idle',
             },
         ]);
         expect(c.scripting.unregisterContentScripts).not.toHaveBeenCalled();
     });
+    it('gives distinct ids to origins differing only in punctuation (e.g. a-b.dev vs a.b.dev)', async () => {
+        const c = fake([]);
+        await syncContentScripts(['https://a-b.dev/', 'https://a.b.dev/'], c);
+        const [scripts] = c.scripting.registerContentScripts.mock.calls[0] as unknown as [any[]];
+        expect(scripts).toHaveLength(4);
+        expect(new Set(scripts.map(s => s.id)).size).toBe(4);
+    });
+    it('serializes concurrent syncContentScripts calls so they do not register duplicate ids', async () => {
+        const registered = new Set<string>();
+        const c = {
+            scripting: {
+                getRegisteredContentScripts: vi.fn(async () => [...registered].map(id => ({id}))),
+                registerContentScripts: vi.fn(async (list: Array<{id: string}>) => {
+                    for (const item of list) {
+                        if (registered.has(item.id)) {
+                            throw new Error(`Duplicate script ID: ${item.id}`);
+                        }
+
+                        registered.add(item.id);
+                    }
+                }),
+                unregisterContentScripts: vi.fn(async ({ids}: {ids: string[]}) => {
+                    for (const id of ids) {
+                        registered.delete(id);
+                    }
+                }),
+            },
+            permissions: {contains: vi.fn(async () => true)},
+        };
+        await Promise.all([syncContentScripts(['https://pad.acme.dev/'], c), syncContentScripts(['https://pad.acme.dev/'], c)]);
+        expect(c.scripting.registerContentScripts).toHaveBeenCalledTimes(1);
+    });
     it('unregisters stale ids and leaves unrelated and current ones alone', async () => {
-        const c = fake(['bridge-https___a_dev__', 'relay-https___a_dev__', 'bridge-https___old_dev__', 'relay-https___old_dev__', 'other']);
+        const c = fake(['bridge-https_3a_2f_2fa_2edev_2f_2a', 'relay-https_3a_2f_2fa_2edev_2f_2a', 'bridge-https___old_dev__', 'relay-https___old_dev__', 'other']);
         await syncContentScripts(['https://a.dev'], c);
         expect(c.scripting.unregisterContentScripts).toHaveBeenCalledWith({ids: ['bridge-https___old_dev__', 'relay-https___old_dev__']});
         expect(c.scripting.registerContentScripts).not.toHaveBeenCalled();
@@ -91,9 +124,13 @@ describe('BUILTIN_MATCHES', () => {
         const all = new Set(m.content_scripts.flatMap((c: any) => c.matches));
         expect([...all]).toEqual([...BUILTIN_MATCHES]);
     });
-    it('isBuiltinPattern', () => {
+    it('isBuiltinPattern and isPadUrl', () => {
         expect(isBuiltinPattern('https://rustpad.io/*')).toBe(true);
         expect(isBuiltinPattern('https://pad.acme.dev/*')).toBe(false);
+        expect(isPadUrl('https://rustpad.io/#abc', [])).toBe(true);
+        expect(isPadUrl('https://pad.acme.dev/room', ['https://pad.acme.dev/*'])).toBe(true);
+        expect(isPadUrl('https://google.com/', ['https://pad.acme.dev/*'])).toBe(false);
+        expect(isPadUrl('chrome://settings', ['https://pad.acme.dev/*'])).toBe(false);
     });
 });
 

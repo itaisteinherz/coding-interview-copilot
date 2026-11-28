@@ -1,3 +1,5 @@
+import {noop} from '../shared/noop.js';
+
 // Other pad sites: user-added origins get the same bridge/relay content scripts
 // that the manifest declares for rustpad.io, registered dynamically.
 
@@ -21,6 +23,14 @@ export function toMatchPattern(input: string): string | null {
     return (u.protocol !== 'https:' && u.protocol !== 'http:') || u.hostname === '' || u.hostname.includes('*') ? null : `${u.protocol}//${u.host}/*`;
 }
 
+/**
+True when `url` is on a built-in pad site or one of the configured custom origins.
+*/
+export function isPadUrl(url: string, customOrigins: string[]): boolean {
+    const pattern = toMatchPattern(url);
+    return pattern !== null && (isBuiltinPattern(pattern) || customOrigins.some(o => toMatchPattern(o) === pattern));
+}
+
 type ScriptingLike = {
     getRegisteredContentScripts(): Promise<Array<{id: string}>>;
     registerContentScripts(s: unknown[]): Promise<void>;
@@ -32,7 +42,7 @@ export type ChromeLike = {
 };
 
 // eslint-disable-next-line require-unicode-regexp -- with `v`, astral chars become one `_` (not two) and `/i` folds U+212A into `k`
-const idFor = (prefix: string, pattern: string) => `${prefix}-${pattern.replaceAll(/[^0-9a-z]/gi, '_')}`;
+const idFor = (prefix: string, pattern: string) => `${prefix}-${pattern.replaceAll(/[^0-9a-z]/gi, c => `_${(c.codePointAt(0) ?? 0).toString(16)}`)}`;
 
 async function grantedPatterns(origins: string[], c: Pick<ChromeLike, 'permissions'>): Promise<Set<string>> {
     const patterns = new Set<string>();
@@ -80,31 +90,38 @@ export async function injectIntoOpenTabs(origins: string[], c: InjectorLike): Pr
     }
 }
 
+// Serializes concurrent syncs (install, settings change, permission removal) so they never register duplicate ids.
+let syncQueue: Promise<void> = Promise.resolve();
+
 /**
 Makes the registered content scripts match exactly the granted custom origins.
 */
 export async function syncContentScripts(origins: string[], c: ChromeLike): Promise<void> {
-    const patterns = await grantedPatterns(origins, c);
-    const wanted = new Map<string, unknown>();
-    for (const p of patterns) {
-        wanted.set(idFor('bridge', p), {
-            id: idFor('bridge', p), matches: [p], js: ['src/page/bridge.js'], world: 'MAIN', runAt: 'document_idle',
-        });
-        wanted.set(idFor('relay', p), {
-            id: idFor('relay', p), matches: [p], js: ['src/content/relay.js'], runAt: 'document_idle',
-        });
-    }
+    const run = syncQueue.then(async () => {
+        const patterns = await grantedPatterns(origins, c);
+        const wanted = new Map<string, unknown>();
+        for (const p of patterns) {
+            wanted.set(idFor('bridge', p), {
+                id: idFor('bridge', p), matches: [p], js: ['src/page/bridge.js'], world: 'MAIN', runAt: 'document_idle',
+            });
+            wanted.set(idFor('relay', p), {
+                id: idFor('relay', p), matches: [p], js: ['src/content/relay.js'], runAt: 'document_idle',
+            });
+        }
 
-    const registered = await c.scripting.getRegisteredContentScripts();
-    const existing = registered.map(s => s.id);
-    // Only touch our own ids; never unregister anything we did not register.
-    const stale = existing.filter(id => /^(?:bridge|relay)-/u.test(id) && !wanted.has(id));
-    if (stale.length > 0) {
-        await c.scripting.unregisterContentScripts({ids: stale});
-    }
+        const registered = await c.scripting.getRegisteredContentScripts();
+        const existing = registered.map(s => s.id);
+        // Only touch our own ids; never unregister anything we did not register.
+        const stale = existing.filter(id => /^(?:bridge|relay)-/u.test(id) && !wanted.has(id));
+        if (stale.length > 0) {
+            await c.scripting.unregisterContentScripts({ids: stale});
+        }
 
-    const fresh = [...wanted].filter(([id]) => !existing.includes(id)).map(([, v]) => v);
-    if (fresh.length > 0) {
-        await c.scripting.registerContentScripts(fresh);
-    }
+        const fresh = [...wanted].filter(([id]) => !existing.includes(id)).map(([, v]) => v);
+        if (fresh.length > 0) {
+            await c.scripting.registerContentScripts(fresh);
+        }
+    });
+    syncQueue = run.catch(noop);
+    return run;
 }

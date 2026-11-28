@@ -37,7 +37,7 @@ const FALLBACK_MODELS = new Set(['claude-opus-5-5', 'claude-sonnet-5-5', 'claude
 
 export const REVIEW_OUTPUT_FORMAT = {type: 'json_schema', schema: REVIEW_JSON_SCHEMA} as const;
 
-type Call = {method: 'GET' | 'POST'; body?: string; beta?: string};
+type Call = {method: 'GET' | 'POST'; body?: string; beta?: string; signal?: AbortSignal};
 
 /**
 One Claude API request (with http.ts's retries). Only the origin of the base URL: one saved as
@@ -55,6 +55,7 @@ async function request(connection: Connection, path: string, call: Call, transpo
             'x-api-key': connection.apiKey,
             ...(call.beta !== undefined && {'anthropic-beta': call.beta}),
         },
+        signal: call.signal,
     }, transport);
 }
 
@@ -124,7 +125,7 @@ function apply(message: ClaudeMessage, event: StreamEvent): void {
         }
 
         case 'content_block_delta': {
-            appendDelta(message.content.at(event.index), event.delta);
+            appendDelta(message.content[event.index], event.delta);
             return;
         }
 
@@ -156,7 +157,7 @@ export async function readMessageStream(body: ReadableStream<Uint8Array> | null,
 
         onEvent?.(event);
         if (event.type === 'message_start') {
-            message = {...event.message, content: []};
+            message = {...event.message, content: [], usage: {...event.message.usage}};
         } else if (message && event.type === 'message_stop') {
             return message;
         } else if (message) {
@@ -239,6 +240,7 @@ export async function reviewWithClaude(
             method: 'POST',
             body: JSON.stringify(reviewRequestBody(s, ctx, options)),
             beta: FALLBACK_MODELS.has(options.model) ? FALLBACK_BETA : undefined,
+            signal: options.signal,
         }, transport);
         message = await readMessageStream(response.body, event => {
             const phase = phaseOf(event);

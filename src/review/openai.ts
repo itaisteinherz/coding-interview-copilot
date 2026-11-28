@@ -62,12 +62,15 @@ A local server takes no key, but the Authorization header still needs a value.
 */
 const LOCAL_KEY = 'local';
 
-async function call(c: Connection, path: string, body: string | undefined, transport: Transport): Promise<Response> {
+async function call(c: Connection, path: string, body: string | undefined, transport: Transport, signal?: AbortSignal): Promise<Response> {
+    // eslint-disable-next-line regexp/no-super-linear-move -- single base URL string
+    const base = c.baseUrl.trim().replace(/\/+$/u, '');
     return send({
-        url: `${c.baseUrl.endsWith('/') ? c.baseUrl.slice(0, -1) : c.baseUrl}${path}`,
+        url: `${base}${path}`,
         method: body === undefined ? 'GET' : 'POST',
         body,
         headers: {authorization: `Bearer ${c.apiKey.trim() === '' ? LOCAL_KEY : c.apiKey}`},
+        signal,
     }, transport);
 }
 
@@ -259,7 +262,7 @@ export async function reviewWithOpenAi(
 ): Promise<Review | ReviewError> {
     const hasBreakpoints = caps.breakpoints(options.model);
     const attempt = async (isCached = hasBreakpoints && !rejectsBreakpoints.has(modelKey(options))) => {
-        const response = await call(options, '/responses', reviewBody(s, ctx, options, caps, isCached), transport);
+        const response = await call(options, '/responses', reviewBody(s, ctx, options, caps, isCached), transport, options.signal);
         return readResponse(response.body, options.onPhase);
     };
 
@@ -310,8 +313,10 @@ export async function checkKeyWithOpenAi(options: Connection & {model: string}, 
         await response.body?.cancel().catch(noop);
         return null;
     } catch (error) {
-        // A bad key or a connection failure won't be fixed by listing; anything else might be a missing endpoint.
-        if (error instanceof ConnectionError || (error instanceof ApiError && error.status === 401)) {
+        // Only fall back to listing models when the per-model endpoint is missing or unsupported;
+        // auth, forbidden, rate-limit, server, and connection errors should surface directly.
+        const isMissingEndpoint = error instanceof ApiError && [400, 404, 405, 501].includes(error.status ?? -1);
+        if (!isMissingEndpoint) {
             return mapApiError(error);
         }
     }

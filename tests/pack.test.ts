@@ -116,6 +116,15 @@ describe('splitProblems', () => {
     it('splits the example pack into one problem', () => {
         expect(splitProblems(example)).toEqual([example]);
     });
+
+    it('matches multi-space titles and tracks fence delimiters without closing early', () => {
+        const file = '#  First\n## Problem\nP1\n```md\n~~~\n# inside fence\n~~~\n```\n#  Second\n## Problem\nP2';
+        const parts = splitProblems(file);
+        expect(parts).toHaveLength(2);
+        expect(parsed(parts[0]).title).toBe('First');
+        expect(parsed(parts[0]).problem).toContain('# inside fence');
+        expect(parsed(parts[1]).title).toBe('Second');
+    });
 });
 
 describe('packGroups', () => {

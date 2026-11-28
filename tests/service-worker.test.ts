@@ -117,7 +117,7 @@ describe('service worker', () => {
         p.send({kind: 'analyze'});
         await flush();
         expect(rc).toHaveBeenCalledWith(snap(3), {problem: 'prob', previousQuestions: [], pack: null}, {
-            apiKey: 'k', model: 'm1', baseUrl: 'https://api.together.ai/v1', reasoningEffort: 'low', scale: {min: 0, max: 100}, cacheKey: 'cic-tab-7', onPhase: expect.any(Function),
+            apiKey: 'k', model: 'm1', baseUrl: 'https://api.together.ai/v1', reasoningEffort: 'low', scale: {min: 0, max: 100}, cacheKey: 'cic-tab-7', signal: expect.any(AbortSignal), onPhase: expect.any(Function),
         });
         const states = p.sent.map(m => m.state.status);
         expect(states).toContain('analyzing');

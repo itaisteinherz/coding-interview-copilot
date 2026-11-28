@@ -173,5 +173,5 @@ Manual checks:
   panel picks up its code and Analyze works (highlights too).
 - Opt-in per tab: open a pad in a second tab without opening the panel on it, type in it and confirm it is not reviewed
   (auto-analyze on) and nothing appears in History. Open the panel on that tab: its current code is recorded and
-  reviewed, and later edits keep being reviewed after the panel is closed. Switching the open panel to a non-pad tab
+  reviewed, History keeps recording after the panel is closed, and auto-analyze pauses until the panel shows that tab again. Switching the open panel to a non-pad tab
   (mail, docs) must not review or record that tab.

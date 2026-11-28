@@ -14,6 +14,7 @@ import {
     isLocal,
     originOf,
     saveSettings,
+    updateSettings,
     REASONING_EFFORTS,
     type ReasoningEffort,
 } from '../settings.js';
@@ -136,16 +137,17 @@ async function refreshModels(saved = currentModel()): Promise<void> {
 }
 
 async function saveKeyFor(baseUrl: string, key: string): Promise<void> {
-    const s = await getSettings();
-    const apiKeys = {...s.apiKeys};
-    if (key === '') {
-    // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- apiKeys is a plain origin-keyed record
-        delete apiKeys[originOf(baseUrl)];
-    } else {
-        apiKeys[originOf(baseUrl)] = key;
-    }
+    await updateSettings(s => {
+        const apiKeys = {...s.apiKeys};
+        if (key === '') {
+            // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- apiKeys is a plain origin-keyed record
+            delete apiKeys[originOf(baseUrl)];
+        } else {
+            apiKeys[originOf(baseUrl)] = key;
+        }
 
-    await saveSettings({apiKeys});
+        return {apiKeys};
+    });
 }
 
 /**
@@ -165,24 +167,42 @@ function syncKeyFieldTo(baseUrl: string): void {
 
 /**
 Local servers are not in the manifest's host permissions, so the browser asks for each one.
-Called first in the user's gesture, which the permission prompt needs.
+Called first in the user's gesture, which the permission prompt needs. Returns true when access is granted
+(or no permission is needed); on refusal or a non-gesture event (such as blur), offers an explicit button.
 */
-async function requestLocalAccess(url: string): Promise<void> {
+// eslint-disable-next-line unicorn/consistent-boolean-name -- an action that reports whether access was granted, not a predicate
+async function requestLocalAccess(url: string): Promise<boolean> {
     const pattern = localPermissionPattern(url);
     if (pattern === null) {
-        return;
+        return true;
     }
 
     let isGranted = false;
     try {
         isGranted = await chrome.permissions.request({origins: [pattern]});
     } catch {
-        // No user gesture or a bad pattern: reported below like a refusal.
+        // No user gesture or a bad pattern: reported below with a clickable button.
     }
 
-    if (!isGranted) {
-        setMessage('baseUrlMsg', `Allow access to ${pattern} so the extension can reach the local app.`, 'error');
+    if (isGranted) {
+        setMessage('baseUrlMsg', '');
+        return true;
     }
+
+    const message = $('baseUrlMsg');
+    message.className = 'msg error';
+    const allow = document.createElement('button');
+    allow.type = 'button';
+    allow.textContent = 'Allow access';
+    allow.addEventListener('click', () => {
+        void requestLocalAccess(url).then(async ok => {
+            if (ok) {
+                await refreshModels();
+            }
+        });
+    });
+    message.replaceChildren(`Allow access to ${pattern} so the extension can reach the local app. `, allow);
+    return false;
 }
 
 // eslint-disable-next-line unicorn/consistent-boolean-name -- an action that reports whether it saved, not a predicate
@@ -194,7 +214,7 @@ async function saveBaseUrl(): Promise<boolean> {
     }
 
     setMessage('baseUrlMsg', '');
-    void requestLocalAccess(url);
+    const access = requestLocalAccess(url);
     await trackBaseUrlChange(applyBaseUrl(url));
     // A typed URL that matches a preset switches to that provider; Custom stays editable until then.
     if (presetFor(url) !== 'custom') {
@@ -202,7 +222,10 @@ async function saveBaseUrl(): Promise<boolean> {
         syncBaseUrlField($<HTMLInputElement>('baseUrl'), presetFor(url));
     }
 
-    void refreshModels();
+    if (await access) {
+        void refreshModels();
+    }
+
     return true;
 }
 
@@ -241,8 +264,7 @@ async function renderOrigins(): Promise<void> {
 }
 
 async function removeOrigin(origin: string): Promise<void> {
-    const s = await getSettings();
-    await saveSettings({customOrigins: s.customOrigins.filter(o => o !== origin)});
+    await updateSettings(s => ({customOrigins: s.customOrigins.filter(o => o !== origin)}));
     if (isBuiltinPattern(origin)) {
         return renderOrigins();
     } // Required host permission: never remove
@@ -274,10 +296,7 @@ async function addOrigin(): Promise<void> {
         return;
     }
 
-    const s = await getSettings();
-    if (!s.customOrigins.includes(pattern)) {
-        await saveSettings({customOrigins: [...s.customOrigins, pattern]});
-    }
+    await updateSettings(s => (s.customOrigins.includes(pattern) ? {} : {customOrigins: [...s.customOrigins, pattern]}));
 
     $<HTMLInputElement>('originInput').value = '';
     setMessage('originMsg', `Added ${pattern}.`, 'ok');
@@ -413,8 +432,12 @@ async function init(): Promise<void> {
         const p = PROVIDER_PRESETS[k as PresetKey];
         $<HTMLInputElement>('baseUrl').value = p.baseUrl;
         setMessage('baseUrlMsg', '');
-        void requestLocalAccess(p.baseUrl);
-        void trackBaseUrlChange(applyBaseUrl(p.baseUrl, p.model)).then(async () => refreshModels(p.model));
+        const access = requestLocalAccess(p.baseUrl);
+        void trackBaseUrlChange(applyBaseUrl(p.baseUrl, p.model)).then(async () => {
+            if (await access) {
+                await refreshModels(p.model);
+            }
+        });
     });
     $('test').addEventListener('click', () => {
         void testKey();

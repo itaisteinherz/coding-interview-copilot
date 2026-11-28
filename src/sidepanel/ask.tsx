@@ -36,7 +36,7 @@ function QuestionCard({q, isAsked, isNew, jump, onAsk}: CardProps) {
             </label>
             {lines.length > 0 && (
                 <div class='refs'>
-                    {lines.map(line => <LineChip line={line} jump={jump}/>)}
+                    {lines.map(line => <LineChip key={line} line={line} jump={jump}/>)}
                 </div>
             )}
         </li>
@@ -57,7 +57,7 @@ function PackSection({pack}: {pack: Pack}) {
         <section class='pack'>
             <h2 class='section-title'>From the question pack <span class='from'>{pack.title}</span></h2>
             {pack.hints.map((hint, index) => (
-                <details class='pack-hint'>
+                <details key={index} class='pack-hint'>
                     <summary>{`Hint ${index + 1}`}</summary>
                     <RichText as='p' text={hint}/>
                 </details>
@@ -66,7 +66,7 @@ function PackSection({pack}: {pack: Pack}) {
                 <>
                     <h3 id='pack-questions-title' class='section-title pack-caption'>Questions</h3>
                     <ul class='pack-questions' aria-labelledby='pack-questions-title'>
-                        {pack.questions.map(q => <li><RichText text={q}/></li>)}
+                        {pack.questions.map((q, index) => <li key={index}><RichText text={q}/></li>)}
                     </ul>
                 </>
             )}
@@ -101,7 +101,9 @@ function ReviewQuestions({state, jump, onAsk}: AskTabProps) {
         return <p class='empty-state muted'>{`Review #${n} has no questions to ask.`}</p>;
     }
 
-    const cards = review.questions.map((q, index) => ({q, isNew: state.changes?.newQuestions[index] === true, isAsked: state.asked.includes(q.question)}));
+    const cards = review.questions.map((q, index) => ({
+        q, index, isNew: state.changes?.newQuestions[index] === true, isAsked: state.asked.includes(q.question),
+    }));
     // Not asked yet first, in the review's order; asked ones drop to the bottom.
     const ordered = [...cards].sort((x, y) => Number(x.isAsked) - Number(y.isAsked));
     return (
@@ -111,7 +113,7 @@ function ReviewQuestions({state, jump, onAsk}: AskTabProps) {
                 <span class='asked-count'><b>{String(cards.filter(card => card.isAsked).length)}</b>{` of ${cards.length} asked`}</span>
             </div>
             <ol class='qlist'>
-                {ordered.map(card => <QuestionCard key={card.q.question} {...card} jump={jump} onAsk={onAsk}/>)}
+                {ordered.map(({index, ...card}) => <QuestionCard key={`${card.q.question}\0${index}`} {...card} jump={jump} onAsk={onAsk}/>)}
             </ol>
             <p class='hint'>
                 Tick a card once you have asked it; it drops to the bottom.

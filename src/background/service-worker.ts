@@ -24,7 +24,12 @@ import {noop} from '../shared/noop.js';
 import {issueItems} from '../shared/highlights.js';
 import {HISTORY_KEY_PREFIX} from '../history/storage.js';
 import {TabStore, isReviewOf, type PersistedTab} from './store.js';
-import {injectIntoOpenTabs, openPadTabIds, syncContentScripts} from './origins.js';
+import {
+    injectIntoOpenTabs,
+    isPadUrl,
+    openPadTabIds,
+    syncContentScripts,
+} from './origins.js';
 import {createHistoryRecorder, type HistoryRecorder} from './history.js';
 
 export type PortLike = {
@@ -70,8 +75,22 @@ export function createBackground(deps: Deps) {
     const lastChange = new Map<number, number>(); // When the tab's code last changed, for the pause
     const pendingSince = new Map<number, number>(); // The first change not yet in a started review, for the cap
     const failedCode = new Map<number, string>(); // Code whose last review failed: not retried automatically
+    const aborts = new Map<number, Set<AbortController>>(); // In-flight review requests per tab, aborted on close/reset
+    const needsNewSession = new Set<number>(); // New question picked while the pad was empty: start History session on next code
     let isAutoOn = false; // Settings.autoAnalyze as last read
     let packs: Pack[] = []; // The stored packs as last read; a tab's pack id resolves against these
+
+    const abortInFlight = (tabId: number) => {
+        const controllers = aborts.get(tabId);
+        if (!controllers) {
+            return;
+        }
+
+        aborts.delete(tabId);
+        for (const controller of controllers) {
+            controller.abort();
+        }
+    };
 
     async function refreshPacks(): Promise<void> {
         try {
@@ -163,9 +182,18 @@ export function createBackground(deps: Deps) {
     const panelState = (tabId: number): PanelState => ({...store.state(tabId, packs), auto: autoStatus(tabId)});
 
     const push = (tabId: number) => {
+        const set = ports.get(tabId);
+        if (!set || set.size === 0) {
+            return;
+        }
+
         const state = panelState(tabId);
-        for (const p of ports.get(tabId) ?? []) {
-            p.postMessage({kind: 'state', state});
+        for (const p of set) {
+            try {
+                p.postMessage({kind: 'state', state});
+            } catch {
+                set.delete(p); // Disconnected port: drop it so it never breaks later pushes or wedges analyze()
+            }
         }
     };
 
@@ -285,7 +313,12 @@ export function createBackground(deps: Deps) {
 
     async function analyze(tabId: number, isAuto = false): Promise<void> {
         cancelTimer(tabId);
+        const gen = generation(tabId);
         await ensureLoaded(tabId);
+        if (generation(tabId) !== gen) {
+            return;
+        }
+
         const begun = store.beginAnalysis(tabId, now(), isAuto);
         push(tabId);
         if ('skip' in begun) {
@@ -295,6 +328,14 @@ export function createBackground(deps: Deps) {
         lastStart.set(tabId, now());
         pendingSince.delete(tabId); // Changes from here on wait for the next start
         const packId = store.packId(tabId);
+        const controller = new AbortController();
+        let controllers = aborts.get(tabId);
+        if (!controllers) {
+            controllers = new Set();
+            aborts.set(tabId, controllers);
+        }
+
+        controllers.add(controller);
         let result;
         try {
             // Packs are read only now, once the tab shows as analyzing, so no second review can start meanwhile.
@@ -308,6 +349,7 @@ export function createBackground(deps: Deps) {
                 reasoningEffort: s.reasoningEffort,
                 scale: s.scoreScale,
                 cacheKey: `cic-tab-${tabId}`,
+                signal: controller.signal,
                 onPhase(p) {
                     if (store.setPhase(tabId, begun.requestId, p, now())) {
                         push(tabId);
@@ -316,6 +358,11 @@ export function createBackground(deps: Deps) {
             });
         } catch (error) {
             result = {kind: 'network' as const, message: safeMessage(error)};
+        } finally {
+            controllers.delete(controller);
+            if (controllers.size === 0) {
+                aborts.delete(tabId);
+            }
         }
 
         if (!store.finishAnalysis(tabId, begun.requestId, result, now())) {
@@ -376,7 +423,11 @@ export function createBackground(deps: Deps) {
         }
 
         const {padUrl: previousPad} = store.peek(tabId);
-        noteChange(tabId, message.snapshot);
+        const isPadChange = previousPad !== null && padUrl !== undefined && padUrl !== '' && padUrl !== previousPad;
+        if (!isPadChange) {
+            noteChange(tabId, message.snapshot);
+        }
+
         store.onSnapshot(tabId, message.snapshot, padUrl);
         const currentPad = store.peek(tabId).padUrl;
         if (currentPad !== null && currentPad !== previousPad) {
@@ -384,6 +435,11 @@ export function createBackground(deps: Deps) {
                 // Another pad, another interview: as for another question, the old pad's reviews do not carry over.
                 store.resetForQuestion(tabId);
                 failedCode.delete(tabId);
+                lastChange.delete(tabId);
+                pendingSince.delete(tabId);
+                needsNewSession.delete(tabId);
+                abortInFlight(tabId);
+                void sendHighlights(tabId);
             }
 
             await loadPadProblem(tabId, currentPad, previousPad === null);
@@ -398,7 +454,13 @@ export function createBackground(deps: Deps) {
         }
 
         if (store.isArmed(tabId)) {
-            void deps.history?.snapshot(tabId, message.snapshot, {padUrl, problem: store.peek(tabId).problem}).catch(noop);
+            const {problem} = store.peek(tabId);
+            if (needsNewSession.has(tabId) && message.snapshot.code.trim() !== '') {
+                needsNewSession.delete(tabId);
+                void deps.history?.startSession(tabId, message.snapshot, {padUrl, problem}).catch(noop);
+            } else {
+                void deps.history?.snapshot(tabId, message.snapshot, {padUrl, problem}).catch(noop);
+            }
         }
 
         persist(tabId);
@@ -473,7 +535,7 @@ export function createBackground(deps: Deps) {
         return (padUrl !== null || snapshot !== null) && store.arm(id);
     }
 
-    async function subscribePanel(port: PortLike, previous: number | null, id: number): Promise<void> {
+    async function subscribePanel(port: PortLike, previous: number | null, id: number, isLive: () => boolean): Promise<void> {
         if (previous !== null) {
             ports.get(previous)?.delete(port);
             considerAuto(previous); // No panel shows it any more: its pending review is cancelled
@@ -481,9 +543,9 @@ export function createBackground(deps: Deps) {
 
         const gen = generation(id);
         await ensureLoaded(id);
-        if (generation(id) !== gen) {
+        if (!isLive() || generation(id) !== gen) {
             return;
-        } // Tab was closed while its record loaded
+        } // Port disconnected/moved on, or tab was closed while its record loaded
 
         // Opening the copilot on a pad is what allows its code to be sent for review or recorded; the flag outlives the panel.
         // The panel follows the active tab, so a tab that is no pad (yet) is armed when its first snapshot arrives.
@@ -494,9 +556,9 @@ export function createBackground(deps: Deps) {
 
         // Before the port can receive a push: a restarted worker has no packs yet and would show the pack as none.
         await refreshPacks();
-        if (generation(id) !== gen) {
+        if (!isLive() || generation(id) !== gen) {
             return;
-        } // Tab was closed while the packs loaded
+        } // Port disconnected/moved on, or tab was closed while the packs loaded
 
         if (!ports.has(id)) {
             ports.set(id, new Set());
@@ -511,9 +573,15 @@ export function createBackground(deps: Deps) {
         const {padUrl} = store.peek(id);
         if (padUrl !== null && store.peek(id).problem === '') {
             await loadPadProblem(id, padUrl, true);
+            if (!isLive() || generation(id) !== gen) {
+                return;
+            }
         }
 
         await readSettings(); // A restarted worker has not read it yet
+        if (!isLive() || generation(id) !== gen) {
+            return;
+        }
 
         if (isNewlyArmed) {
             // Start the session with the code the interviewer sees now, then review it if auto-analyze owes it.
@@ -524,7 +592,14 @@ export function createBackground(deps: Deps) {
         }
 
         considerAuto(id); // The panel shows this tab now: review what auto-analyze owes it
-        port.postMessage({kind: 'state', state: panelState(id)});
+        try {
+            port.postMessage({kind: 'state', state: panelState(id)});
+        } catch {
+            ports.get(id)?.delete(port);
+            considerAuto(id);
+            return;
+        }
+
         await sendHighlights(id);
     }
 
@@ -577,14 +652,22 @@ export function createBackground(deps: Deps) {
     // Choosing a pack fills in its problem; None keeps the problem as it is. Another question starts over:
     // the tab's reviews are cleared and, if it had any, History opens a new session from the current code.
     async function setPack(tabId: number, packId: string | null): Promise<void> {
-        const isNewQuestion = packId !== null && packId !== store.packId(tabId);
+        const gen = generation(tabId);
+        let pack: Pack | undefined;
         if (packId !== null) {
             await refreshPacks();
-            const pack = packs.find(p => p.id === packId);
+            if (generation(tabId) !== gen) {
+                return;
+            } // Tab closed while packs loaded
+
+            pack = packs.find(p => p.id === packId);
             if (!pack) {
                 return;
             } // Deleted since the panel listed it
+        }
 
+        const isNewQuestion = packId !== null && packId !== store.packId(tabId);
+        if (pack) {
             store.setProblem(tabId, pack.problem);
         }
 
@@ -592,17 +675,25 @@ export function createBackground(deps: Deps) {
         if (isNewQuestion) {
             store.resetForQuestion(tabId);
             failedCode.delete(tabId);
+            abortInFlight(tabId);
         }
 
         store.setPack(tabId, packId);
         const {snapshot, padUrl, problem} = store.peek(tabId);
-        if (isNewQuestion && hadReviews && snapshot) {
-            void deps.history?.startSession(tabId, snapshot, {padUrl: padUrl ?? undefined, problem}).catch(noop);
+        if (isNewQuestion && hadReviews) {
+            if (snapshot && snapshot.code.trim() !== '') {
+                needsNewSession.delete(tabId);
+                void deps.history?.startSession(tabId, snapshot, {padUrl: padUrl ?? undefined, problem}).catch(noop);
+            } else {
+                // Pad is empty now: open the new History session once the candidate writes code for the new question.
+                needsNewSession.add(tabId);
+            }
         }
 
         persist(tabId);
         savePadRecord(tabId);
         if (isNewQuestion) {
+            void sendHighlights(tabId);
             considerAuto(tabId);
         }
 
@@ -645,6 +736,8 @@ export function createBackground(deps: Deps) {
     function onPanelConnect(port: PortLike): void {
         let tabId: number | null = null;
         let hoveredTab: number | null = null; // The tab this panel last highlighted a hovered row in
+        let isDisconnected = false;
+        let subSeq = 0;
         const clearHover = () => {
             if (hoveredTab === null) {
                 return;
@@ -655,14 +748,19 @@ export function createBackground(deps: Deps) {
         };
 
         const handle = async (m: PanelToWorker) => {
+            if (isDisconnected) {
+                return;
+            }
+
             if (m.kind === 'subscribe') {
                 const previous = tabId;
                 tabId = m.tabId;
+                const seq = ++subSeq;
                 if (previous !== m.tabId) {
                     clearHover();
                 }
 
-                await subscribePanel(port, previous, m.tabId);
+                await subscribePanel(port, previous, m.tabId, () => !isDisconnected && seq === subSeq);
                 return;
             }
 
@@ -688,6 +786,8 @@ export function createBackground(deps: Deps) {
             handle(m).catch(noop);
         });
         port.onDisconnect.addListener(() => {
+            isDisconnected = true;
+            subSeq++;
             if (tabId !== null) {
                 ports.get(tabId)?.delete(port);
                 considerAuto(tabId); // Panel closed: pause the tab's reviews
@@ -697,23 +797,37 @@ export function createBackground(deps: Deps) {
         });
     }
 
-    function onTabRemoved(tabId: number): void {
+    function clearTabState(tabId: number): void {
         removals.set(tabId, generation(tabId) + 1);
         loading.delete(tabId);
         cancelTimer(tabId);
+        abortInFlight(tabId);
         lastStart.delete(tabId);
         lastChange.delete(tabId);
         pendingSince.delete(tabId);
         failedCode.delete(tabId);
-        ports.delete(tabId);
+        needsNewSession.delete(tabId);
         hoverSeq.delete(tabId);
         store.drop(tabId);
         deps.history?.forgetTab(tabId);
         void deps.removeTab?.(tabId)?.catch(noop);
     }
 
+    function onTabRemoved(tabId: number): void {
+        clearTabState(tabId);
+        ports.delete(tabId);
+    }
+
+    /**
+    A tab navigated away from all pad sites: drop its pad state and tell any open panel it is now on no pad.
+    */
+    function onTabLeftPad(tabId: number): void {
+        clearTabState(tabId);
+        push(tabId);
+    }
+
     return {
-        onRelayMessage, onPanelConnect, onTabRemoved, onSettingsChanged, onPacksChanged,
+        onRelayMessage, onPanelConnect, onTabRemoved, onTabLeftPad, onSettingsChanged, onPacksChanged,
     };
 }
 
@@ -756,8 +870,9 @@ if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
         },
     });
     void history.prune().catch(noop); // Retention: every worker start, and at most daily on write
+    const store = new TabStore();
     const bg = createBackground({
-        store: new TabStore(),
+        store,
         getSettings: readSettings,
         reviewCode,
         async sendToTab(tabId, m) {
@@ -793,6 +908,18 @@ if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
     });
     chrome.tabs.onRemoved.addListener(tabId => {
         bg.onTabRemoved(tabId);
+    });
+    chrome.tabs.onUpdated.addListener((tabId, change) => {
+        if (change.url === undefined) {
+            return;
+        }
+
+        const nextUrl = change.url;
+        void readSettings().then(settings => {
+            if (!isPadUrl(nextUrl, settings.customOrigins)) {
+                bg.onTabLeftPad(tabId);
+            }
+        }).catch(noop);
     });
     // Register the bridge/relay content scripts for user-added self-hosted Rustpad origins.
     const sync = async () => {

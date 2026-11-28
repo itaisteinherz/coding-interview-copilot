@@ -46,7 +46,12 @@ export class PanelConnection {
 
     constructor(private readonly deps: ConnectionDeps) {}
 
-    private flushProblem(): void {
+    private stopPing(): void {
+        this.deps.clearInterval(this.pingTimer);
+        this.pingTimer = undefined;
+    }
+
+    flushProblem(): void {
         this.deps.clearTimeout(this.problemTimer);
         if (this.pendingProblem === null) {
             return;
@@ -57,9 +62,12 @@ export class PanelConnection {
         this.send({kind: 'set-problem', text});
     }
 
-    private stopPing(): void {
-        this.deps.clearInterval(this.pingTimer);
-        this.pingTimer = undefined;
+    /**
+    Drops any debounced set-problem (e.g. a question pack was picked and replaces the text).
+    */
+    cancelProblem(): void {
+        this.deps.clearTimeout(this.problemTimer);
+        this.pendingProblem = null;
     }
 
     /**

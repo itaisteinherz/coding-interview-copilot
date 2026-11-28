@@ -1,4 +1,4 @@
-import type {ComponentChildren} from 'preact';
+import {Fragment, type ComponentChildren} from 'preact';
 import {useState} from 'preact/hooks';
 import {issueRange} from '../shared/highlights.js';
 import {bandOf, isSameScale} from '../shared/score.js';
@@ -239,10 +239,10 @@ function ReviewCard({state, jump, collapsed, onShowAsk}: CardProps) {
             <CardHead state={state}/>
             <dl class='points'>
                 {SUMMARY_LABELS.map(([key, label]) => (
-                    <>
+                    <Fragment key={key}>
                         <dt>{label}</dt>
                         <RichText as='dd' text={review.summary[key]}/>
-                    </>
+                    </Fragment>
                 ))}
             </dl>
             <Counts review={review} onShowAsk={onShowAsk}/>
@@ -257,12 +257,12 @@ function ReviewCard({state, jump, collapsed, onShowAsk}: CardProps) {
                             collapsed={collapsed}
                             note={kind === 'info' && !hasWorse ? 'no errors or warnings' : undefined}
                         >
-                            {rows.map(row => <IssueRow {...row} jump={jump}/>)}
+                            {rows.map((row, index) => <IssueRow key={`${row.issue.line ?? 'g'}-${row.issue.category}-${index}`} {...row} jump={jump}/>)}
                         </IssueGroup>
                     ))}
                     {fixed.length > 0 && (
                         <IssueGroup key='fixed' group='fixed' label={n > 1 ? `Fixed since #${n - 1}` : 'Fixed'} n={fixed.length} collapsed={collapsed}>
-                            {fixed.map(issue => <FixedRow issue={issue}/>)}
+                            {fixed.map((issue, index) => <FixedRow key={`${issue.line ?? 'g'}-${issue.category}-${index}`} issue={issue}/>)}
                         </IssueGroup>
                     )}
                 </div>
@@ -295,7 +295,7 @@ function Earlier({state, onOpenHistory}: {state: PanelState; onOpenHistory(): vo
         }
 
         return (
-            <li title={`#${entry.seq} · ${entry.score} / ${scale.max} · ${entry.change}`}>
+            <li key={entry.seq} title={`#${entry.seq} · ${entry.score} / ${scale.max} · ${entry.change}`}>
                 <span class='t'>{shortTime(entry.reviewedAt)}</span>
                 <span class={`s ${entry.band}`}>{String(entry.score)}</span>
                 <span class={`d ${delta?.dir ?? 'flat'}`} title={why}>{delta?.text.slice(0, 1) ?? '·'}</span>
@@ -327,18 +327,20 @@ function Alert({state, onAnalyze, onOpenOptions}: AlertProps) {
     const {error} = state;
     const headline = errorHeadline(error);
     const action = ERROR_TEXT[error.kind]?.[1];
+    const canRetry = state.status !== 'empty' && state.status !== 'no-pad' && state.status !== 'no-editor';
+    const hasActions = action === 'options' || (action === 'retry' && canRetry);
     // The provider's text adds detail, unless it only repeats the headline ("No API key set. …").
     const detail = error.message.startsWith(headline) ? NO_KEY_DETAIL[error.kind] : error.message;
     return (
         <div class='alert' role='group' aria-label='Review failed'>
             <p class='alert-title'>{headline}</p>
             {detail !== undefined && <p class='alert-detail'>{detail}</p>}
-            {action !== undefined && (
+            {hasActions && (
                 <div class='alert-actions'>
-                    <button type='button' class='btn primary' onClick={action === 'options' ? onOpenOptions : onAnalyze}>
-                        {action === 'options' ? 'Open options' : 'Retry'}
-                    </button>
-                    {action === 'options' && <button type='button' class='btn' onClick={onAnalyze}>Retry</button>}
+                    {action === 'options'
+                        ? <button type='button' class='btn primary' onClick={onOpenOptions}>Open options</button>
+                        : <button type='button' class='btn primary' onClick={onAnalyze}>Retry</button>}
+                    {action === 'options' && canRetry && <button type='button' class='btn' onClick={onAnalyze}>Retry</button>}
                 </div>
             )}
             {state.review && (
@@ -423,8 +425,9 @@ The Review tab. Issue groups the user collapsed stay collapsed, for this review 
 export function ReviewTab({state, jump, onAnalyze, onOpenOptions, onOpenHistory, onShowAsk}: ReviewTabProps) {
     const [collapsed] = useState(() => new Set<string>());
     const message = STATUS_TEXT[state.status];
+    const hasPad = state.status !== 'no-pad' && state.status !== 'no-editor';
     const {review, error} = state;
-    const withReview = review ? {...state, review} : undefined;
+    const withReview = hasPad && review ? {...state, review} : undefined;
     return (
         <>
             {message && (
@@ -436,10 +439,12 @@ export function ReviewTab({state, jump, onAnalyze, onOpenOptions, onOpenHistory,
             {state.status === 'analyzing' && !review && state.snapshot && (
                 <p class='first-run'>{`Reviewing ${plural(lineCount(state.snapshot.code), 'line')}… progress is in the bar above.`}</p>
             )}
-            {error && <Alert state={{...state, error}} onAnalyze={onAnalyze} onOpenOptions={onOpenOptions}/>}
+            {hasPad && error && <Alert state={{...state, error}} onAnalyze={onAnalyze} onOpenOptions={onOpenOptions}/>}
             {withReview && (
                 <>
-                    {state.status === 'analyzing' ? <Pending state={withReview}/> : state.stale && state.snapshot && <Stale state={withReview} onAnalyze={onAnalyze}/>}
+                    {state.status === 'analyzing'
+                        ? <Pending state={withReview}/>
+                        : state.stale && state.snapshot && state.status !== 'empty' && <Stale state={withReview} onAnalyze={onAnalyze}/>}
                     <ReviewCard state={withReview} jump={jump} collapsed={collapsed} onShowAsk={onShowAsk}/>
                     <Earlier state={state} onOpenHistory={onOpenHistory}/>
                 </>

@@ -342,7 +342,11 @@ export function startBridge(
         }
 
         modelSubs = [
-            next.onDidChangeContent(schedulePost),
+            next.onDidChangeContent(() => {
+                schedulePost();
+                applyHighlights();
+                applyHover();
+            }),
             next.onDidChangeLanguage(schedulePost),
             next.onWillDispose(scheduleReattach),
         ];
@@ -368,6 +372,8 @@ export function startBridge(
         });
         clearInterval(pollTimer);
         postSnapshot();
+        applyHighlights();
+        applyHover();
     };
 
     // Monaco first (as before this bridge knew CodeMirror), then CodeMirror.

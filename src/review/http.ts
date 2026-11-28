@@ -50,12 +50,21 @@ function headerNumber(headers: Headers | undefined, name: string): number | unde
 }
 
 /**
-The wait the server asked for (retry-after-ms, then retry-after in seconds), else exponential backoff
-from 0.5 s with up to 25% jitter. Undefined when the server asks for more than MAX_RETRY_WAIT_MS.
+The wait the server asked for (retry-after-ms, then retry-after in seconds or as an HTTP-date), else
+exponential backoff from 0.5 s with up to 25% jitter. Undefined when the server asks for more than MAX_RETRY_WAIT_MS.
 */
 export function retryDelay(headers: Headers | undefined, n: number): number | undefined {
+    const rawRetryAfter = headers?.get('retry-after');
     const seconds = headerNumber(headers, 'retry-after');
-    const asked = headerNumber(headers, 'retry-after-ms') ?? (seconds === undefined ? undefined : seconds * 1000);
+    let retryAfterMs = seconds === undefined ? undefined : seconds * 1000;
+    if (retryAfterMs === undefined && rawRetryAfter !== null && rawRetryAfter !== undefined && rawRetryAfter.trim() !== '') {
+        const until = Date.parse(rawRetryAfter);
+        if (Number.isFinite(until)) {
+            retryAfterMs = Math.max(0, until - Date.now());
+        }
+    }
+
+    const asked = headerNumber(headers, 'retry-after-ms') ?? retryAfterMs;
     if (asked !== undefined) {
         return asked <= MAX_RETRY_WAIT_MS ? asked : undefined;
     }
@@ -92,6 +101,7 @@ export type Request = {
     method: 'GET' | 'POST';
     headers: Record<string, string>;
     body?: string;
+    signal?: AbortSignal;
 };
 
 /**
@@ -110,9 +120,10 @@ async function attempt(r: Request, transport: Transport, n: number): Promise<Res
             },
             body: r.body,
             credentials: 'omit',
+            ...(r.signal !== undefined && {signal: r.signal}),
         });
     } catch (error) {
-        if (n >= MAX_RETRIES) {
+        if ((r.signal?.aborted ?? false) || n >= MAX_RETRIES) {
             throw new ConnectionError(error instanceof Error ? `Connection error: ${error.message}` : 'Connection error.');
         }
 

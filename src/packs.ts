@@ -1,3 +1,4 @@
+import {noop} from './shared/noop.js';
 import {
     MAX_FILE_CHARS,
     parsePack,
@@ -33,6 +34,15 @@ export async function getPacks(): Promise<Pack[]> {
     return packs;
 }
 
+// Serializes pack writes from one page so rapid imports/deletes never clobber each other.
+let packQueue: Promise<void> = Promise.resolve();
+
+function enqueuePackWrite(write: () => Promise<void>): Promise<void> {
+    const next = packQueue.then(write);
+    packQueue = next.catch(noop);
+    return next;
+}
+
 /**
 Stores every problem in a pack file, each under a new id, or none of them: if one does not parse, the error names it.
 `source` is the file's name; `.md` is dropped.
@@ -56,11 +66,15 @@ export async function addPacks(markdown: string, source?: string): Promise<Pack[
         added.push({pack: name === undefined ? pack : {...pack, source: name}, entry: {id: pack.id, markdown: text, ...(name !== undefined && {source: name})}});
     }
 
-    await chrome.storage.local.set({[PACKS_KEY]: [...await stored(), ...added.map(a => a.entry)]});
+    await enqueuePackWrite(async () => {
+        await chrome.storage.local.set({[PACKS_KEY]: [...await stored(), ...added.map(a => a.entry)]});
+    });
     return added.map(a => a.pack);
 }
 
 export async function removePack(id: string): Promise<void> {
-    const list = await stored();
-    await chrome.storage.local.set({[PACKS_KEY]: list.filter(p => p.id !== id)});
+    return enqueuePackWrite(async () => {
+        const list = await stored();
+        await chrome.storage.local.set({[PACKS_KEY]: list.filter(p => p.id !== id)});
+    });
 }

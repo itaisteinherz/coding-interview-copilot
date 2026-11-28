@@ -134,7 +134,7 @@ describe('PanelConnection', () => {
         expect(s.ports[1].sent).toEqual([{kind: 'subscribe', tabId: 2}]);
     });
 
-    it('sends set-problem after the 500 ms debounce', async () => {
+    it('sends set-problem after the 500 ms debounce, or flushes/cancels on demand', async () => {
         const s = setup();
         const a = s.conn.connect();
         s.queries[0].resolve(1);
@@ -143,6 +143,13 @@ describe('PanelConnection', () => {
         s.conn.setProblem('xy');
         s.fire(500);
         expect(s.ports[0].sent.slice(1)).toEqual([{kind: 'set-problem', text: 'xy'}]);
+        s.conn.setProblem('flushed');
+        s.conn.flushProblem();
+        expect(s.ports[0].sent.at(-1)).toEqual({kind: 'set-problem', text: 'flushed'});
+        s.conn.setProblem('cancelled');
+        s.conn.cancelProblem();
+        s.fire(500);
+        expect(s.ports[0].sent.at(-1)).toEqual({kind: 'set-problem', text: 'flushed'});
     });
 
     it('reconnects once after the port disconnects and re-subscribes', async () => {
