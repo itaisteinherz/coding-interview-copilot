@@ -410,6 +410,14 @@ describe('bridge highlights', () => {
         expect(lines(lastSet(m))).toEqual([[4, 5]]);
     });
 
+    it('remaps and drops Monaco highlights when the code is edited after they were applied', () => {
+        const {a, m, deliver} = setup();
+        deliver(highlights(CODE, [item(2, 2), item(4, 5)]));
+        expect(lines(lastSet(m))).toEqual([[2, 2], [4, 5]]);
+        a._edit('x\na\nB\nc\nd\ne');
+        expect(lines(lastSet(m))).toEqual([[5, 6]]);
+    });
+
     it('clamps ranges to the model line count and drops ranges past the end (defensive)', () => {
         const {a, m, deliver} = setup();
         // The mapper never yields lines past the end; force a disagreement to exercise the clamp.

@@ -39,8 +39,22 @@ const MAX_RETRIES = 2;
 // Longer waits than this are reported instead: the interviewer is watching the panel.
 const MAX_RETRY_WAIT_MS = 10_000;
 
-export const sleep = async (ms: number) => new Promise<void>(resolve => {
-    setTimeout(resolve, ms);
+export const sleep = async (ms: number, signal?: AbortSignal) => new Promise<void>(resolve => {
+    if (signal?.aborted) {
+        resolve();
+        return;
+    }
+
+    const onAbort = () => {
+        clearTimeout(id);
+        resolve();
+    };
+
+    const id = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, {once: true});
 });
 
 function headerNumber(headers: Headers | undefined, name: string): number | undefined {
@@ -54,10 +68,10 @@ The wait the server asked for (retry-after-ms, then retry-after in seconds or as
 exponential backoff from 0.5 s with up to 25% jitter. Undefined when the server asks for more than MAX_RETRY_WAIT_MS.
 */
 export function retryDelay(headers: Headers | undefined, n: number): number | undefined {
-    const rawRetryAfter = headers?.get('retry-after');
+    const rawRetryAfter = headers?.get('retry-after')?.trim();
     const seconds = headerNumber(headers, 'retry-after');
     let retryAfterMs = seconds === undefined ? undefined : seconds * 1000;
-    if (retryAfterMs === undefined && rawRetryAfter !== null && rawRetryAfter !== undefined && rawRetryAfter.trim() !== '') {
+    if (retryAfterMs === undefined && rawRetryAfter !== undefined && rawRetryAfter !== '' && !/^-?\d/u.test(rawRetryAfter)) {
         const until = Date.parse(rawRetryAfter);
         if (Number.isFinite(until)) {
             retryAfterMs = Math.max(0, until - Date.now());
@@ -136,7 +150,7 @@ async function attempt(r: Request, transport: Transport, n: number): Promise<Res
 
     const should = response.headers.get('x-should-retry');
     const isRetryable = should === null ? response.status >= 500 || RETRYABLE.has(response.status) : should === 'true';
-    const wait = isRetryable && n < MAX_RETRIES ? retryDelay(response.headers, n) : undefined;
+    const wait = isRetryable && n < MAX_RETRIES && !(r.signal?.aborted ?? false) ? retryDelay(response.headers, n) : undefined;
     if (wait === undefined) {
         throw await errorFrom(response);
     }
@@ -159,7 +173,10 @@ export async function send(r: Request, transport: Transport = {}): Promise<Respo
         }
 
         // eslint-disable-next-line no-await-in-loop -- the wait between two tries
-        await (transport.sleep ?? sleep)(result.wait);
+        await (transport.sleep ? transport.sleep(result.wait) : sleep(result.wait, r.signal));
+        if (r.signal?.aborted) {
+            throw new ConnectionError('Connection error: request aborted.');
+        }
     }
 }
 

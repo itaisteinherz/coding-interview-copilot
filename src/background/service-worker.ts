@@ -195,6 +195,13 @@ export function createBackground(deps: Deps) {
                 set.delete(p); // Disconnected port: drop it so it never breaks later pushes or wedges analyze()
             }
         }
+
+        if (set.size > 0) {
+            return;
+        }
+
+        ports.delete(tabId);
+        considerAuto(tabId);
     };
 
     /**
@@ -340,6 +347,10 @@ export function createBackground(deps: Deps) {
         try {
             // Packs are read only now, once the tab shows as analyzing, so no second review can start meanwhile.
             const [s] = await Promise.all([deps.getSettings(), refreshPacks()]);
+            if (controller.signal.aborted) {
+                return;
+            }
+
             isAutoOn = s.autoAnalyze;
             const ctx = {...begun.ctx, pack: packs.find(p => p.id === packId) ?? null};
             result = await deps.reviewCode(begun.snapshot, ctx, {
@@ -360,7 +371,7 @@ export function createBackground(deps: Deps) {
             result = {kind: 'network' as const, message: safeMessage(error)};
         } finally {
             controllers.delete(controller);
-            if (controllers.size === 0) {
+            if (controllers.size === 0 && aborts.get(tabId) === controllers) {
                 aborts.delete(tabId);
             }
         }
@@ -433,6 +444,7 @@ export function createBackground(deps: Deps) {
         if (currentPad !== null && currentPad !== previousPad) {
             if (previousPad !== null) {
                 // Another pad, another interview: as for another question, the old pad's reviews do not carry over.
+                cancelTimer(tabId);
                 store.resetForQuestion(tabId);
                 failedCode.delete(tabId);
                 lastChange.delete(tabId);
@@ -535,6 +547,18 @@ export function createBackground(deps: Deps) {
         return (padUrl !== null || snapshot !== null) && store.arm(id);
     }
 
+    function armAndRecordInitial(id: number): void {
+        if (!didArmPad(id)) {
+            return;
+        }
+
+        persist(id);
+        const {snapshot, padUrl, problem} = store.peek(id);
+        if (snapshot) {
+            void deps.history?.snapshot(id, snapshot, {padUrl: padUrl ?? undefined, problem}).catch(noop);
+        }
+    }
+
     async function subscribePanel(port: PortLike, previous: number | null, id: number, isLive: () => boolean): Promise<void> {
         if (previous !== null) {
             ports.get(previous)?.delete(port);
@@ -542,55 +566,39 @@ export function createBackground(deps: Deps) {
         }
 
         const gen = generation(id);
+        const isStillValid = () => isLive() && generation(id) === gen;
         await ensureLoaded(id);
-        if (!isLive() || generation(id) !== gen) {
+        if (!isStillValid()) {
             return;
-        } // Port disconnected/moved on, or tab was closed while its record loaded
-
-        // Opening the copilot on a pad is what allows its code to be sent for review or recorded; the flag outlives the panel.
-        // The panel follows the active tab, so a tab that is no pad (yet) is armed when its first snapshot arrives.
-        let isNewlyArmed = didArmPad(id);
-        if (isNewlyArmed) {
-            persist(id);
         }
 
         // Before the port can receive a push: a restarted worker has no packs yet and would show the pack as none.
         await refreshPacks();
-        if (!isLive() || generation(id) !== gen) {
+        if (!isStillValid()) {
             return;
-        } // Port disconnected/moved on, or tab was closed while the packs loaded
+        }
+
+        const {padUrl} = store.peek(id);
+        if (padUrl !== null && store.peek(id).problem === '') {
+            await loadPadProblem(id, padUrl, true);
+            if (!isStillValid()) {
+                return;
+            }
+        }
+
+        await readSettings(); // A restarted worker has not read it yet
+        if (!isStillValid()) {
+            return;
+        }
 
         if (!ports.has(id)) {
             ports.set(id, new Set());
         }
 
         ports.get(id)!.add(port);
-        if (didArmPad(id)) { // A snapshot may have arrived while the packs loaded
-            isNewlyArmed = true;
-            persist(id);
-        }
-
-        const {padUrl} = store.peek(id);
-        if (padUrl !== null && store.peek(id).problem === '') {
-            await loadPadProblem(id, padUrl, true);
-            if (!isLive() || generation(id) !== gen) {
-                return;
-            }
-        }
-
-        await readSettings(); // A restarted worker has not read it yet
-        if (!isLive() || generation(id) !== gen) {
-            return;
-        }
-
-        if (isNewlyArmed) {
-            // Start the session with the code the interviewer sees now, then review it if auto-analyze owes it.
-            const {snapshot, padUrl: pad, problem} = store.peek(id);
-            if (snapshot) {
-                void deps.history?.snapshot(id, snapshot, {padUrl: pad ?? undefined, problem}).catch(noop);
-            }
-        }
-
+        // Opening the copilot on a pad is what allows its code to be sent for review or recorded; the flag outlives the panel.
+        // Deferred until the subscription is live so a cancelled/disconnected subscribe never arms the tab silently.
+        armAndRecordInitial(id);
         considerAuto(id); // The panel shows this tab now: review what auto-analyze owes it
         try {
             port.postMessage({kind: 'state', state: panelState(id)});
@@ -870,9 +878,9 @@ if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
         },
     });
     void history.prune().catch(noop); // Retention: every worker start, and at most daily on write
-    const store = new TabStore();
+    const navSeq = new Map<number, number>();
     const bg = createBackground({
-        store,
+        store: new TabStore(),
         getSettings: readSettings,
         reviewCode,
         async sendToTab(tabId, m) {
@@ -907,16 +915,26 @@ if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
         }
     });
     chrome.tabs.onRemoved.addListener(tabId => {
+        navSeq.delete(tabId);
         bg.onTabRemoved(tabId);
     });
-    chrome.tabs.onUpdated.addListener((tabId, change) => {
-        if (change.url === undefined) {
+    // Without the broad "tabs" permission, Chrome omits `change.url` and `tab.url` whenever a tab navigates
+    // outside granted host permissions — so `tab.url === undefined` on a navigation already means it left all pads.
+    chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
+        if (change.url === undefined && change.status !== 'loading') {
             return;
         }
 
-        const nextUrl = change.url;
+        const seq = (navSeq.get(tabId) ?? 0) + 1;
+        navSeq.set(tabId, seq);
+        const currentUrl = change.url ?? tab.url;
+        if (currentUrl === undefined) {
+            bg.onTabLeftPad(tabId);
+            return;
+        }
+
         void readSettings().then(settings => {
-            if (!isPadUrl(nextUrl, settings.customOrigins)) {
+            if (navSeq.get(tabId) === seq && !isPadUrl(currentUrl, settings.customOrigins)) {
                 bg.onTabLeftPad(tabId);
             }
         }).catch(noop);

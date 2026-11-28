@@ -419,6 +419,16 @@ type ReviewTabProps = {
     onShowAsk(): void;
 };
 
+function ReviewBanner({state, onAnalyze}: {state: WithReview; onAnalyze(): void}) {
+    if (state.status === 'analyzing') {
+        return <Pending state={state}/>;
+    }
+
+    return state.stale && state.snapshot !== null && state.status !== 'empty'
+        ? <Stale state={state} onAnalyze={onAnalyze}/>
+        : null;
+}
+
 /**
 The Review tab. Issue groups the user collapsed stay collapsed, for this review and the next ones.
 */
@@ -442,9 +452,7 @@ export function ReviewTab({state, jump, onAnalyze, onOpenOptions, onOpenHistory,
             {hasPad && error && <Alert state={{...state, error}} onAnalyze={onAnalyze} onOpenOptions={onOpenOptions}/>}
             {withReview && (
                 <>
-                    {state.status === 'analyzing'
-                        ? <Pending state={withReview}/>
-                        : state.stale && state.snapshot && state.status !== 'empty' && <Stale state={withReview} onAnalyze={onAnalyze}/>}
+                    <ReviewBanner state={withReview} onAnalyze={onAnalyze}/>
                     <ReviewCard state={withReview} jump={jump} collapsed={collapsed} onShowAsk={onShowAsk}/>
                     <Earlier state={state} onOpenHistory={onOpenHistory}/>
                 </>
@@ -462,6 +470,10 @@ Text for the panel's polite live region: set when a review finishes or fails, em
 so re-renders (e.g. on every snapshot) don't repeat it.
 */
 export function announcement(state: PanelState): string {
+    if (state.status === 'no-pad' || state.status === 'no-editor') {
+        return '';
+    }
+
     if (state.error) {
         return `Review failed: ${errorHeadline(state.error)}`;
     }

@@ -165,6 +165,9 @@ function syncKeyFieldTo(baseUrl: string): void {
     }, baseUrl);
 }
 
+// Monotonic id so an older local-permission prompt that resolves after a provider switch is ignored.
+let localAccessRequest = 0;
+
 /**
 Local servers are not in the manifest's host permissions, so the browser asks for each one.
 Called first in the user's gesture, which the permission prompt needs. Returns true when access is granted
@@ -174,14 +177,33 @@ Called first in the user's gesture, which the permission prompt needs. Returns t
 async function requestLocalAccess(url: string): Promise<boolean> {
     const pattern = localPermissionPattern(url);
     if (pattern === null) {
+        localAccessRequest++;
+        return true;
+    }
+
+    const request = ++localAccessRequest;
+    const {permissions} = chrome;
+    const isAlreadyGranted = typeof permissions.contains === 'function'
+        ? await permissions.contains({origins: [pattern]}).catch(() => false)
+        : false;
+    if (request !== localAccessRequest) {
+        return false;
+    }
+
+    if (isAlreadyGranted) {
+        setMessage('baseUrlMsg', '');
         return true;
     }
 
     let isGranted = false;
     try {
-        isGranted = await chrome.permissions.request({origins: [pattern]});
+        isGranted = await permissions.request({origins: [pattern]});
     } catch {
         // No user gesture or a bad pattern: reported below with a clickable button.
+    }
+
+    if (request !== localAccessRequest || cleanBaseUrl($<HTMLInputElement>('baseUrl').value) !== url) {
+        return false;
     }
 
     if (isGranted) {
@@ -195,10 +217,13 @@ async function requestLocalAccess(url: string): Promise<boolean> {
     allow.type = 'button';
     allow.textContent = 'Allow access';
     allow.addEventListener('click', () => {
-        void requestLocalAccess(url).then(async ok => {
-            if (ok) {
-                await refreshModels();
+        void requestLocalAccess(url).then(async isAllowed => {
+            if (!isAllowed) {
+                return;
             }
+
+            const s = await getSettings();
+            await refreshModels(s.model);
         });
     });
     message.replaceChildren(`Allow access to ${pattern} so the extension can reach the local app. `, allow);
@@ -224,6 +249,10 @@ async function saveBaseUrl(): Promise<boolean> {
 
     if (await access) {
         void refreshModels();
+    } else if (cleanBaseUrl($<HTMLInputElement>('baseUrl').value) === url) {
+        const settings = await getSettings();
+        renderModels(null, settings.model);
+        setMessage('modelMsg', 'Allow access to load the available models.');
     }
 
     return true;
@@ -436,6 +465,9 @@ async function init(): Promise<void> {
         void trackBaseUrlChange(applyBaseUrl(p.baseUrl, p.model)).then(async () => {
             if (await access) {
                 await refreshModels(p.model);
+            } else if (cleanBaseUrl($<HTMLInputElement>('baseUrl').value) === p.baseUrl) {
+                renderModels(null, p.model);
+                setMessage('modelMsg', 'Allow access to load the available models.');
             }
         });
     });

@@ -70,6 +70,10 @@ function clampedRange(map: LineMapper, lines: number, start: number, end: number
 Items on changed lines are dropped; ranges are clamped to the line count.
 */
 function mapItems({reviewedCode, items}: Highlights, current: string, lines: number): MappedItem[] {
+    if (items.length === 0) {
+        return [];
+    }
+
     const map = lineMapper(reviewedCode, current);
     const mapped: MappedItem[] = [];
     for (const item of items) {
@@ -254,6 +258,11 @@ export function startBridge(
         }
 
         if (!lastHighlights || !model || model.isDisposed()) {
+            return;
+        }
+
+        if (lastHighlights.items.length === 0) {
+            decorations?.collection.clear();
             return;
         }
 

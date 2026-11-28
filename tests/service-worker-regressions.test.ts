@@ -272,4 +272,120 @@ describe('service worker regression fixes', () => {
         await flush();
         expect(rc).toHaveBeenCalledTimes(2);
     });
+
+    it('an aborted review finishing does not evict a newer review\'s AbortController', async () => {
+        const signals: AbortSignal[] = [];
+        let rejectFirst!: (error: Error) => void;
+        const rc = vi.fn()
+            .mockImplementationOnce(async (_s: Snapshot, _c: unknown, o: {signal?: AbortSignal}) => {
+                signals.push(o.signal!);
+                // eslint-disable-next-line unicorn/prefer-promise-with-resolvers -- tsconfig lib is ES2022
+                return new Promise<Review>((_resolve, reject) => {
+                    rejectFirst = reject;
+                });
+            })
+            .mockImplementationOnce(async (_s: Snapshot, _c: unknown, o: {signal?: AbortSignal}) => {
+                signals.push(o.signal!);
+                return new Promise<Review>(() => {});
+            });
+        let clock = 20_000;
+        const bg = createBackground({
+            store: new TabStore(),
+            getSettings: async () => ({...DEFAULT_SETTINGS, autoAnalyze: true, apiKeys: {[originOf(DEFAULT_SETTINGS.baseUrl)]: 'k'}}),
+            reviewCode: rc,
+            getPacks: async () => [pack('p1', 'One', 'P1')],
+            now: () => clock,
+        });
+        await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 1, 'https://rustpad.io/#a');
+        const p = fakePort();
+        bg.onPanelConnect(p.port);
+        p.send({kind: 'subscribe', tabId: 1});
+        await flush();
+        expect(signals).toHaveLength(1);
+
+        clock += 15_000;
+        p.send({kind: 'set-pack', packId: 'p1'});
+        await flush();
+        expect(signals[0].aborted).toBe(true);
+        expect(signals).toHaveLength(2);
+        expect(signals[1].aborted).toBe(false);
+
+        rejectFirst(new Error('aborted'));
+        await flush();
+        bg.onTabRemoved(1);
+        expect(signals[1].aborted).toBe(true);
+    });
+
+    it('switching pads cancels a pending auto-analyze timer before loadPadProblem finishes', async () => {
+        let timerCb: (() => void) | undefined;
+        let releasePadB!: (record: {problem: string}) => void;
+        const rc = vi.fn(async (s: Snapshot) => review(s.versionId, s.code));
+        let clock = 1000;
+        const bg = createBackground({
+            store: new TabStore(),
+            getSettings: async () => ({...DEFAULT_SETTINGS, autoAnalyze: true, apiKeys: {[originOf(DEFAULT_SETTINGS.baseUrl)]: 'k'}}),
+            reviewCode: rc,
+            now: () => clock,
+            setTimeout(cb) {
+                timerCb = cb;
+                return 1;
+            },
+            clearTimeout() {
+                timerCb = undefined;
+            },
+            async loadPad(url) {
+                if (url.endsWith('#a')) {
+                    return {problem: 'Pad A problem'};
+                }
+
+                // eslint-disable-next-line unicorn/prefer-promise-with-resolvers -- tsconfig lib is ES2022
+                return new Promise(resolve => {
+                    releasePadB = resolve;
+                });
+            },
+        });
+        await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1, 'a1')}, 1, 'https://rustpad.io/#a');
+        const p = fakePort();
+        bg.onPanelConnect(p.port);
+        p.send({kind: 'subscribe', tabId: 1});
+        await flush();
+        expect(rc).toHaveBeenCalledTimes(1);
+
+        clock += 1000;
+        await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(2, 'a2')}, 1, 'https://rustpad.io/#a');
+        expect(timerCb).toBeDefined();
+
+        clock += 15_000;
+        const moving = bg.onRelayMessage({kind: 'snapshot', snapshot: snap(3, 'b1')}, 1, 'https://rustpad.io/#b');
+        await flush();
+        expect(timerCb).toBeUndefined();
+        releasePadB({problem: 'Pad B problem'});
+        await moving;
+        await flush();
+        expect(rc).toHaveBeenCalledTimes(2);
+        expect((rc.mock.calls[1] as unknown[])[1]).toMatchObject({problem: 'Pad B problem'});
+    });
+
+    it('disconnecting during subscribe does not silently arm the tab', async () => {
+        let releasePacks!: (list: Pack[]) => void;
+        const store = new TabStore();
+        const bg = createBackground({
+            store,
+            getSettings: async () => DEFAULT_SETTINGS,
+            reviewCode: vi.fn(),
+            // eslint-disable-next-line unicorn/prefer-promise-with-resolvers -- tsconfig lib is ES2022
+            getPacks: async () => new Promise(resolve => {
+                releasePacks = resolve;
+            }),
+        });
+        await bg.onRelayMessage({kind: 'snapshot', snapshot: snap(1)}, 9, 'https://rustpad.io/#a');
+        const p = fakePort();
+        bg.onPanelConnect(p.port);
+        p.send({kind: 'subscribe', tabId: 9});
+        await flush();
+        p.disconnect();
+        releasePacks([]);
+        await flush();
+        expect(store.isArmed(9)).toBe(false);
+    });
 });

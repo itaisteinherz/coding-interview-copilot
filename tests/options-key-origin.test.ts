@@ -66,4 +66,34 @@ describe('options page: key and URL', () => {
             expect(request).toMatchObject({apiKey: 'tg-together', baseUrl: together});
         }
     });
+
+    it('local provider: checks existing permission on blur, clears stale models when refused, and loads via Allow access', async () => {
+        let isAllowed = false;
+        const permissions = {
+            contains: vi.fn(async () => isAllowed),
+            request: vi.fn(async () => isAllowed),
+        };
+        vi.stubGlobal('chrome', {storage: chrome.storage, permissions});
+        const select = document.querySelector<HTMLSelectElement>('#provider')!;
+        select.value = 'ollama';
+        select.dispatchEvent(new Event('change'));
+        await settle();
+        expect(sent).toEqual([]);
+        expect(document.querySelector<HTMLSelectElement>('#model')!.value).toBe('__other__');
+        const allowButton = document.querySelector<HTMLButtonElement>('#baseUrlMsg button')!;
+        expect(allowButton.textContent).toBe('Allow access');
+
+        isAllowed = true;
+        allowButton.click();
+        await settle();
+        expect(sent).toEqual([{kind: 'models', apiKey: '', baseUrl: 'http://localhost:11434/v1'}]);
+        expect(document.querySelector<HTMLSelectElement>('#model')!.value).toBe('m1');
+        expect(document.querySelector('#baseUrlMsg')!.textContent).toBe('');
+
+        // Blurring an already-permitted local URL checks contains() without calling request().
+        permissions.request.mockClear();
+        field('baseUrl').dispatchEvent(new Event('blur'));
+        await settle();
+        expect(permissions.request).not.toHaveBeenCalled();
+    });
 });

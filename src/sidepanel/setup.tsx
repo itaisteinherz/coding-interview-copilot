@@ -135,16 +135,26 @@ export function SetupTab({
 }: SetupTabProps) {
     const problem = useRef<HTMLTextAreaElement>(null);
     const lastPadUrl = useRef(state.padUrl);
-    // The worker's text replaces the field's unless the user is actively typing in this pad's field.
-    // Checking hasFocus() ensures switching browser tabs (which keeps document.activeElement) still syncs.
+    const lastWorkerProblem = useRef<string | null>(null);
+    // Sync the textarea when the pad changes or the worker sends a different problem while not actively editing.
+    // Leaving unsent local edits intact when `state.problem === lastWorkerProblem.current` prevents a snapshot
+    // push while the user clicked another window from wiping text before the 500 ms debounce fires.
     useLayoutEffect(() => {
         const field = problem.current!;
         const hasPadChanged = lastPadUrl.current !== state.padUrl;
         lastPadUrl.current = state.padUrl;
         const isEditing = field.ownerDocument.activeElement === field && field.ownerDocument.hasFocus();
-        if ((hasPadChanged || !isEditing) && field.value !== state.problem) {
-            field.value = state.problem;
+        if (field.value === state.problem) {
+            lastWorkerProblem.current = state.problem;
+            return;
         }
+
+        if (!hasPadChanged && (isEditing || state.problem === lastWorkerProblem.current)) {
+            return;
+        }
+
+        field.value = state.problem;
+        lastWorkerProblem.current = state.problem;
     });
 
     const {review, pack} = state;

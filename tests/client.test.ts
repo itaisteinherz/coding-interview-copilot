@@ -12,7 +12,7 @@ import {
     reviewCode,
     type ReviewError,
 } from '../src/review/client.js';
-import type {Transport} from '../src/review/http.js';
+import {retryDelay, send, type Transport} from '../src/review/http.js';
 import {REVIEW_FORMAT, reviewSchema} from '../src/review/schema.js';
 import {buildUserMessage, buildUserParts, systemPrompt} from '../src/review/prompt.js';
 import type {ScoreScale} from '../src/shared/score.js';
@@ -843,5 +843,34 @@ describe('provider dispatch', () => {
     it('still needs a key for Anthropic', async () => {
         expect(await reviewCode(snap, ctx, {...options, apiKey: '', baseUrl: 'https://api.anthropic.com'})).toMatchObject({kind: 'no-key'});
         expect(await checkKey({...options, apiKey: '', baseUrl: 'https://api.anthropic.com'})).toMatchObject({kind: 'no-key'});
+    });
+});
+
+describe('http retryDelay and AbortSignal', () => {
+    it('parses HTTP-date Retry-After and ignores negative numeric values', () => {
+        const soon = new Date(Date.now() + 3000).toUTCString();
+        const delay = retryDelay(new Headers({'retry-after': soon}), 0);
+        expect(delay).toBeGreaterThanOrEqual(1500);
+        expect(delay).toBeLessThanOrEqual(4000);
+        const far = new Date(Date.now() + 60_000).toUTCString();
+        expect(retryDelay(new Headers({'retry-after': far}), 0)).toBeUndefined();
+        const negative = retryDelay(new Headers({'retry-after': '-5'}), 0);
+        expect(negative).toBeGreaterThanOrEqual(375);
+        expect(negative).toBeLessThanOrEqual(500);
+    });
+
+    it('aborts promptly while waiting to retry', async () => {
+        const controller = new AbortController();
+        const fetchMock = vi.fn(async () => new Response('slow', {status: 429, headers: {'retry-after': '9'}}));
+        const started = Date.now();
+        const pending = send({
+            url: 'https://api.example.com/v1/responses', method: 'POST', headers: {}, body: '{}', signal: controller.signal,
+        }, {fetch: fetchMock});
+        setTimeout(() => {
+            controller.abort();
+        }, 25);
+        await expect(pending).rejects.toThrow(/aborted/u);
+        expect(Date.now() - started).toBeLessThan(1000);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 });

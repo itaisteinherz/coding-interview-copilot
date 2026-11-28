@@ -39,7 +39,12 @@ const actions: PanelActions = {
         conn.setProblem(text);
     },
     setPack(packId) {
-        conn.cancelProblem();
+        if (packId === null) {
+            conn.flushProblem();
+        } else {
+            conn.cancelProblem();
+        }
+
         conn.send({kind: 'set-pack', packId});
     },
     ask(question, isAsked) {
