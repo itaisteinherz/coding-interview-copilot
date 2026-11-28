@@ -611,9 +611,13 @@ describe('Setup tab', () => {
         rerenderWith(mk({padUrl: 'https://rustpad.io/#b', problem: 'Problem B'}));
         expect(problem.value).toBe('Problem B');
 
-        // Losing document focus (clicking into another browser tab) also lets worker updates land.
+        // Losing document focus (clicking into another browser tab) preserves unsent local edits across
+        // unchanged snapshot pushes, but still applies a genuine problem update from the worker.
         const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
         try {
+            fireEvent.input(problem, {target: {value: 'Problem B + unsent'}});
+            rerenderWith(mk({padUrl: 'https://rustpad.io/#b', problem: 'Problem B'}));
+            expect(problem.value).toBe('Problem B + unsent');
             rerenderWith(mk({padUrl: 'https://rustpad.io/#b', problem: 'Problem B2'}));
             expect(problem.value).toBe('Problem B2');
         } finally {

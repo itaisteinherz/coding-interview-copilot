@@ -62,15 +62,20 @@ A local server takes no key, but the Authorization header still needs a value.
 */
 const LOCAL_KEY = 'local';
 
-async function call(c: Connection, path: string, body: string | undefined, transport: Transport, signal?: AbortSignal): Promise<Response> {
+async function call(
+    c: Connection,
+    path: string,
+    transport: Transport,
+    init: {body?: string; signal?: AbortSignal} = {},
+): Promise<Response> {
     // eslint-disable-next-line regexp/no-super-linear-move -- single base URL string
     const base = c.baseUrl.trim().replace(/\/+$/u, '');
     return send({
         url: `${base}${path}`,
-        method: body === undefined ? 'GET' : 'POST',
-        body,
+        method: init.body === undefined ? 'GET' : 'POST',
+        body: init.body,
         headers: {authorization: `Bearer ${c.apiKey.trim() === '' ? LOCAL_KEY : c.apiKey}`},
-        signal,
+        signal: init.signal,
     }, transport);
 }
 
@@ -262,7 +267,7 @@ export async function reviewWithOpenAi(
 ): Promise<Review | ReviewError> {
     const hasBreakpoints = caps.breakpoints(options.model);
     const attempt = async (isCached = hasBreakpoints && !rejectsBreakpoints.has(modelKey(options))) => {
-        const response = await call(options, '/responses', reviewBody(s, ctx, options, caps, isCached), transport, options.signal);
+        const response = await call(options, '/responses', transport, {body: reviewBody(s, ctx, options, caps, isCached), signal: options.signal});
         return readResponse(response.body, options.onPhase);
     };
 
@@ -270,6 +275,10 @@ export async function reviewWithOpenAi(
     try {
         options.onPhase?.('sending');
         response = await attempt().catch(async (error: unknown) => {
+            if (options.signal?.aborted) {
+                throw error;
+            }
+
             // A model that turned out not to take cache breakpoints: once more without them.
             if (hasBreakpoints && isCacheFieldRejected(error)) {
                 rejectsBreakpoints.add(modelKey(options));
@@ -280,7 +289,11 @@ export async function reviewWithOpenAi(
                 throw error;
             }
 
-            await (transport.sleep ?? sleep)(NOT_FOUND_RETRY_MS);
+            await (transport.sleep ? transport.sleep(NOT_FOUND_RETRY_MS) : sleep(NOT_FOUND_RETRY_MS, options.signal));
+            if (options.signal?.aborted) {
+                throw error;
+            }
+
             return attempt();
         });
         options.onPhase?.('checking');
@@ -297,7 +310,7 @@ type ListedModel = {id: string; type?: unknown};
  GET /models, accepting both list shapes: OpenAI's {object: 'list', data: [...]} and Together's bare array.
  */
 async function fetchModelList(c: Connection, transport: Transport): Promise<ListedModel[]> {
-    const response = await call(c, '/models', undefined, transport);
+    const response = await call(c, '/models', transport);
     const body = await response.json() as unknown;
     const items: unknown = Array.isArray(body) ? body : (body as {data?: unknown} | null)?.data;
     return Array.isArray(items) ? items.filter((m): m is ListedModel => typeof (m as {id?: unknown} | null)?.id === 'string') : [];
@@ -309,7 +322,7 @@ async function fetchModelList(c: Connection, transport: Transport): Promise<List
  */
 export async function checkKeyWithOpenAi(options: Connection & {model: string}, transport: Transport = {}): Promise<ReviewError | null> {
     try {
-        const response = await call(options, `/models/${encodeURIComponent(options.model)}`, undefined, transport);
+        const response = await call(options, `/models/${encodeURIComponent(options.model)}`, transport);
         await response.body?.cancel().catch(noop);
         return null;
     } catch (error) {
