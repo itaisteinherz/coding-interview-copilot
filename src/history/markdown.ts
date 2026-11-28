@@ -1,4 +1,5 @@
-import {SUMMARY_LABELS, type Issue} from '../shared/types.js';
+import {isLineNumber} from '../shared/highlights.js';
+import {SUMMARY_LABELS, type Issue, type ReviewSummary} from '../shared/types.js';
 import {unifiedDiff} from './diff.js';
 import {
     clock,
@@ -57,8 +58,9 @@ function questionLines(r: HistoryReview): string[] {
 
     const out = ['**Questions to ask**', ''];
     for (const [n, q] of r.questions.entries()) {
-        const plural = q.lines.length > 1 ? 's' : '';
-        const where = q.lines.length > 0 ? ` (line${plural} ${q.lines.join(', ')})` : '';
+        const validLines = [...new Set((q.lines ?? []).filter(l => isLineNumber(l)))].sort((a, b) => a - b);
+        const plural = validLines.length > 1 ? 's' : '';
+        const where = validLines.length > 0 ? ` (line${plural} ${validLines.join(', ')})` : '';
         out.push(`${n + 1}. ${inline(q.question)}${where}`);
         if (hasText(q.why)) {
             out.push(`   _Why:_ ${inline(q.why)}`);
@@ -67,6 +69,16 @@ function questionLines(r: HistoryReview): string[] {
 
     out.push('');
     return out;
+}
+
+function summaryLines(summary: ReviewSummary | string | undefined): string[] {
+    if (typeof summary === 'string') {
+        return summary.trim() === '' ? [] : [summary.trim()];
+    }
+
+    return summary === undefined || summary === null
+        ? []
+        : SUMMARY_LABELS.map(([key, label]) => `- **${label}:** ${inline(typeof summary[key] === 'string' ? summary[key] : '')}`);
 }
 
 function reviewSection(r: HistoryReview, reviewed: HistorySnapshot | undefined): string[] {
@@ -78,7 +90,7 @@ function reviewSection(r: HistoryReview, reviewed: HistorySnapshot | undefined):
         '',
         reviewMeta(r, reviewed),
         '',
-        ...SUMMARY_LABELS.map(([key, label]) => `- **${label}:** ${inline(r.summary[key])}`),
+        ...summaryLines(r.summary),
         '',
         '**Issues**',
         '',

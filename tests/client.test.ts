@@ -144,6 +144,16 @@ describe('reviewCode', () => {
             [12, 12], [4, 12], [null, null], [null, null], [null, null], [5, null], [null, null], [3, 12], [7, null],
         ]);
     });
+    it('clamps and de-duplicates question lines inside 1..lineCount', async () => {
+        const parse = vi.fn().mockResolvedValue(ok({
+            output_parsed: {
+                ...parsed,
+                questions: [{question: 'Why?', why: 'Check', lines: [0, -1, 2, 1, 2, 99]}],
+            },
+        }));
+        const r = (await reviewCode(snap, ctx, options, mk(parse))) as Review;
+        expect(r.questions[0].lines).toEqual([1, 2]);
+    });
     it('sends the chosen reasoning effort', async () => {
         const parse = vi.fn().mockResolvedValue(ok());
         await reviewCode(snap, ctx, {...options, reasoningEffort: 'low'}, mk(parse));
@@ -462,11 +472,14 @@ describe('checkKey', () => {
     it('ok when retrieve works', async () => {
         expect(await checkKey(options, models(async () => Response.json({id: 'gpt-x'})))).toBeNull();
     });
-    it('maps auth errors without falling back', async () => {
-        const list = vi.fn();
-        const r = await checkKey(options, models(async () => apiError(401, {message: 'bad'}), list));
-        expect(r).toMatchObject({kind: 'auth'});
-        expect(list).not.toHaveBeenCalled();
+    it('maps auth, forbidden, and rate-limit errors without falling back to list', async () => {
+        for (const [status, kind] of [[401, 'auth'], [403, 'network'], [429, 'rate-limit']] as const) {
+            const list = vi.fn();
+            // eslint-disable-next-line no-await-in-loop -- three cases, in order
+            const r = await checkKey(options, models(async () => apiError(status, {message: 'nope'}), list));
+            expect(r).toMatchObject({kind});
+            expect(list).not.toHaveBeenCalled();
+        }
     });
     it('falls back to list and finds the model', async () => {
         expect(await checkKey(options, models(async () => nf(), async () => ({object: 'list', data: [{id: 'gpt-x'}]})))).toBeNull();

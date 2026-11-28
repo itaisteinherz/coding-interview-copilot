@@ -602,4 +602,22 @@ describe('Setup tab', () => {
         rerenderWith(mk({problem: 'new'}));
         expect(problem.value).toBe('new');
     });
+
+    it('updates the problem field when switching pads or when the panel document loses focus', () => {
+        const {root, rerenderWith} = mountSetup(mk({padUrl: 'https://rustpad.io/#a', problem: 'Problem A'}));
+        const problem = root.querySelector<HTMLTextAreaElement>('#problem')!;
+        problem.focus();
+        // Switching pads updates the field even if activeElement is still the textarea.
+        rerenderWith(mk({padUrl: 'https://rustpad.io/#b', problem: 'Problem B'}));
+        expect(problem.value).toBe('Problem B');
+
+        // Losing document focus (clicking into another browser tab) also lets worker updates land.
+        const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+        try {
+            rerenderWith(mk({padUrl: 'https://rustpad.io/#b', problem: 'Problem B2'}));
+            expect(problem.value).toBe('Problem B2');
+        } finally {
+            hasFocus.mockRestore();
+        }
+    });
 });

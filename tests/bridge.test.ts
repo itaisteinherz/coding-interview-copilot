@@ -886,13 +886,15 @@ describe('bridge on a CodeMirror pad (no window.monaco)', () => {
         expect(msgs(postMessage).map(m => [m.snapshot.code, m.snapshot.versionId])).toEqual([['x = 12', 2]]);
     });
 
-    it('finds a CodeMirror 6 view that appears after the bridge started', () => {
-        const {win, postMessage} = makeWin(undefined);
+    it('finds a CodeMirror 6 view that appears after the bridge started and applies earlier highlights', () => {
+        const {win, postMessage, deliver} = makeWin(undefined);
         startBridge(win);
+        deliver(highlights('late', [item(1, 1)]));
         vi.advanceTimersByTime(3000);
-        makeCm6(win.document, 'late');
+        const f = makeCm6(win.document, 'late');
         vi.advanceTimersByTime(1000);
         expect(msgs(postMessage).map(m => m.snapshot.code)).toEqual(['late']);
+        expect(f.boxes()).toEqual([[0, 20, 'cic-line cic-warning']]);
         vi.advanceTimersByTime(60_000);
         expect(postMessage).toHaveBeenCalledTimes(1);
     });

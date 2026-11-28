@@ -41,8 +41,8 @@ export function padName(padUrl: string): string {
 }
 
 /**
-"3.5 / 5": the score out of the top of its own range.
+"3.5 / 5": the score out of the top of its own range (or the bare score for pre-v0.6.0 reviews lacking a scale).
 */
-export function formatScore(score: number, scale: ScoreScale): string {
-    return `${score} / ${scale.max}`;
+export function formatScore(score: number, scale: ScoreScale | undefined): string {
+    return scale === undefined ? String(score) : `${score} / ${scale.max}`;
 }

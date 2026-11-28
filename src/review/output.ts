@@ -4,6 +4,7 @@ import {normalizeScore, type ScoreScale} from '../shared/score.js';
 import type {
     Issue,
     Phase,
+    Question,
     Review,
     ReviewSummary,
     Snapshot,
@@ -22,7 +23,7 @@ export type ReviewError = {
 
 export type Connection = {apiKey: string; baseUrl: string};
 export type ReviewOptions = Connection & {
-    model: string; reasoningEffort: ReasoningEffort; scale: ScoreScale; cacheKey?: string; onPhase?: (p: Phase) => void;
+    model: string; reasoningEffort: ReasoningEffort; scale: ScoreScale; cacheKey?: string; onPhase?: (p: Phase) => void; signal?: AbortSignal;
 };
 
 export const MAX_CODE_CHARS = 100_000;
@@ -121,6 +122,17 @@ export function isDegenerate(p: {summary: ReviewSummary; issues: Array<{message:
 }
 
 /**
+Keeps question line references inside `1..lineCount`, de-duplicated and sorted, so chips and exports never point
+past the end of the file or at invalid line numbers.
+*/
+export function clampQuestionLines(questions: Question[], lineCount: number): Question[] {
+    return questions.map(q => ({
+        ...q,
+        lines: [...new Set(q.lines.filter(n => Number.isSafeInteger(n) && n >= 1 && n <= lineCount))].sort((a, b) => a - b),
+    }));
+}
+
+/**
 The Review for schema-valid output, or bad-output when there is none or it is degenerate. The score is normalized on `scale`,
 which the review keeps, so it still reads right after the configured range changes.
 */
@@ -137,12 +149,13 @@ export function buildReview(
         return {kind: 'bad-output', message: 'The model returned an incomplete review; try again.'};
     }
 
+    const lines = s.code.split('\n').length;
     return {
         score: normalizeScore(p.score, scale),
         scale,
         summary: p.summary,
-        issues: clampIssueLines(p.issues, s.code.split('\n').length),
-        questions: p.questions,
+        issues: clampIssueLines(p.issues, lines),
+        questions: clampQuestionLines(p.questions, lines),
         reviewedCode: s.code,
         reviewedVersionId: s.versionId,
         reviewedAt: Date.now(),

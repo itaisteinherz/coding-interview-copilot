@@ -67,8 +67,8 @@ export async function deleteSessions(storage: StorageLike, ids: string[]): Promi
         delete index[id];
     }
 
-    await storage.remove(ids.map(id => sessionKey(id)));
     await storage.set({[INDEX_KEY]: index});
+    await storage.remove(ids.map(id => sessionKey(id)));
 }
 
 export async function deleteAllSessions(storage: StorageLike): Promise<void> {

@@ -24,6 +24,7 @@ let packs: Pack[] = [];
 
 const actions: PanelActions = {
     analyze() {
+        conn.flushProblem();
         conn.send({kind: 'analyze'});
     },
     openOptions() {
@@ -38,6 +39,7 @@ const actions: PanelActions = {
         conn.setProblem(text);
     },
     setPack(packId) {
+        conn.cancelProblem();
         conn.send({kind: 'set-pack', packId});
     },
     ask(question, isAsked) {

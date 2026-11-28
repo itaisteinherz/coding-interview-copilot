@@ -101,15 +101,15 @@ export function statusOf(state: PanelState, now: number): Status {
         return {word: `${s}s`, tone: 'busy', title: `Review #${n + 1} running, ${s} s elapsed`};
     }
 
+    const idle = IDLE_WORDS[state.status];
+    if (idle) {
+        return {word: idle[0], tone: 'idle', title: idle[1]};
+    }
+
     if (state.error) {
         return state.error.kind === 'no-key'
             ? {word: 'No API key', tone: 'err', title: 'Add a key in Options'}
             : {word: 'Failed', tone: 'err', title: errorHeadline(state.error)};
-    }
-
-    const idle = IDLE_WORDS[state.status];
-    if (idle) {
-        return {word: idle[0], tone: 'idle', title: idle[1]};
     }
 
     if (!state.review) {

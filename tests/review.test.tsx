@@ -541,12 +541,20 @@ describe('alerts, re-review and code changed', () => {
         expect(r.querySelector(':scope .stale .pend-note')!.textContent).toMatch(/ · The automatic review failed; it runs again when the code changes\. #\d+ below may be out of date\.$/u);
     });
 
-    it('shows no code-changed banner without a review or when the code is current', () => {
+    it('shows no code-changed banner without a review, when current, or on an empty/no-editor pad', () => {
         const snapshot = {
             code: '', language: 'js', versionId: 5, capturedAt: 0,
         };
         expect(render(mk({review, snapshot, stale: false})).textContent).not.toContain('Code changed');
         expect(render(mk({snapshot, stale: true})).textContent).not.toContain('Code changed');
+        expect(render(mk({
+            status: 'empty', review, snapshot, stale: true, auto: 'on',
+        })).textContent).not.toContain('Updating automatically');
+        const noEditor = render(mk({
+            status: 'no-editor', review, error: {kind: 'network', message: 'm'}, snapshot, stale: true,
+        }));
+        expect(noEditor.querySelector('.rev')).toBeNull();
+        expect(noEditor.querySelector('.alert')).toBeNull();
     });
 });
 

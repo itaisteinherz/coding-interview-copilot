@@ -110,12 +110,16 @@ export async function getSettings(): Promise<Settings> {
 // This only orders saves made from one page; Options and the side panel are separate pages with their own queues.
 let saveQueue: Promise<void> = Promise.resolve();
 
-export async function saveSettings(p: Partial<Settings>): Promise<void> {
+export async function updateSettings(update: (current: Settings) => Partial<Settings>): Promise<void> {
     const save = saveQueue.then(async () => {
         const current = await getSettings();
-        await chrome.storage.local.set({[SETTINGS_KEY]: {...current, ...p}});
+        await chrome.storage.local.set({[SETTINGS_KEY]: {...current, ...update(current)}});
     });
     // The queue keeps going after a failed save; the failure still reaches this save's caller.
     saveQueue = save.catch(noop);
     return save;
+}
+
+export async function saveSettings(p: Partial<Settings>): Promise<void> {
+    return updateSettings(() => p);
 }

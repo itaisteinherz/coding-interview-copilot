@@ -194,6 +194,17 @@ describe('history page rendering', () => {
         expect(await open()).toBe('b');
     });
 
+    it('renders pre-v0.6.0 sessions lacking scale and structured summary without throwing', () => {
+        const legacy = session('legacy', t0);
+        const r = legacy.reviews[0] as unknown as Record<string, unknown>;
+        delete r.scale;
+        r.summary = 'Legacy free-text summary.';
+        const detail = document.createElement('main');
+        renderSession(detail, legacy, {onExport() {}, onDelete() {}}, new Set());
+        expect(text(detail)).toContain('Review 3.5');
+        expect(text(detail)).toContain('Legacy free-text summary.');
+    });
+
     it('src/history never assigns innerHTML (all text goes in as text nodes)', () => {
         for (const f of readdirSync('src/history')) {
             expect(readFileSync(join('src/history', f), 'utf8'), f).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/u);

@@ -103,4 +103,15 @@ describe('markdown export', () => {
         addSnapshot(s, snap('x = 1', 1, t0), {now: t0});
         expect(sessionMarkdown(s)).toContain('- **Final score:** not reviewed');
     });
+
+    it('exports pre-v0.6.0 reviews lacking scale and structured summary without throwing', () => {
+        const s = session();
+        const r = s.reviews[0] as unknown as Record<string, unknown>;
+        delete r.scale;
+        r.summary = 'Legacy summary text.';
+        const md = sessionMarkdown(s);
+        expect(md).toContain('### 14:03:42 — Review: 3.5');
+        expect(md).toContain('Legacy summary text.');
+        expect(md).toContain('- **Final score:** 3.5');
+    });
 });

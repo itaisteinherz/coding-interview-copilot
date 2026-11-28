@@ -57,25 +57,29 @@ export function createHistoryPage(deps: PageDeps) {
     let session: Session | undefined;
     let open = new Set<number>();
     let renders = 0;
+    let hasRenderedDetail = false;
+    let lastDetailJson: string | null = null;
 
     async function refresh(): Promise<void> {
         const run = ++renders;
         const index = await loadIndex(deps.storage);
         const metas = sortSessions(Object.values(index));
-        if ((selected === undefined || !Object.hasOwn(index, selected)) && deps.initialPad !== undefined) {
-            selected = metas.find(m => m.padUrl === deps.initialPad)?.id;
+        let nextSelected = selected;
+        if ((nextSelected === undefined || !Object.hasOwn(index, nextSelected)) && deps.initialPad !== undefined) {
+            nextSelected = metas.find(m => m.padUrl === deps.initialPad)?.id;
         }
 
-        if (selected === undefined || !Object.hasOwn(index, selected)) {
-            selected = metas[0]?.id;
+        if (nextSelected === undefined || !Object.hasOwn(index, nextSelected)) {
+            nextSelected = metas[0]?.id;
         }
 
-        const loaded = selected === undefined ? undefined : await loadSession(deps.storage, selected);
+        const loaded = nextSelected === undefined ? undefined : await loadSession(deps.storage, nextSelected);
         const isRecording = await deps.isRecording().catch(() => true);
         if (run !== renders) {
             return; // A newer refresh started while this one loaded
         }
 
+        selected = nextSelected;
         if (loaded?.id !== session?.id) {
             open = loaded ? defaultOpen(loaded) : new Set();
         }
@@ -87,6 +91,13 @@ export function createHistoryPage(deps: PageDeps) {
         });
         deps.deleteAll.disabled = metas.length === 0;
         deps.status.textContent = isRecording ? '' : 'Recording is off (Options → Record code history). Nothing new is recorded.';
+        const nextJson = session ? JSON.stringify(session) : null;
+        if (hasRenderedDetail && nextJson === lastDetailJson) {
+            return;
+        }
+
+        hasRenderedDetail = true;
+        lastDetailJson = nextJson;
         if (session) {
             renderSession(deps.detail, session, {onExport: exportSession, onDelete: deleteSession}, open);
         } else {
