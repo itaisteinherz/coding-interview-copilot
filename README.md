@@ -83,3 +83,7 @@ git push origin main --follow-tags
 ```
 
 The tag runs the release workflow. It checks the tag against both versions, runs the full gate, writes a changelog from the Conventional Commits, and publishes a GitHub release with the zipped extension.
+
+## License
+
+AGPL-3.0 © [Itai Steinherz](https://github.com/itaisteinherz)
