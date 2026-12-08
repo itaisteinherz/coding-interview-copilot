@@ -14,7 +14,7 @@
 export PATH=$HOME/.local/node/bin:$PATH
 npm run build
 
-# Mock mode (default): a local fake Responses API (scripts/mock-llm.mjs), no network key needed.
+# Mock mode (default): a local fake Responses API (tests/e2e/mock-llm.mjs), no network key needed.
 node scripts/demo.mjs
 
 # Live mode: Together AI, base URL https://api.together.ai/v1, model zai-org/GLM-5.3-Flash (override with DEMO_MODEL),
@@ -87,12 +87,12 @@ no traffic caused by the extension.
 ### Automated check
 
 ```bash
-npm run build && node scripts/check-privacy.mjs
+npm run build && node tests/e2e/check-privacy.mjs
 ```
 
 It needs network access to rustpad.io and `/usr/bin/chromium`, so it is not a CI step. One headless Chromium with the
 extension opens two tabs on a fresh pad (`#cic-privacy-<timestamp>`): the candidate types, the interviewer is marked.
-A mock provider (`scripts/mock-llm.mjs`, 8 s delay) returns single-line and multi-line issues, and the candidate edits
+A mock provider (`tests/e2e/mock-llm.mjs`, 8 s delay) returns single-line and multi-line issues, and the candidate edits
 one issue's line while the review is running. Before the measured window the interviewer is given a non-default
 selection (a word on line 2). It asserts: (a) decorations on the mapped lines and none on the edited line, (b) no
 decorations, no `.cic-line`/`.cic-bar` and no `#cic-highlight-style` in the candidate (and that the interviewer does
@@ -117,15 +117,15 @@ screen, so they are visible to anyone watching a screen share.
 
 ## Code history
 
-`node scripts/check-history.mjs [outDir]` (after `npm run build`) drives two headless browsers on a fresh rustpad.io pad
+`node tests/e2e/check-history.mjs [outDir]` (after `npm run build`) drives two headless browsers on a fresh rustpad.io pad
 with the mock provider: the candidate (no extension) types three bursts, the first with a 1.5 s pause inside it; the
 interviewer analyzes after the second and the third burst, then opens the History page with the panel's **History**
 link. It checks: "Record code history" is on by default; one session whose pad URL includes the `#id`; three snapshots
-(the in-burst pause coalesced); both reviews with the panel's scores; timeline order snapshot, snapshot, review,
-snapshot, review; the final snapshot equals the pad text and each review references a stored snapshot; **Export
-Markdown** downloads `interview-<pad>-<date>.md` with three code and two review headings, a longer fence around the
-code that contains ```` ``` ````, and `diff` blocks. It writes `history-light.png`, `history-dark.png`,
-`panel-header.png` and the exported Markdown to `outDir` (default `demo-output/history/`).
+(the in-burst pause coalesced); both reviews in the progress rail with the panel's scores and content summaries, code
+drawers collapsed by default, and clicking **View code** on the final step showing every line; the final snapshot equals
+the pad text and each review references a stored snapshot; **Export** downloads `interview-<pad>-<date>.md` with three
+code and two review headings, a longer fence around the code that contains ```` ``` ````, and `diff` blocks. It writes
+`history-light.png`, `history-dark.png`, `panel-header.png` and the exported Markdown to `outDir` (default `demo-output/history/`).
 
 Manual checks:
 

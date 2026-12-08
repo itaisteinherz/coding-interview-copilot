@@ -1,11 +1,11 @@
-// E2E check of pads on other sites, with the mock LLM (scripts/mock-llm.mjs): serves the fixture pads in
-// scripts/fixtures/pads (Monaco exposed as window.monaco, CodeMirror 5, CodeMirror 6 in a current build and
+// E2E check of pads on other sites, with the mock LLM (tests/e2e/mock-llm.mjs): serves the fixture pads in
+// tests/e2e/fixtures/pads (Monaco exposed as window.monaco, CodeMirror 5, CodeMirror 6 in a current build and
 // in one from before 6.39, all from a CDN at pinned versions) on http://127.0.0.1:<port>, adds that origin in
 // Options, then for each pad: the panel gets a review, the highlights appear on the right lines, hovering a
 // panel row adds the active highlight, clicking a row scrolls the editor, and the extension changes no text
 // (the fixture counts the editor's change events) and sends nothing to the pad's site.
 //
-//   node scripts/check-pads.mjs        (builds first; needs network for the CDN scripts)
+//   node tests/e2e/check-pads.mjs        (builds first; needs network for the CDN scripts)
 import {execFileSync} from 'node:child_process';
 import {
     cpSync,
@@ -34,7 +34,7 @@ const check = (name, ok, detail = '') => {
 const issue = (line, endLine, severity, message) => ({
     line, endLine, severity, category: 'bug', message,
 });
-// Line numbers match scripts/fixtures/pads/code.js; lines 35-36 start below the 300 px editors.
+// Line numbers match tests/e2e/fixtures/pads/code.js; lines 35-36 start below the 300 px editors.
 const REVIEW = {
     score: 3,
     changeSummary: 'Wrote nested-loop two_sum solution with main entry point',
@@ -167,7 +167,7 @@ cpSync(path.resolve('dist'), dist, {recursive: true});
 const manifest = JSON.parse(readFileSync(path.join(dist, 'manifest.json'), 'utf8'));
 manifest.host_permissions.push('http://127.0.0.1/*');
 writeFileSync(path.join(dist, 'manifest.json'), JSON.stringify(manifest));
-const root = path.resolve('scripts/fixtures/pads');
+const root = path.resolve('tests/e2e/fixtures/pads');
 const types = {'.html': 'text/html', '.js': 'text/javascript'};
 const served = [];
 const server = createServer((request, response) => {

@@ -1,8 +1,8 @@
-// E2E check of the code history on the real rustpad.io, with the mock LLM (scripts/mock-llm.mjs):
+// E2E check of the code history on the real rustpad.io, with the mock LLM (tests/e2e/mock-llm.mjs):
 // a candidate browser (no extension) types in three bursts, the interviewer (extension) analyzes twice,
 // then the History page must show one session with the bursts' snapshots and both reviews, and export Markdown.
 //
-//   npm run build && node scripts/check-history.mjs [outDir]
+//   npm run build && node tests/e2e/check-history.mjs [outDir]
 //
 // Writes history-light.png, history-dark.png, panel-header.png and the exported interview-*.md to outDir (default demo-output/history).
 import {
