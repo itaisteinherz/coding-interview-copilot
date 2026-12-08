@@ -34,6 +34,7 @@ export const reviewSchema = z.object({
     // After the issues, so the model summarizes the issues it has already listed.
     issues: z.array(issueSchema),
     summary: summarySchema,
+    changeSummary: z.string(),
     questions: z.array(questionSchema),
 });
 

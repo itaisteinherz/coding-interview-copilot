@@ -131,6 +131,7 @@ export function addReview(s: Session, review: Review, snap: Snapshot, {now, prob
         score: review.score,
         scale: review.scale,
         summary: review.summary,
+        ...(review.changeSummary !== undefined && review.changeSummary.trim() !== '' && {changeSummary: review.changeSummary.trim()}),
         issues: review.issues,
         questions: review.questions,
         model: review.servedBy,

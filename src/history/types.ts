@@ -20,6 +20,7 @@ export type HistoryReview = {
     score: number;
     scale: ScoreScale;
     summary: ReviewSummary;
+    changeSummary?: string;
     issues: Issue[];
     questions: Question[];
     model: string;

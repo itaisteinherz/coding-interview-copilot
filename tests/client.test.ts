@@ -36,6 +36,7 @@ const parsed = {
         weaknesses: 'Dead helper function.',
         complexity: 'O(n) time, O(1) space.',
     },
+    changeSummary: 'Added placeholder helper function',
     issues: [{
         line: null, endLine: null, severity: 'info', category: 'style', message: 'm',
     }], questions: [{question: 'q', why: 'w', lines: [1]}],
@@ -411,6 +412,19 @@ describe('reviewCode', () => {
         ])('accepts %s', async (_name, p) => {
             expect(isError(await run(p))).toBe(false);
         });
+
+        it('normalizes changeSummary to a trimmed single line and falls back to summary.overall when degenerate', async () => {
+            const clean = await run({changeSummary: '  Added   sliding\n  window\tguard  '}) as Review;
+            expect(isError(clean)).toBe(false);
+            expect(clean.changeSummary).toBe('Added sliding window guard');
+
+            for (const bad of ['', ' \t ', '...', '["a"]']) {
+                // eslint-disable-next-line no-await-in-loop -- sequential assertions per degenerate input
+                const result = await run({changeSummary: bad}) as Review;
+                expect(isError(result)).toBe(false);
+                expect(result.changeSummary).toBe(parsed.summary.overall);
+            }
+        });
     });
     it('bad-output when the reply text is not JSON', async () => {
         const out = [{type: 'message', content: [{type: 'output_text', text: '{"score": 4'}]}];
@@ -733,7 +747,7 @@ describe('reviewSchema issues', () => {
     const withIssue = (issue: object) => ({
         score: 1, summary: {
             overall: 'o', strengths: 's', weaknesses: 'w', complexity: 'c',
-        }, issues: [issue], questions: [],
+        }, changeSummary: 'Added helper', issues: [issue], questions: [],
     });
     const base = {severity: 'info', category: 'style', message: 'm'};
     it('accepts endLine null and an int', () => {
@@ -750,7 +764,7 @@ describe('reviewSchema summary', () => {
         overall: 'o', strengths: 's', weaknesses: 'w', complexity: 'c',
     };
     const review = (extra: object) => ({
-        score: 1, issues: [], questions: [], ...extra,
+        score: 1, issues: [], changeSummary: 'Added helper', questions: [], ...extra,
     });
     it('requires the four labelled summary points (weaknesses, not "issues": GLM-5.3-Flash confused that with the issues array)', () => {
         expect(reviewSchema.safeParse(review({summary})).success).toBe(true);
@@ -759,7 +773,7 @@ describe('reviewSchema summary', () => {
     });
     it('is strict JSON schema: every summary key required, no additional properties, no free-text rationale', () => {
         const schema = REVIEW_FORMAT.schema as any;
-        expect(schema.required).toEqual(['score', 'issues', 'summary', 'questions']);
+        expect(schema.required).toEqual(['score', 'issues', 'summary', 'changeSummary', 'questions']);
         expect(schema.additionalProperties).toBe(false);
         expect(schema.properties.scoreRationale).toBeUndefined();
         const s = schema.properties.summary;
