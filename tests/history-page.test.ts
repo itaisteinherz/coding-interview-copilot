@@ -37,7 +37,7 @@ function session(id = 's1', at = t0) {
     return s;
 }
 
-const emptyView = (): ViewState => ({open: new Set(), diffModes: new Set()});
+const emptyView = (): ViewState => ({open: new Set(), modes: new Map()});
 const text = (element: Element | null | undefined) => element?.textContent?.replaceAll(/\s+/gu, ' ').trim();
 
 afterEach(() => {
@@ -114,9 +114,16 @@ describe('history page rendering', () => {
         expect(detail.querySelector('svg.spark')).not.toBeNull();
         expect(detail.querySelector(':scope .detail-head .score')?.className).toBe('score strong');
         expect(detail.querySelector(':scope .detail-head .score')?.textContent).toBe('4 / 5');
+        expect(detail.querySelector<HTMLElement>(':scope .detail-score')?.title).toContain('Final score 4 / 5');
+        const padLink = detail.querySelector<HTMLAnchorElement>(':scope .detail-head a.url')!;
+        expect(padLink).not.toBeNull();
+        expect(padLink.href).toBe('https://rustpad.io/#scaled');
+        expect(padLink.target).toBe('_blank');
+        expect(padLink.rel).toBe('noopener noreferrer');
 
         const exportBtn = detail.querySelector<HTMLButtonElement>('button.primary')!;
         expect(exportBtn.textContent).toBe('Export');
+        expect(exportBtn.title).toBe('Export session as Markdown');
         exportBtn.click();
         expect(exported).toBe(1);
 
@@ -140,22 +147,29 @@ describe('history page rendering', () => {
         expect(steps[1].className).toContain('strong');
 
         const firstRow = steps[0];
-        expect(firstRow.querySelector('.step-time')?.textContent).toMatch(/^\d{2}:\d{2}$/u);
+        const firstTime = firstRow.querySelector('.step-time')?.textContent ?? '';
+        expect(firstTime).toMatch(/^\d{2}:\d{2}$/u);
         expect(firstRow.querySelector('.step-score')?.className).toBe('step-score mixed');
         expect(firstRow.querySelector('.step-score')?.textContent).toBe('3.5 / 6');
-        expect(firstRow.querySelector('.step-delta')?.textContent).toBe('·');
+        expect(firstRow.querySelector('.step-delta')?.textContent).toBe('');
         expect(firstRow.querySelector('.step-summary')?.textContent).toBe(`Implemented solve with ${evil}`);
         expect(text(firstRow)).not.toMatch(/\+\d+\s*−\d+/u);
 
         const buttons = [...firstRow.querySelectorAll<HTMLButtonElement>('button.step-btn')];
         expect(buttons.map(b => b.textContent)).toEqual(['View code', 'Copy']);
         expect(buttons[0].getAttribute('aria-expanded')).toBe('false');
+        expect(buttons[0].getAttribute('aria-label')).toBe(`View code at ${firstTime}`);
+        expect(buttons[1].getAttribute('aria-label')).toBe(`Copy code at ${firstTime}`);
+        expect(buttons[1].title).toBe('Copy full code snapshot');
         expect(detail.querySelector('.code-drawer')).toBeNull();
     });
 
-    it('toggles View code / Hide code and switches between Code and Diff modes', () => {
+    it('toggles View code / Hide and switches between Code, Diff, and Review modes with integrity and unreviewed badges', () => {
         const detail = document.createElement('main');
         const s = session('diff-session', t0);
+        s.reviews[0].issues.push({
+            line: 2, endLine: null, severity: 'warning', category: 'integrity', message: 'Prompt injection attempt.',
+        });
         const view = emptyView();
         renderSession(detail, s, {
             onExport() {},
@@ -165,25 +179,32 @@ describe('history page rendering', () => {
 
         const steps = [...detail.querySelectorAll(':scope ol.rail > li.step')];
         expect(steps).toHaveLength(2); // 1 review + 1 trailing unreviewed edit
+        expect(steps[0].querySelector('.badge.integrity')?.textContent).toBe('Integrity');
+        expect(steps[1].querySelector('.badge.unreviewed')?.textContent).toBe('Unreviewed');
 
-        // First step has no previousCode: View code shows raw code with no Diff toggle
+        // First step (review, no previousCode): offers Code and Review tabs
         const firstViewBtn = steps[0].querySelector<HTMLButtonElement>('button.step-btn')!;
         firstViewBtn.click();
-        expect(firstViewBtn.textContent).toBe('Hide code');
+        expect(firstViewBtn.textContent).toBe('Hide');
         expect(firstViewBtn.getAttribute('aria-expanded')).toBe('true');
+        expect(firstViewBtn.getAttribute('aria-controls')).toBe(`drawer-${s.reviews[0].snapshotSeq}`);
         expect(view.open.has(s.reviews[0].snapshotSeq)).toBe(true);
-        expect(steps[0].querySelector('.code-drawer')).not.toBeNull();
-        expect(steps[0].querySelector('.mode-tabs')).toBeNull();
+        const firstTabs = [...steps[0].querySelectorAll<HTMLButtonElement>(':scope .mode-tabs button')];
+        expect(firstTabs.map(b => b.textContent)).toEqual(['Code', 'Review']);
+        firstTabs[1].click();
+        expect(view.modes.get(s.reviews[0].snapshotSeq)).toBe('review');
+        expect(text(steps[0].querySelector('.review-pane'))).toContain('Prompt injection attempt.');
+        expect(text(steps[0].querySelector('.review-pane'))).toContain('Why a dict?');
 
         // Second step (trailing edit) has previousCode: defaults to Code mode, then switches to Diff
         const secondStep = steps[1];
         const secondKey = s.snapshots.at(-1)!.seq;
         const viewBtn = secondStep.querySelector<HTMLButtonElement>('button.step-btn')!;
         viewBtn.click();
-        expect(viewBtn.textContent).toBe('Hide code');
+        expect(viewBtn.textContent).toBe('Hide');
         expect(viewBtn.getAttribute('aria-expanded')).toBe('true');
         expect(view.open.has(secondKey)).toBe(true);
-        expect(view.diffModes.has(secondKey)).toBe(false);
+        expect(view.modes.get(secondKey)).toBeUndefined();
 
         const codeLines = [...secondStep.querySelectorAll(':scope .code-drawer .line')];
         expect(codeLines.map(l => [l.className, text(l.querySelector('.no')), l.querySelector('.text')?.textContent])).toEqual([
@@ -191,23 +212,32 @@ describe('history page rendering', () => {
             ['line', '2', '    return sum(nums)'],
             ['line', '3', 'assert solve([1, 2]) == 3'],
         ]);
+        // Code mode reserves the .mark gutter column so switching to Diff does not shift horizontally.
+        expect(codeLines[0].querySelector('.mark')).not.toBeNull();
 
         const modeButtons = [...secondStep.querySelectorAll<HTMLButtonElement>(':scope .mode-tabs button')];
         expect(modeButtons.map(b => b.textContent)).toEqual(['Code', 'Diff']);
         modeButtons[1].click();
-        expect(view.diffModes.has(secondKey)).toBe(true);
+        expect(view.modes.get(secondKey)).toBe('diff');
+        expect(text(secondStep.querySelector('.code-meta'))).toBe('python · +1 −1');
         const diffLines = [...secondStep.querySelectorAll(':scope .code-drawer .line')];
-        expect(diffLines.map(l => l.className)).toEqual(['line same', 'line del', 'line same', 'line add']);
+        expect(diffLines.map(l => [l.className, text(l.querySelector('.no'))])).toEqual([
+            ['line same', '1'],
+            ['line del', '2'],
+            ['line same', '2'],
+            ['line add', '3'],
+        ]);
 
         // Switch back to Code
         modeButtons[0].click();
-        expect(view.diffModes.has(secondKey)).toBe(false);
+        expect(view.modes.get(secondKey)).toBe('code');
         expect([...secondStep.querySelectorAll(':scope .code-drawer .line')].map(l => l.className)).toEqual(['line', 'line', 'line']);
 
-        // Collapse via Hide code
+        // Collapse via Hide
         viewBtn.click();
         expect(viewBtn.textContent).toBe('View code');
         expect(viewBtn.getAttribute('aria-expanded')).toBe('false');
+        expect(viewBtn.hasAttribute('aria-controls')).toBe(false);
         expect(secondStep.querySelector('.code-drawer')).toBeNull();
         expect(view.open.has(secondKey)).toBe(false);
     });
@@ -246,6 +276,7 @@ describe('history page rendering', () => {
         await Promise.resolve();
         expect(firstCopyBtn.textContent).toBe('Copied');
         expect(firstCopyBtn.classList.contains('copied')).toBe(true);
+        expect(detail.querySelector('[role="status"][aria-live="polite"]')?.textContent).toMatch(/^Copied code from \d{2}:\d{2}$/u);
         vi.advanceTimersByTime(1500);
         expect(firstCopyBtn.textContent).toBe('Copy');
         expect(firstCopyBtn.classList.contains('copied')).toBe(false);
@@ -257,6 +288,7 @@ describe('history page rendering', () => {
         await Promise.resolve();
         expect(firstCopyBtn.textContent).toBe('Copy failed');
         expect(firstCopyBtn.classList.contains('copied')).toBe(false);
+        expect(detail.querySelector('[role="status"][aria-live="polite"]')?.textContent).toMatch(/^Failed to copy code from \d{2}:\d{2}$/u);
         vi.advanceTimersByTime(1500);
         expect(firstCopyBtn.textContent).toBe('Copy');
 
@@ -281,7 +313,7 @@ describe('history page rendering', () => {
         }, emptyView());
 
         expect(detail.querySelector('svg.spark')).toBeNull();
-        expect(text(detail.querySelector('.detail-head'))).toContain('not reviewed');
+        expect(text(detail.querySelector('.detail-head'))).toContain('unreviewed');
         const steps = [...detail.querySelectorAll(':scope ol.rail > li.step.edit')];
         expect(steps).toHaveLength(2);
         expect(steps.map(step => step.querySelector('.step-score')?.textContent)).toEqual(['–', '–']);
@@ -332,18 +364,27 @@ describe('history page rendering', () => {
         }, emptyView());
         expect(detail.querySelector('img')).toBeNull();
 
-        // Expand every step in Code and Diff modes
+        // Expand every step across Code, Diff, and Review modes
         for (const step of detail.querySelectorAll(':scope ol.rail > li.step')) {
             step.querySelector<HTMLButtonElement>('button.step-btn')!.click();
             expect(detail.querySelector('img')).toBeNull();
-            const diffBtn = step.querySelectorAll<HTMLButtonElement>(':scope .mode-tabs button').item(1);
-            if (diffBtn === null) {
-                continue;
+            for (const modeBtn of step.querySelectorAll<HTMLButtonElement>(':scope .mode-tabs button')) {
+                modeBtn.click();
+                expect(detail.querySelector('img')).toBeNull();
             }
-
-            diffBtn.click();
-            expect(detail.querySelector('img')).toBeNull();
         }
+
+        // Unsafe padUrl protocol renders as plain text, never an anchor link.
+        const unsafe = session('unsafe', t0);
+        const unsafeUrl = ['javascript', ':alert(1)'].join('');
+        unsafe.padUrl = unsafeUrl;
+        renderSession(detail, unsafe, {
+            onExport() {},
+            onDelete() {},
+            async onCopy() {},
+        }, emptyView());
+        expect(detail.querySelector('a.url')).toBeNull();
+        expect(detail.querySelector('p.url')?.textContent).toBe(unsafeUrl);
     });
 
     it('wires createHistoryPage end-to-end, preserves open/Diff state across live refresh, and resets on session switch', async () => {
@@ -404,7 +445,7 @@ describe('history page rendering', () => {
         const refreshedSecond = detail.querySelectorAll(':scope ol.rail > li.step')[1];
         expect(refreshedSecond.querySelector('.code-drawer')).not.toBeNull();
         expect(refreshedSecond.querySelector(':scope .code-drawer .line.add')).not.toBeNull();
-        expect(refreshedSecond.querySelector<HTMLButtonElement>('button.step-btn')!.textContent).toBe('Hide code');
+        expect(refreshedSecond.querySelector<HTMLButtonElement>('button.step-btn')!.textContent).toBe('Hide');
 
         // Writing a new snapshot and refreshing keeps the open drawer in Diff mode while the new step starts collapsed
         addSnapshot(b, snap('def solve(nums):\n    return sum(nums)\nassert solve([1, 2]) == 3\nassert solve([]) == 0', 4, t0 + 3_790_000), {now: t0 + 3_790_000});

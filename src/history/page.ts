@@ -56,7 +56,7 @@ export function downloadText(fileName: string, text: string, doc: Document = doc
 export function createHistoryPage(deps: PageDeps) {
     let selected = deps.initialId;
     let session: Session | undefined;
-    let view: ViewState = {open: new Set(), diffModes: new Set()};
+    let view: ViewState = {open: new Set(), modes: new Map()};
     let renders = 0;
     let hasRenderedDetail = false;
     let lastDetailJson: string | null = null;
@@ -82,7 +82,7 @@ export function createHistoryPage(deps: PageDeps) {
 
         selected = nextSelected;
         if (loaded?.id !== session?.id) {
-            view = {open: new Set(), diffModes: new Set()};
+            view = {open: new Set(), modes: new Map()};
         }
 
         session = loaded;
@@ -90,6 +90,7 @@ export function createHistoryPage(deps: PageDeps) {
             selected = id;
             void refresh();
         });
+        deps.list.closest('.layout')?.classList.toggle('is-empty', metas.length === 0);
         deps.deleteAll.disabled = metas.length === 0;
         deps.status.textContent = isRecording ? '' : 'Recording is off (Options → Record code history). Nothing new is recorded.';
         const nextJson = session ? JSON.stringify(session) : null;

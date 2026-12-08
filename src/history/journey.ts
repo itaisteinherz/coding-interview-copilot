@@ -25,6 +25,8 @@ export type JourneyStep = {
     title: string;
     code: string | undefined;
     previousCode: string | undefined;
+    review?: HistoryReview;
+    hasIntegrity: boolean;
 };
 
 const DEFINITION_RE = /^\s*(?:export\s+)?(?:async\s+)?(?:def|function|class|fn|func|interface|type)\s+(?<name>[A-Z_a-z]\w*)/u;
@@ -69,13 +71,13 @@ function reviewSummary(review: HistoryReview, index: number): string {
 
 function reviewDelta(previous: HistoryReview | undefined, current: HistoryReview): JourneyDelta {
     if (previous === undefined) {
-        return {dir: 'flat', symbol: '·', title: 'First review'};
+        return {dir: 'flat', symbol: '', title: 'First review'};
     }
 
     const previousScale = scaleOf(previous);
     const currentScale = scaleOf(current);
     if (previousScale === undefined || currentScale === undefined) {
-        return {dir: 'flat', symbol: '·', title: 'Score range not recorded'};
+        return {dir: 'flat', symbol: '', title: 'Score range not recorded'};
     }
 
     if (isSameScale(previousScale, currentScale)) {
@@ -87,7 +89,7 @@ function reviewDelta(previous: HistoryReview | undefined, current: HistoryReview
         };
     }
 
-    return {dir: 'flat', symbol: '·', title: 'The score range changed'};
+    return {dir: 'flat', symbol: '', title: 'The score range changed'};
 }
 
 function firstChangedLineIndex(diff: ReturnType<typeof lineDiff>): number {
@@ -241,6 +243,7 @@ function unreviewedJourney(snapshots: HistorySnapshot[]): JourneyStep[] {
             title: `${clock(snap.at)} — ${summary}`,
             code: snap.code,
             previousCode,
+            hasIntegrity: false,
         };
     });
 }
@@ -296,6 +299,8 @@ export function buildJourney(session: Session): JourneyStep[] {
             title: `#${index + 1} · ${clock(review.at)} · ${formatScore(review.score, scale)} — ${summary}`,
             code: snap?.code,
             previousCode,
+            review,
+            hasIntegrity: review.issues.some(issue => issue.category === 'integrity'),
         });
     }
 
@@ -309,7 +314,7 @@ export function buildJourney(session: Session): JourneyStep[] {
         && lastSnap.code !== lastReviewedCode
         && lastSnap.at >= lastReviewSnapAt
     ) {
-        const summary = `${summarizeCodeChange(lastReviewedCode, lastSnap.code)} (unreviewed)`;
+        const summary = summarizeCodeChange(lastReviewedCode, lastSnap.code);
         steps.push({
             key: allocKey(lastSnap.seq, -(steps.length + 1)),
             kind: 'edit',
@@ -319,9 +324,10 @@ export function buildJourney(session: Session): JourneyStep[] {
             band: null,
             delta: null,
             summary,
-            title: `${clock(lastSnap.at)} — ${summary}`,
+            title: `${clock(lastSnap.at)} — ${summary} (unreviewed)`,
             code: lastSnap.code,
             previousCode: lastReviewedCode,
+            hasIntegrity: false,
         });
     }
 
