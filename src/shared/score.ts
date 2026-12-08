@@ -67,3 +67,17 @@ export function bandOf(score: number, scale: ScoreScale): Band {
 
     return f <= 0.7 ? 'solid' : 'strong';
 }
+
+export type ScoreDelta = {text: string; dir: 'up' | 'down' | 'flat'; word: string};
+
+/**
+Scores are whole or half points: "▲1", "▼0.5", "="; `word` says it before the earlier score ("Up from 3").
+*/
+export function deltaText(from: number, to: number): ScoreDelta {
+    const d = to - from;
+    if (d === 0) {
+        return {text: '=', dir: 'flat', word: 'Same as'};
+    }
+
+    return d > 0 ? {text: `▲${d}`, dir: 'up', word: 'Up from'} : {text: `▼${-d}`, dir: 'down', word: 'Down from'};
+}
