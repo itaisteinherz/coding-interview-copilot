@@ -5,7 +5,7 @@ import globals from 'globals';
 */
 const xoConfig = [
     {
-        ignores: ['dist/**', 'demo-output/**', 'scripts/fixtures/**'],
+        ignores: ['dist/**', 'demo-output/**', 'tests/e2e/fixtures/**'],
     },
     {
         space: 4,
@@ -60,7 +60,7 @@ const xoConfig = [
     },
     {
     // Node CLI scripts; functions passed to page.evaluate run in the browser.
-        files: ['scripts/**', 'build.mjs'],
+        files: ['scripts/**', 'tests/e2e/**', 'build.mjs'],
         languageOptions: {
             globals: {...globals.node, ...globals.browser},
         },

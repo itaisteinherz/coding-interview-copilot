@@ -4,7 +4,7 @@
 // sends nothing to Rustpad (no frames, no CursorData), leaves the selection and focus alone and never changes the pad text.
 // Then hovers issue rows in the panel: the hovered row's lines get the stronger "active" marking on the interviewer only,
 // without scrolling, frames, selection or focus changes, and it goes away when the pointer leaves.
-// Prereqs: `npm run build`. Usage: node scripts/check-privacy.mjs. Exit code 1 on any failed assertion.
+// Prereqs: `npm run build`. Usage: node tests/e2e/check-privacy.mjs. Exit code 1 on any failed assertion.
 import {existsSync, mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
