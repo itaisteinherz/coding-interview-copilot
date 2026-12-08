@@ -1,8 +1,14 @@
 import {readdirSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {describe, expect, it} from 'vitest';
+import {
+    afterEach,
+    describe,
+    expect,
+    it,
+    vi,
+} from 'vitest';
 import {createHistoryPage} from '../src/history/page.js';
-import {renderList, renderSession} from '../src/history/render.js';
+import {renderList, renderSession, type ViewState} from '../src/history/render.js';
 import {
     addReview,
     addSnapshot,
@@ -18,32 +24,55 @@ const evil = '<img src=x onerror="globalThis.pwned=1">';
 
 function session(id = 's1', at = t0) {
     const s = newSession(id, `https://rustpad.io/#${id}`, at);
-    addSnapshot(s, snap('x = 1', 1, at), {now: at, problem: 'Sum two numbers'});
-    addSnapshot(s, snap(`x = 1\ny = "${evil}"`, 2, at + 60_000), {now: at + 60_000});
-    addReview(s, review(`x = 1\ny = "${evil}"`, 2, at + 70_000, {
+    addSnapshot(s, snap('def solve(nums):\n    return 0', 1, at), {now: at, problem: 'Sum two numbers'});
+    addSnapshot(s, snap(`def solve(nums):\n    y = "${evil}"\n    return sum(nums)`, 2, at + 60_000), {now: at + 60_000});
+    addReview(s, review(`def solve(nums):\n    y = "${evil}"\n    return sum(nums)`, 2, at + 70_000, {
         score: 3.5,
         summary: {
             overall: evil, strengths: 'S', weaknesses: 'W', complexity: 'C',
         },
+        changeSummary: `Implemented solve with ${evil}`,
     }), snap('', 2, at + 60_000), {now: at + 70_000});
-    addSnapshot(s, snap('x = 2', 3, at + 120_000), {now: at + 120_000});
+    addSnapshot(s, snap('def solve(nums):\n    return sum(nums)\nassert solve([1, 2]) == 3', 3, at + 120_000), {now: at + 120_000});
     return s;
 }
 
+const emptyView = (): ViewState => ({open: new Set(), diffModes: new Set()});
 const text = (element: Element | null | undefined) => element?.textContent?.replaceAll(/\s+/gu, ' ').trim();
 
+afterEach(() => {
+    vi.useRealTimers();
+});
+
 describe('history page rendering', () => {
-    it('lists index rows as earlier versions stored them (lastScore and lastScale, or neither)', () => {
+    it('lists sessions newest first with band-colored score pills, concise stats, and selection', () => {
         const list = document.createElement('ul');
         const row = (id: string, extra: object) => ({
-            id, padUrl: `https://rustpad.io/#${id}`, startedAt: t0, lastActivityAt: t0, language: 'python', snapshotCount: 1, reviewCount: 1, ...extra,
+            id,
+            padUrl: `https://rustpad.io/#${id}`,
+            startedAt: t0,
+            lastActivityAt: t0 + 120_000,
+            language: 'python',
+            snapshotCount: 4,
+            reviewCount: 1,
+            ...extra,
         }) as unknown as SessionMeta;
-        renderList(list, [row('a', {lastScore: 4, lastScale: {min: 1, max: 5}}), row('b', {lastScore: null}), row('c', {lastScore: 3})], undefined, () => {});
-        expect([...list.querySelectorAll('.score')].map(element => element.textContent)).toEqual(['4 / 5', '–', '–']);
-    });
+        renderList(list, [
+            row('a', {lastScore: 4, lastScale: {min: 1, max: 5}}),
+            row('b', {lastScore: null, reviewCount: 0}),
+            row('c', {lastScore: 3}),
+        ], undefined, () => {});
+        const pills = [...list.querySelectorAll('.score')];
+        expect(pills.map(element => [element.className, element.textContent])).toEqual([
+            ['score strong', '4 / 5'],
+            ['score', '–'],
+            ['score', '–'],
+        ]);
+        const stats = [...list.querySelectorAll('.stats')].map(element => text(element));
+        expect(stats[0]).toBe('2 min · 1 review');
+        expect(stats[1]).toBe('2 min · unreviewed');
+        expect(stats[0]).not.toContain('snapshot');
 
-    it('lists sessions newest first with pad, counts and last score', () => {
-        const list = document.createElement('ul');
         const picked: string[] = [];
         renderList(list, [metaOf(session('old', t0)), metaOf(session('new', t0 + 86_400_000))], 'old', id => {
             picked.push(id);
@@ -51,64 +80,273 @@ describe('history page rendering', () => {
         const items = [...list.querySelectorAll('button.session')];
         expect(items.map(b => (b as HTMLElement).dataset.id)).toEqual(['new', 'old']);
         expect(text(items[1])).toContain('old');
-        expect(text(items[1])).toContain('2 min · 3 snapshots · 1 review');
-        expect(text(items[1])).toContain('3.5 / 6');
+        expect(text(items[1])).toContain('2 min · 1 review');
+        expect(text(items[1])).not.toContain('snapshot');
+        expect(items[1].querySelector('.score')?.className).toBe('score mixed');
+        expect(items[1].querySelector('.score')?.textContent).toBe('3.5 / 6');
         expect(items[1].getAttribute('aria-current')).toBe('true');
         (items[0] as HTMLButtonElement).click();
         expect(picked).toEqual(['new']);
     });
 
-    it('shows a session\'s last score out of its own scale', () => {
-        const s = session('scaled', t0);
-        addReview(s, review('x = 2', 3, t0 + 130_000, {score: 4, scale: {min: 1, max: 5}}), snap('x = 2', 3, t0 + 120_000), {now: t0 + 130_000});
-        const list = document.createElement('ul');
-        renderList(list, [metaOf(s)], 'scaled', () => {});
-        expect(text(list.querySelector('button.session'))).toContain('4 / 5');
-        const root = document.createElement('div');
-        renderSession(root, s, {onExport() {}, onDelete() {}}, new Set());
-        expect(text(root)).toContain('Review 4 / 5');
-        expect(text(root)).toContain('final score 4 / 5');
-    });
-
-    it('shows a timeline of snapshots and reviews, code as text with line numbers and a diff', () => {
+    it('renders session header with sparkline, Export, trash-bin delete icon, problem, and collapsed progress rail', () => {
         const detail = document.createElement('main');
-        const s = session();
-        const open = new Set([s.reviews[0].snapshotSeq]);
+        const s = session('scaled', t0);
+        addReview(s, review('def solve(nums):\n    return sum(nums)\nassert solve([1, 2]) == 3', 3, t0 + 130_000, {
+            score: 4,
+            scale: {min: 1, max: 5},
+            changeSummary: 'Added assertion test case',
+        }), snap('def solve(nums):\n    return sum(nums)\nassert solve([1, 2]) == 3', 3, t0 + 120_000), {now: t0 + 130_000});
+
         let exported = 0;
+        let deleted = 0;
         renderSession(detail, s, {
             onExport() {
                 exported++;
             },
-            onDelete() {},
-        }, open);
-        const entries = [...detail.querySelectorAll(':scope .timeline > .entry')];
-        expect(entries.map(entry => entry.className)).toEqual(['entry snapshot', 'entry snapshot', 'entry review', 'entry snapshot']);
-        expect(text(entries[1].querySelector('summary'))).toMatch(/Code v2 \+1 −0reviewed/u);
-        // The reviewed snapshot is open: full code with line numbers, the added line marked.
-        const lines = [...entries[1].querySelectorAll('.line')];
-        expect(lines.map(l => [l.className, text(l.querySelector('.no')), l.querySelector('.text')?.textContent])).toEqual([
-            ['line same', '1', 'x = 1'],
-            ['line add', '2', `y = "${evil}"`],
-        ]);
-        // Closed snapshot: built when opened.
-        const last = entries[3] as HTMLDetailsElement;
-        expect(last.querySelector('.line')).toBeNull();
-        last.open = true;
-        last.dispatchEvent(new Event('toggle'));
-        expect([...last.querySelectorAll('.line')].map(l => l.className)).toEqual(['line del', 'line del', 'line add']);
-        expect(open.has(s.snapshots[2].seq)).toBe(true);
-        // The review: score, bullets, issues, questions.
-        expect(text(entries[2].querySelector('h3'))).toContain('Review 3.5 / 6');
-        expect([...entries[2].querySelectorAll(':scope ul.summary li')].map(li => text(li))).toEqual([`Overall: ${evil}`, 'Strengths: S', 'Issues: W', 'Complexity: C']);
-        expect(text(entries[2].querySelector('ul.issues'))).toContain('L2–3 · bug Off by one.');
-        expect(text(entries[2].querySelector('ol.questions'))).toContain('Why a dict?');
-        // Candidate code and model text never become markup.
-        expect(detail.querySelector('img')).toBeNull();
-        (detail.querySelector<HTMLButtonElement>('button.primary')!).click();
+            onDelete() {
+                deleted++;
+            },
+            async onCopy() {},
+        }, emptyView());
+
+        expect(text(detail.querySelector('h2'))).toBe('scaled');
+        expect(detail.querySelector('svg.spark')).not.toBeNull();
+        expect(detail.querySelector(':scope .detail-head .score')?.className).toBe('score strong');
+        expect(detail.querySelector(':scope .detail-head .score')?.textContent).toBe('4 / 5');
+
+        const exportBtn = detail.querySelector<HTMLButtonElement>('button.primary')!;
+        expect(exportBtn.textContent).toBe('Export');
+        exportBtn.click();
         expect(exported).toBe(1);
+
+        const trashButton = detail.querySelector<HTMLButtonElement>('button.danger.icon-btn')!;
+        expect(trashButton).not.toBeNull();
+        expect(trashButton.getAttribute('aria-label')).toBe('Delete session');
+        expect(trashButton.getAttribute('title')).toBe('Delete session');
+        expect(trashButton.querySelector('svg')).not.toBeNull();
+        trashButton.click();
+        expect(deleted).toBe(1);
+
+        const problem = detail.querySelector('details.problem');
+        expect(problem).not.toBeNull();
+        expect(text(problem?.querySelector('summary'))).toBe('Problem statement');
+        expect(text(problem?.querySelector('.pre'))).toBe('Sum two numbers');
+
+        const steps = [...detail.querySelectorAll(':scope ol.rail > li.step')];
+        expect(steps).toHaveLength(2);
+        expect(steps[0].className).toContain('review');
+        expect(steps[1].className).toContain('latest-review');
+        expect(steps[1].className).toContain('strong');
+
+        const firstRow = steps[0];
+        expect(firstRow.querySelector('.step-time')?.textContent).toMatch(/^\d{2}:\d{2}$/u);
+        expect(firstRow.querySelector('.step-score')?.className).toBe('step-score mixed');
+        expect(firstRow.querySelector('.step-score')?.textContent).toBe('3.5 / 6');
+        expect(firstRow.querySelector('.step-delta')?.textContent).toBe('·');
+        expect(firstRow.querySelector('.step-summary')?.textContent).toBe(`Implemented solve with ${evil}`);
+        expect(text(firstRow)).not.toMatch(/\+\d+\s*−\d+/u);
+
+        const buttons = [...firstRow.querySelectorAll<HTMLButtonElement>('button.step-btn')];
+        expect(buttons.map(b => b.textContent)).toEqual(['View code', 'Copy']);
+        expect(buttons[0].getAttribute('aria-expanded')).toBe('false');
+        expect(detail.querySelector('.code-drawer')).toBeNull();
     });
 
-    it('loads from storage, exports the selected session and deletes with confirmation', async () => {
+    it('toggles View code / Hide code and switches between Code and Diff modes', () => {
+        const detail = document.createElement('main');
+        const s = session('diff-session', t0);
+        const view = emptyView();
+        renderSession(detail, s, {
+            onExport() {},
+            onDelete() {},
+            async onCopy() {},
+        }, view);
+
+        const steps = [...detail.querySelectorAll(':scope ol.rail > li.step')];
+        expect(steps).toHaveLength(2); // 1 review + 1 trailing unreviewed edit
+
+        // First step has no previousCode: View code shows raw code with no Diff toggle
+        const firstViewBtn = steps[0].querySelector<HTMLButtonElement>('button.step-btn')!;
+        firstViewBtn.click();
+        expect(firstViewBtn.textContent).toBe('Hide code');
+        expect(firstViewBtn.getAttribute('aria-expanded')).toBe('true');
+        expect(view.open.has(s.reviews[0].snapshotSeq)).toBe(true);
+        expect(steps[0].querySelector('.code-drawer')).not.toBeNull();
+        expect(steps[0].querySelector('.mode-tabs')).toBeNull();
+
+        // Second step (trailing edit) has previousCode: defaults to Code mode, then switches to Diff
+        const secondStep = steps[1];
+        const secondKey = s.snapshots.at(-1)!.seq;
+        const viewBtn = secondStep.querySelector<HTMLButtonElement>('button.step-btn')!;
+        viewBtn.click();
+        expect(viewBtn.textContent).toBe('Hide code');
+        expect(viewBtn.getAttribute('aria-expanded')).toBe('true');
+        expect(view.open.has(secondKey)).toBe(true);
+        expect(view.diffModes.has(secondKey)).toBe(false);
+
+        const codeLines = [...secondStep.querySelectorAll(':scope .code-drawer .line')];
+        expect(codeLines.map(l => [l.className, text(l.querySelector('.no')), l.querySelector('.text')?.textContent])).toEqual([
+            ['line', '1', 'def solve(nums):'],
+            ['line', '2', '    return sum(nums)'],
+            ['line', '3', 'assert solve([1, 2]) == 3'],
+        ]);
+
+        const modeButtons = [...secondStep.querySelectorAll<HTMLButtonElement>(':scope .mode-tabs button')];
+        expect(modeButtons.map(b => b.textContent)).toEqual(['Code', 'Diff']);
+        modeButtons[1].click();
+        expect(view.diffModes.has(secondKey)).toBe(true);
+        const diffLines = [...secondStep.querySelectorAll(':scope .code-drawer .line')];
+        expect(diffLines.map(l => l.className)).toEqual(['line same', 'line del', 'line same', 'line add']);
+
+        // Switch back to Code
+        modeButtons[0].click();
+        expect(view.diffModes.has(secondKey)).toBe(false);
+        expect([...secondStep.querySelectorAll(':scope .code-drawer .line')].map(l => l.className)).toEqual(['line', 'line', 'line']);
+
+        // Collapse via Hide code
+        viewBtn.click();
+        expect(viewBtn.textContent).toBe('View code');
+        expect(viewBtn.getAttribute('aria-expanded')).toBe('false');
+        expect(secondStep.querySelector('.code-drawer')).toBeNull();
+        expect(view.open.has(secondKey)).toBe(false);
+    });
+
+    it('handles Copy button success, failure, and disabled buttons when snapshot is missing', async () => {
+        vi.useFakeTimers();
+        const detail = document.createElement('main');
+        const s = session('copy-session', t0);
+        // Add a second review pointing to a missing snapshot seq
+        addReview(s, review('def missing(): pass', 9, t0 + 180_000, {
+            score: 4,
+            changeSummary: 'Reviewed missing snapshot',
+        }), snap('def missing(): pass', 9, t0 + 180_000), {now: t0 + 180_000});
+        const missingSeq = s.reviews[1].snapshotSeq;
+        s.snapshots = s.snapshots.filter(item => item.seq !== missingSeq);
+
+        const copied: string[] = [];
+        let shouldFail = false;
+        renderSession(detail, s, {
+            onExport() {},
+            onDelete() {},
+            async onCopy(code) {
+                copied.push(code);
+                if (shouldFail) {
+                    throw new Error('clipboard denied');
+                }
+            },
+        }, emptyView());
+
+        const steps = [...detail.querySelectorAll(':scope ol.rail > li.step')];
+        const firstCopyBtn = steps[0].querySelectorAll<HTMLButtonElement>('button.step-btn')[1];
+
+        // Success path
+        firstCopyBtn.click();
+        expect(copied).toEqual([`def solve(nums):\n    y = "${evil}"\n    return sum(nums)`]);
+        await Promise.resolve();
+        expect(firstCopyBtn.textContent).toBe('Copied');
+        expect(firstCopyBtn.classList.contains('copied')).toBe(true);
+        vi.advanceTimersByTime(1500);
+        expect(firstCopyBtn.textContent).toBe('Copy');
+        expect(firstCopyBtn.classList.contains('copied')).toBe(false);
+
+        // Failure path (no unhandled rejection)
+        shouldFail = true;
+        firstCopyBtn.click();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(firstCopyBtn.textContent).toBe('Copy failed');
+        expect(firstCopyBtn.classList.contains('copied')).toBe(false);
+        vi.advanceTimersByTime(1500);
+        expect(firstCopyBtn.textContent).toBe('Copy');
+
+        // Missing snapshot step: both View code and Copy are disabled
+        const missingButtons = [...steps[1].querySelectorAll<HTMLButtonElement>('button.step-btn')];
+        expect(missingButtons.map(b => b.disabled)).toEqual([true, true]);
+    });
+
+    it('renders unreviewed-only sessions as edit milestones and empty sessions with an empty state', async () => {
+        const unreviewed = newSession('unrev', 'https://rustpad.io/#unrev', t0);
+        addSnapshot(unreviewed, snap('def foo():\n    return 1', 1, t0), {now: t0});
+        addSnapshot(unreviewed, snap('def foo():\n    return 1\ndef bar():\n    return 2', 2, t0 + (6 * 60_000)), {now: t0 + (6 * 60_000)});
+
+        const detail = document.createElement('main');
+        const copied: string[] = [];
+        renderSession(detail, unreviewed, {
+            onExport() {},
+            onDelete() {},
+            async onCopy(code) {
+                copied.push(code);
+            },
+        }, emptyView());
+
+        expect(detail.querySelector('svg.spark')).toBeNull();
+        expect(text(detail.querySelector('.detail-head'))).toContain('not reviewed');
+        const steps = [...detail.querySelectorAll(':scope ol.rail > li.step.edit')];
+        expect(steps).toHaveLength(2);
+        expect(steps.map(step => step.querySelector('.step-score')?.textContent)).toEqual(['–', '–']);
+        expect(steps.map(step => step.querySelector('.step-summary')?.textContent)).toEqual(['Defined foo', 'Added bar']);
+
+        const [viewBtn, copyBtn] = [...steps[0].querySelectorAll<HTMLButtonElement>('button.step-btn')];
+        viewBtn.click();
+        expect(steps[0].querySelector('.code-drawer')).not.toBeNull();
+        copyBtn.click();
+        await Promise.resolve();
+        expect(copied).toEqual(['def foo():\n    return 1']);
+
+        // Empty session (0 snapshots)
+        const empty = newSession('empty', 'https://rustpad.io/#empty', t0);
+        renderSession(detail, empty, {
+            onExport() {},
+            onDelete() {},
+            async onCopy() {},
+        }, emptyView());
+        expect(detail.querySelector('ol.rail')).toBeNull();
+        expect(detail.querySelector('.empty')).not.toBeNull();
+    });
+
+    it('renders pre-v0.6.0 sessions lacking scale and structured summary without throwing or sparkline', () => {
+        const legacy = session('legacy', t0);
+        const r = legacy.reviews[0] as unknown as Record<string, unknown>;
+        delete r.scale;
+        delete r.changeSummary;
+        r.summary = 'Legacy free-text summary.';
+        const detail = document.createElement('main');
+        renderSession(detail, legacy, {
+            onExport() {},
+            onDelete() {},
+            async onCopy() {},
+        }, emptyView());
+        expect(detail.querySelector('svg.spark')).toBeNull();
+        expect(detail.querySelector(':scope ol.rail > li.step .step-score')?.textContent).toBe('3.5');
+        expect(detail.querySelector(':scope ol.rail > li.step .step-summary')?.textContent).toBe('Legacy free-text summary.');
+    });
+
+    it('never turns candidate code or model text into HTML markup (collapsed or expanded)', () => {
+        const detail = document.createElement('main');
+        const s = session('xss', t0);
+        renderSession(detail, s, {
+            onExport() {},
+            onDelete() {},
+            async onCopy() {},
+        }, emptyView());
+        expect(detail.querySelector('img')).toBeNull();
+
+        // Expand every step in Code and Diff modes
+        for (const step of detail.querySelectorAll(':scope ol.rail > li.step')) {
+            step.querySelector<HTMLButtonElement>('button.step-btn')!.click();
+            expect(detail.querySelector('img')).toBeNull();
+            const diffBtn = step.querySelectorAll<HTMLButtonElement>(':scope .mode-tabs button').item(1);
+            if (diffBtn === null) {
+                continue;
+            }
+
+            diffBtn.click();
+            expect(detail.querySelector('img')).toBeNull();
+        }
+    });
+
+    it('wires createHistoryPage end-to-end, preserves open/Diff state across live refresh, and resets on session switch', async () => {
         const fake = fakeStorage();
         const a = session('a', t0);
         const b = session('b', t0 + 3_600_000);
@@ -119,6 +357,7 @@ describe('history page rendering', () => {
         const clearButton = document.createElement('button');
         const status = document.createElement('p');
         const downloads: Array<[string, string]> = [];
+        const copied: string[] = [];
         const answers = [false, true, true];
         const page = createHistoryPage({
             storage: fake.storage,
@@ -131,17 +370,71 @@ describe('history page rendering', () => {
             download(name, body) {
                 downloads.push([name, body]);
             },
+            async copyCode(code) {
+                copied.push(code);
+            },
             isRecording: async () => false,
         });
         await page.refresh();
         expect(page.selectedId).toBe('b');
         expect(status.textContent).toContain('Recording is off');
-        (detail.querySelector<HTMLButtonElement>('button.primary')!).click();
+        // All code drawers start collapsed
+        expect(detail.querySelector('.code-drawer')).toBeNull();
+
+        // Copy button calls deps.copyCode with milestone's exact code
+        const steps = [...detail.querySelectorAll(':scope ol.rail > li.step')];
+        steps[0].querySelectorAll<HTMLButtonElement>('button.step-btn')[1].click();
+        expect(copied).toEqual([`def solve(nums):\n    y = "${evil}"\n    return sum(nums)`]);
+
+        // Open second step (trailing edit) and toggle Diff mode, then write a new snapshot and refresh
+        const secondStep = steps[1];
+        secondStep.querySelector<HTMLButtonElement>('button.step-btn')!.click();
+        secondStep.querySelectorAll<HTMLButtonElement>(':scope .mode-tabs button')[1].click();
+        expect(secondStep.querySelector(':scope .code-drawer .line.add')).not.toBeNull();
+
+        // Add another snapshot (earlier seq stays the same? No, trailing edit updates to new seq, so open the review step
+        // or add a review so the second step's key stays present — let's test on the trailing edit's seq or a reviewed step with previousCode!)
+        addReview(b, review('def solve(nums):\n    return sum(nums)\nassert solve([1, 2]) == 3', 3, t0 + 3_730_000, {
+            score: 4.5,
+            changeSummary: 'Added assertion',
+        }), snap('def solve(nums):\n    return sum(nums)\nassert solve([1, 2]) == 3', 3, t0 + 3_720_000), {now: t0 + 3_730_000});
+        await saveSession(fake.storage, b, {a: metaOf(a), b: metaOf(b)});
+        await page.refresh();
+
+        // That step (seq 3) is still open and still in Diff mode after live refresh!
+        const refreshedSecond = detail.querySelectorAll(':scope ol.rail > li.step')[1];
+        expect(refreshedSecond.querySelector('.code-drawer')).not.toBeNull();
+        expect(refreshedSecond.querySelector(':scope .code-drawer .line.add')).not.toBeNull();
+        expect(refreshedSecond.querySelector<HTMLButtonElement>('button.step-btn')!.textContent).toBe('Hide code');
+
+        // Writing a new snapshot and refreshing keeps the open drawer in Diff mode while the new step starts collapsed
+        addSnapshot(b, snap('def solve(nums):\n    return sum(nums)\nassert solve([1, 2]) == 3\nassert solve([]) == 0', 4, t0 + 3_790_000), {now: t0 + 3_790_000});
+        await saveSession(fake.storage, b, {a: metaOf(a), b: metaOf(b)});
+        await page.refresh();
+        const afterSnapSteps = [...detail.querySelectorAll(':scope ol.rail > li.step')];
+        expect(afterSnapSteps).toHaveLength(3);
+        expect(afterSnapSteps[1].querySelector(':scope .code-drawer .line.add')).not.toBeNull();
+        expect(afterSnapSteps[2].querySelector('.code-drawer')).toBeNull();
+
+        // Switching to session 'a' resets drawers to collapsed
+        list.querySelector<HTMLButtonElement>('button.session[data-id="a"]')!.click();
+        await new Promise(r => {
+            setTimeout(r, 50);
+        });
+        expect(page.selectedId).toBe('a');
+        expect(detail.querySelector('.code-drawer')).toBeNull();
+
+        // Switch back to 'b' and test Export, Delete, Delete all
+        list.querySelector<HTMLButtonElement>('button.session[data-id="b"]')!.click();
+        await new Promise(r => {
+            setTimeout(r, 50);
+        });
+        detail.querySelector<HTMLButtonElement>('button.primary')!.click();
         expect(downloads[0][0]).toMatch(/^interview-b-2026-11-19-\d{4}\.md$/u);
         expect(downloads[0][1]).toContain('# Interview: b');
 
         const del = () => {
-            detail.querySelector<HTMLButtonElement>('button.danger')!.click();
+            detail.querySelector<HTMLButtonElement>('button.danger.icon-btn')!.click();
         };
 
         del(); // Declined
@@ -182,6 +475,7 @@ describe('history page rendering', () => {
                 status: document.createElement('p'),
                 confirm: () => false,
                 download() {},
+                async copyCode() {},
                 isRecording: async () => true,
                 initialPad,
             });
@@ -192,17 +486,6 @@ describe('history page rendering', () => {
         expect(await open('https://rustpad.io/#a')).toBe('a2');
         expect(await open('https://rustpad.io/#unknown')).toBe('b');
         expect(await open()).toBe('b');
-    });
-
-    it('renders pre-v0.6.0 sessions lacking scale and structured summary without throwing', () => {
-        const legacy = session('legacy', t0);
-        const r = legacy.reviews[0] as unknown as Record<string, unknown>;
-        delete r.scale;
-        r.summary = 'Legacy free-text summary.';
-        const detail = document.createElement('main');
-        renderSession(detail, legacy, {onExport() {}, onDelete() {}}, new Set());
-        expect(text(detail)).toContain('Review 3.5');
-        expect(text(detail)).toContain('Legacy free-text summary.');
     });
 
     it('src/history never assigns innerHTML (all text goes in as text nodes)', () => {
