@@ -135,6 +135,22 @@ describe('relay resync', () => {
             post.mockRestore();
         }
     });
+
+    it('asks the bridge for a fresh snapshot on hashchange and stops after cleanup', () => {
+        const post = vi.spyOn(window, 'postMessage');
+        const stop = startRelay(window, vi.fn());
+        try {
+            post.mockClear();
+            window.dispatchEvent(new HashChangeEvent('hashchange'));
+            expect(post).toHaveBeenCalledWith({source: 'coding-interview-copilot-relay', type: 'resync'}, window.location.origin);
+            stop();
+            post.mockClear();
+            window.dispatchEvent(new HashChangeEvent('hashchange'));
+            expect(post).not.toHaveBeenCalled();
+        } finally {
+            post.mockRestore();
+        }
+    });
 });
 
 describe('relay highlights plumbing', () => {

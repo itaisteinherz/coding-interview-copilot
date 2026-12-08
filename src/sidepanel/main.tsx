@@ -3,7 +3,7 @@ import {PACKS_KEY, getPacks} from '../packs.js';
 import {SETTINGS_KEY, getSettings} from '../settings.js';
 import type {Pack} from '../shared/pack.js';
 import type {PanelState} from '../shared/types.js';
-import {PanelConnection, pinnedTabId} from './connection.js';
+import {isTabPanelMode, PanelConnection, pinnedTabId} from './connection.js';
 import {HoverSender} from './hover.js';
 import {Panel, type PanelActions} from './panel.js';
 import type {PanelSettings} from './setup.js';
@@ -11,7 +11,8 @@ import type {Jump} from './ui.js';
 
 const app = document.querySelector('#app')!;
 const pinned = pinnedTabId(location.search);
-const tabKey = `cic.panel.tab${pinned === undefined ? '' : `.${pinned}`}`;
+const isTabPanel = isTabPanelMode(location.search);
+const tabKey = pinned === undefined || isTabPanel ? 'cic.panel.tab' : `cic.panel.tab.${pinned}`;
 
 const NO_PAD: PanelState = {
     status: 'no-pad', snapshot: null, review: null, error: null, stale: false, problem: '', progress: null, totalUsage: null, timeline: [], changes: null, asked: [], padUrl: null, pack: null,
@@ -159,7 +160,20 @@ if (pinned === undefined) {
     });
 }
 
+if (isTabPanel) {
+    // Pause auto-analyze if Chrome keeps a hidden tab-specific side panel alive while another tab is active.
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+            conn.disconnect();
+        } else {
+            void conn.connect();
+        }
+    });
+}
+
 show(NO_PAD);
 void loadSettings();
 void loadPacks();
-void conn.connect();
+if (!isTabPanel || document.visibilityState !== 'hidden') {
+    void conn.connect();
+}

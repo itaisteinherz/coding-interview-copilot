@@ -4,7 +4,13 @@ import {
     it,
     vi,
 } from 'vitest';
-import {createBackground, type PortLike} from '../src/background/service-worker.js';
+import {
+    createBackground,
+    senderPadUrl,
+    toggleTabSidePanel,
+    type PortLike,
+    type SidePanelApi,
+} from '../src/background/service-worker.js';
 import {TabStore} from '../src/background/store.js';
 import {DEFAULT_SETTINGS as SHIPPED_DEFAULTS, originOf} from '../src/settings.js';
 import type {Pack} from '../src/shared/pack.js';
@@ -242,7 +248,9 @@ describe('service worker regression fixes', () => {
         await flush();
         expect(p.sent.at(-1)!.state.review).not.toBeNull();
 
+        expect(bg.hasTab(3)).toBe(true);
         bg.onTabLeftPad(3);
+        expect(bg.hasTab(3)).toBe(false);
         expect(store.has(3)).toBe(false);
         expect(removeTab).toHaveBeenCalledWith(3);
         expect(p.sent.at(-1)!.state.status).toBe('no-pad');
@@ -387,5 +395,82 @@ describe('service worker regression fixes', () => {
         releasePacks([]);
         await flush();
         expect(store.isArmed(9)).toBe(false);
+    });
+
+    it('senderPadUrl prefers sender.tab.url (with dynamic #padId) over sender.url', () => {
+        expect(senderPadUrl({url: 'https://rustpad.io/', tab: {url: 'https://rustpad.io/#yfikUl'}}))
+            .toBe('https://rustpad.io/#yfikUl');
+        expect(senderPadUrl({url: 'https://rustpad.io/#a'}))
+            .toBe('https://rustpad.io/#a');
+        expect(senderPadUrl({tab: {}})).toBeUndefined();
+    });
+
+    it('a new rustpad tab does not inherit the previous pad\'s chosen pack when keyed by full tab URL', async () => {
+        const pads = new Map<string, {problem: string; packId?: string}>();
+        const p1 = pack('p1', 'Two Sum', 'Find two indices');
+        const bg = createBackground({
+            store: new TabStore(),
+            getSettings: async () => DEFAULT_SETTINGS,
+            reviewCode: vi.fn(),
+            getPacks: async () => [p1],
+            loadPad: async url => pads.get(url),
+            async savePad(url, rec) {
+                pads.set(url, rec);
+            },
+        });
+
+        // Tab 1 opens https://rustpad.io/ which assigns #padA; user opens copilot and picks pack p1.
+        await bg.onRelayMessage(
+            {kind: 'snapshot', snapshot: snap(1, '')},
+            1,
+            senderPadUrl({url: 'https://rustpad.io/', tab: {url: 'https://rustpad.io/#padA'}}),
+        );
+        const port1 = fakePort();
+        bg.onPanelConnect(port1.port);
+        port1.send({kind: 'subscribe', tabId: 1});
+        await flush();
+        expect(bg.hasPanel(1)).toBe(true);
+        port1.send({kind: 'set-pack', packId: 'p1'});
+        await flush();
+        expect(port1.sent.at(-1)!.state.pack?.id).toBe('p1');
+        expect(port1.sent.at(-1)!.state.problem).toBe('Find two indices');
+
+        // Tab 2 opens a fresh https://rustpad.io/ which assigns #padB; it must start with no pack or problem.
+        await bg.onRelayMessage(
+            {kind: 'snapshot', snapshot: snap(1, '')},
+            2,
+            senderPadUrl({url: 'https://rustpad.io/', tab: {url: 'https://rustpad.io/#padB'}}),
+        );
+        const port2 = fakePort();
+        bg.onPanelConnect(port2.port);
+        port2.send({kind: 'subscribe', tabId: 2});
+        await flush();
+        expect(port2.sent.at(-1)!.state.padUrl).toBe('https://rustpad.io/#padB');
+        expect(port2.sent.at(-1)!.state.pack).toBeNull();
+        expect(port2.sent.at(-1)!.state.problem).toBe('');
+    });
+
+    it('toggleTabSidePanel opens a tab-specific panel synchronously when closed and disables it when open', () => {
+        const calls: string[] = [];
+        const sidePanel: SidePanelApi = {
+            setOptions: vi.fn(async options => {
+                calls.push(`setOptions:${JSON.stringify(options)}`);
+            }),
+            open: vi.fn(async options => {
+                calls.push(`open:${JSON.stringify(options)}`);
+            }),
+        };
+
+        toggleTabSidePanel(42, false, sidePanel);
+        expect(calls).toEqual([
+            'setOptions:{"tabId":42,"path":"sidepanel.html?tab=42&panel=1","enabled":true}',
+            'open:{"tabId":42}',
+        ]);
+
+        calls.length = 0;
+        toggleTabSidePanel(42, true, sidePanel);
+        expect(calls).toEqual([
+            'setOptions:{"tabId":42,"enabled":false}',
+        ]);
     });
 });

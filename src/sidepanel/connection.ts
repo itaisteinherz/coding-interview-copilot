@@ -19,11 +19,18 @@ export type ConnectionDeps = {
 };
 
 /**
-Optional `?tab=<id>` pins the panel to one tab (used when the panel is opened as a plain page, e.g. by the demo).
+Optional `?tab=<id>` pins the panel to one tab (used for tab-specific side panels and when opened as a plain page).
 */
 export function pinnedTabId(search: string): number | undefined {
     const raw = new URLSearchParams(search).get('tab');
     return raw !== null && /^[1-9]\d*$/u.test(raw) ? Number(raw) : undefined;
+}
+
+/**
+True when opened inside Chrome's tab-specific side panel (`?tab=<id>&panel=1`), which disconnects while hidden.
+*/
+export function isTabPanelMode(search: string): boolean {
+    return new URLSearchParams(search).get('panel') === '1';
 }
 
 const PROBLEM_DEBOUNCE_MS = 500;
@@ -95,6 +102,19 @@ export class PanelConnection {
         this.problemTimer = this.deps.setTimeout(() => {
             this.flushProblem();
         }, PROBLEM_DEBOUNCE_MS);
+    }
+
+    /**
+    Drops the active port and cancels any pending reconnect or in-flight tab query (e.g. when the side panel is hidden).
+    */
+    disconnect(): void {
+        this.gen++;
+        this.deps.clearTimeout(this.reconnectTimer);
+        this.flushProblem();
+        this.stopPing();
+        const old = this.port;
+        this.port = null;
+        old?.disconnect();
     }
 
     async connect(): Promise<void> {

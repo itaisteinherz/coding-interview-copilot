@@ -834,9 +834,39 @@ export function createBackground(deps: Deps) {
         push(tabId);
     }
 
+    const hasTab = (tabId: number) => store.has(tabId);
+
     return {
-        onRelayMessage, onPanelConnect, onTabRemoved, onTabLeftPad, onSettingsChanged, onPacksChanged,
+        onRelayMessage, onPanelConnect, onTabRemoved, onTabLeftPad, onSettingsChanged, onPacksChanged, hasPanel, hasTab,
     };
+}
+
+/**
+Live pad URL for a relay message. Prefer `sender.tab.url`: on SPAs like rustpad.io that assign `#<padId>`
+after load, Chrome's `sender.url` stays at the initial URL without the fragment, while `sender.tab.url`
+carries the live URL including `#<padId>`.
+*/
+export function senderPadUrl(sender: {url?: string; tab?: {url?: string}}): string | undefined {
+    return sender.tab?.url ?? sender.url;
+}
+
+export type SidePanelApi = {
+    setOptions(options: {tabId?: number; path?: string; enabled?: boolean}): Promise<void>;
+    open(options: {tabId: number}): Promise<void>;
+};
+
+/**
+Opens or closes a tab-specific side panel on action click. `open()` is invoked synchronously in the same tick
+as `setOptions()` (without awaiting) so Chrome preserves the user gesture required by `sidePanel.open()`.
+*/
+export function toggleTabSidePanel(tabId: number, isOpen: boolean, sidePanel: SidePanelApi): void {
+    if (isOpen) {
+        void sidePanel.setOptions({tabId, enabled: false}).catch(noop);
+        return;
+    }
+
+    void sidePanel.setOptions({tabId, path: `sidepanel.html?tab=${tabId}&panel=1`, enabled: true}).catch(noop);
+    void sidePanel.open({tabId}).catch(noop);
 }
 
 /**
@@ -906,7 +936,7 @@ if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
     });
     chrome.runtime.onMessage.addListener((message: RelayMessage, sender) => {
         if (sender.tab?.id !== undefined) {
-            void bg.onRelayMessage(message, sender.tab.id, sender.url ?? sender.tab.url);
+            void bg.onRelayMessage(message, sender.tab.id, senderPadUrl(sender));
         }
     });
     chrome.runtime.onConnect.addListener(port => {
@@ -918,6 +948,14 @@ if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
         navSeq.delete(tabId);
         bg.onTabRemoved(tabId);
     });
+    const leavePad = (tabId: number) => {
+        const hadPad = bg.hasTab(tabId);
+        bg.onTabLeftPad(tabId);
+        if (hadPad) {
+            void chrome.sidePanel.setOptions({tabId, enabled: false}).catch(noop);
+        }
+    };
+
     // Without the broad "tabs" permission, Chrome omits `change.url` and `tab.url` whenever a tab navigates
     // outside granted host permissions — so `tab.url === undefined` on a navigation already means it left all pads.
     chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
@@ -929,13 +967,13 @@ if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
         navSeq.set(tabId, seq);
         const currentUrl = change.url ?? tab.url;
         if (currentUrl === undefined) {
-            bg.onTabLeftPad(tabId);
+            leavePad(tabId);
             return;
         }
 
         void readSettings().then(settings => {
             if (navSeq.get(tabId) === seq && !isPadUrl(currentUrl, settings.customOrigins)) {
-                bg.onTabLeftPad(tabId);
+                leavePad(tabId);
             }
         }).catch(noop);
     });
@@ -981,5 +1019,12 @@ if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
     chrome.permissions.onRemoved.addListener(() => {
         void sync();
     });
-    void chrome.sidePanel.setPanelBehavior({openPanelOnActionClick: true});
+    chrome.action.onClicked.addListener(tab => {
+        if (tab.id !== undefined) {
+            toggleTabSidePanel(tab.id, bg.hasPanel(tab.id), chrome.sidePanel);
+        }
+    });
+    // Tab-specific side panels only: disabled globally so switching to another tab hides the sidebar automatically.
+    void chrome.sidePanel.setOptions({enabled: false}).catch(noop);
+    void chrome.sidePanel.setPanelBehavior({openPanelOnActionClick: false}).catch(noop);
 }
