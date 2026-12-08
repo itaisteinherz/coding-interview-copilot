@@ -2,6 +2,7 @@ import {describe, expect, it} from 'vitest';
 import {
     DEFAULT_SCALE,
     bandOf,
+    deltaText,
     normalizeScore,
     parseScale,
     scoreStep,
@@ -109,5 +110,13 @@ describe('parseScale', () => {
         [5, 1, 'The range must span at least 2 points.'],
     ])('%s-%s: %s', (min, max, error) => {
         expect(parseScale(min, max)).toEqual({error});
+    });
+});
+
+describe('deltaText', () => {
+    it('reports upward, downward and flat score changes', () => {
+        expect(deltaText(2, 3.5)).toEqual({text: '▲1.5', dir: 'up', word: 'Up from'});
+        expect(deltaText(4, 3)).toEqual({text: '▼1', dir: 'down', word: 'Down from'});
+        expect(deltaText(3.5, 3.5)).toEqual({text: '=', dir: 'flat', word: 'Same as'});
     });
 });

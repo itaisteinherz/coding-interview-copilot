@@ -77,14 +77,4 @@ export const ERROR_TEXT: Record<ReviewError['kind'], [headline: string, action?:
 
 export const errorHeadline = (error: ReviewError) => (ERROR_TEXT[error.kind] ?? ['Review failed'])[0];
 
-/**
-Scores are whole or half points: "▲1", "▼0.5", "="; `word` says it before the earlier score ("Up from 3").
-*/
-export function deltaText(from: number, to: number): {text: string; dir: 'up' | 'down' | 'flat'; word: string} {
-    const d = to - from;
-    if (d === 0) {
-        return {text: '=', dir: 'flat', word: 'Same as'};
-    }
-
-    return d > 0 ? {text: `▲${d}`, dir: 'up', word: 'Up from'} : {text: `▼${-d}`, dir: 'down', word: 'Down from'};
-}
+export {deltaText, type ScoreDelta} from '../shared/score.js';
