@@ -113,14 +113,16 @@ describe('TabStore', () => {
         expect(st.review?.reviewedVersionId).toBe(1);
     });
 
-    it('ctx carries problem and previous questions', () => {
+    it('ctx carries problem, previous questions, and previousCode after the first review', () => {
         const s = new TabStore();
-        s.onSnapshot(1, snap(1));
+        s.onSnapshot(1, snap(1, 'x = 1'));
         s.setProblem(1, 'two sum');
-        const a = s.beginAnalysis(1) as {requestId: number};
-        s.finishAnalysis(1, a.requestId, review(1, ['q1', 'q2']));
+        const a = s.beginAnalysis(1) as {requestId: number; ctx: unknown};
+        expect(a.ctx).toEqual({problem: 'two sum', previousQuestions: []});
+        expect(a.ctx).not.toHaveProperty('previousCode');
+        s.finishAnalysis(1, a.requestId, {...review(1, ['q1', 'q2']), reviewedCode: 'x = 1'});
         const b = s.beginAnalysis(1) as {ctx: unknown};
-        expect(b.ctx).toEqual({problem: 'two sum', previousQuestions: ['q1', 'q2']});
+        expect(b.ctx).toEqual({problem: 'two sum', previousQuestions: ['q1', 'q2'], previousCode: 'x = 1'});
     });
 
     it('drop forgets the tab', () => {

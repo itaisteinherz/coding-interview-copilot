@@ -248,7 +248,11 @@ export class TabStore {
         return {
             requestId,
             snapshot: t.snapshot,
-            ctx: {problem: t.problem, previousQuestions: t.review?.questions.map(q => q.question) ?? []},
+            ctx: {
+                problem: t.problem,
+                previousQuestions: t.review?.questions.map(q => q.question) ?? [],
+                ...(t.review && {previousCode: t.review.reviewedCode}),
+            },
         };
     }
 

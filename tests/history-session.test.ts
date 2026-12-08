@@ -100,6 +100,19 @@ describe('history session', () => {
         expect(expiredSessions({old, fresh}, RETENTION_MS + 1)).toEqual(['old']);
     });
 
+    it('persists changeSummary on HistoryReview when present and omits it when absent', () => {
+        const s = newSession('s1', pad, 0);
+        addSnapshot(s, snap('a', 1, 1000), {now: 1000});
+        addReview(s, review('a', 1, 2000, {changeSummary: '  Implemented hash map lookup  '}), snap('a', 1, 1000), {now: 2000});
+        expect(s.reviews[0].changeSummary).toBe('Implemented hash map lookup');
+
+        addReview(s, review('a', 1, 3000), snap('a', 1, 1000), {now: 3000});
+        expect(s.reviews[1]).not.toHaveProperty('changeSummary');
+
+        addReview(s, review('a', 1, 4000, {changeSummary: ' \t '}), snap('a', 1, 1000), {now: 4000});
+        expect(s.reviews[2]).not.toHaveProperty('changeSummary');
+    });
+
     it('summarizes a session for the list', () => {
         const s = newSession('s1', pad, 0);
         addSnapshot(s, snap('a', 1, 1000), {now: 1000});

@@ -150,10 +150,13 @@ export function buildReview(
     }
 
     const lines = s.code.split('\n').length;
+    const cs = p.changeSummary.replaceAll(/\s+/gu, ' ').trim();
+    const changeSummary = cs === '' || hasNoWords(cs) || isJsonLike(cs) ? p.summary.overall.trim() : cs;
     return {
         score: normalizeScore(p.score, scale),
         scale,
         summary: p.summary,
+        changeSummary,
         issues: clampIssueLines(p.issues, lines),
         questions: clampQuestionLines(p.questions, lines),
         reviewedCode: s.code,

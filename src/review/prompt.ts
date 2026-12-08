@@ -1,3 +1,4 @@
+import {unifiedDiff} from '../shared/diff.js';
 import type {Pack} from '../shared/pack.js';
 import {
     normalizeScore,
@@ -7,7 +8,8 @@ import {
 } from '../shared/score.js';
 import type {Snapshot} from '../shared/types.js';
 
-export type ReviewContext = {problem: string; previousQuestions: string[]; pack: Pack | null};
+export type ReviewContext = {problem: string; previousQuestions: string[]; pack: Pack | null; previousCode?: string};
+export const MAX_DIFF_CHARS = 8000;
 
 // The wording of the six points of the old fixed 1-6 table, at fractions 0, 0.2, ... 1 of the range.
 const ANCHORS = [
@@ -53,6 +55,9 @@ weaknesses — the most important problems ("None." if there are none);
 complexity — the solution's time and space complexity in big-O, e.g. "O(n log k) time, O(n) space."
 Write the summary after the issues, as plain prose: no lists, JSON, line numbers or categories; every individual
 problem goes in the issues array.
+changeSummary: one short plain-prose line (about 6-10 words) describing the substance of what the candidate wrote
+or changed since <code_diff> (or their initial implementation on the first review) — focus on logic and behavior,
+never line counts or formatting.
 Issues: syntax errors, bugs, code smells, complexity problems, style — each with a 1-based line number when it applies.
 Never report whitespace or formatting: trailing spaces, blank lines, indentation width, spacing around operators,
 line length or brace placement; do not lower the score for them.
@@ -97,6 +102,9 @@ export function buildUserParts(s: Snapshot, ctx: ReviewContext): {pad: string; r
         .join('\n');
     // Without the count, GLM-5.3 often put the last line one past the end (so it could not be highlighted).
     const count = `The candidate's code has ${lines.length} ${lines.length === 1 ? 'line' : 'lines'}, numbered 1 to ${lines.length}; each line starts with its number and "| ".`;
+    const rawDiff = ctx.previousCode !== undefined && ctx.previousCode !== s.code ? unifiedDiff(ctx.previousCode, s.code) : '';
+    const diff = rawDiff.length > MAX_DIFF_CHARS ? `${rawDiff.slice(0, MAX_DIFF_CHARS)}\n… (diff truncated)` : rawDiff;
+    const diffBlock = diff === '' ? [] : [`<code_diff>\n${esc(diff)}\n</code_diff>`];
     return {
         pad: [
             `<problem>\n${problem}\n</problem>`,
@@ -105,6 +113,7 @@ export function buildUserParts(s: Snapshot, ctx: ReviewContext): {pad: string; r
         ].join('\n'),
         review: [
             `${count}\n<candidate_code>\n${code}\n</candidate_code>`,
+            ...diffBlock,
             `<already_suggested>\n${suggested}\n</already_suggested>`,
         ].join('\n'),
     };

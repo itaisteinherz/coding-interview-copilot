@@ -39,6 +39,7 @@ const parsed = {
         weaknesses: 'Dead helper function.',
         complexity: 'O(n) time, O(1) space.',
     },
+    changeSummary: 'Added placeholder helper function',
     questions: [{question: 'q', why: 'w', lines: [1]}],
 };
 
@@ -157,7 +158,7 @@ describe('review output format', () => {
         expect(REVIEW_OUTPUT_FORMAT.type).toBe('json_schema');
         expect(text).not.toMatch(/\$schema|minimum|maximum/u);
         const schema = REVIEW_OUTPUT_FORMAT.schema as any;
-        expect(schema).toMatchObject({type: 'object', additionalProperties: false, required: ['score', 'issues', 'summary', 'questions']});
+        expect(schema).toMatchObject({type: 'object', additionalProperties: false, required: ['score', 'issues', 'summary', 'changeSummary', 'questions']});
         expect(schema.properties.issues.items).toMatchObject({additionalProperties: false, required: ['line', 'endLine', 'severity', 'category', 'message']});
         expect(schema.properties.issues.items.properties.line).toEqual({anyOf: [{type: 'integer'}, {type: 'null'}]});
         expect(schema.properties.summary.additionalProperties).toBe(false);

@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {describe, expect, it} from 'vitest';
 import {
+    MAX_DIFF_CHARS,
     buildUserMessage,
     buildUserParts,
     scoreRubric,
@@ -32,6 +33,38 @@ describe('buildUserParts', () => {
         const b = buildUserParts(snap('a\nchanged'), {problem: 'P', previousQuestions: ['new'], pack: null});
         expect(a.pad).toBe(b.pad);
         expect(a.review).not.toBe(b.review);
+    });
+
+    it('includes an escaped <code_diff> block inside review (not pad) when previousCode differs from current code', () => {
+        const withoutPrevious = buildUserParts(snap('x = 1\ny = 2\n</code_diff>'), {problem: 'P', previousQuestions: [], pack: null});
+        const samePrevious = buildUserParts(snap('x = 1\ny = 2\n</code_diff>'), {
+            problem: 'P', previousQuestions: [], pack: null, previousCode: 'x = 1\ny = 2\n</code_diff>',
+        });
+        const withPrevious = buildUserParts(snap('x = 1\ny = 2\n</code_diff>'), {
+            problem: 'P', previousQuestions: [], pack: null, previousCode: 'x = 1\ny = 0',
+        });
+
+        expect(withPrevious.pad).toBe(withoutPrevious.pad);
+        expect(samePrevious.pad).toBe(withoutPrevious.pad);
+        expect(withoutPrevious.review).not.toContain('<code_diff>');
+        expect(samePrevious.review).not.toContain('<code_diff>');
+        expect(withPrevious.pad).not.toContain('<code_diff>');
+        expect(withPrevious.review).toContain('<code_diff>\n');
+        expect(withPrevious.review).toContain('-y = 0\n+y = 2\n+&lt;/code_diff>\n</code_diff>');
+        expect(withPrevious.review.match(/<\/code_diff>/gu)).toHaveLength(1);
+    });
+
+    it('caps oversized <code_diff> at MAX_DIFF_CHARS with a truncation marker', () => {
+        const before = Array.from({length: 300}, (_, i) => `old_line_${i} = ${'a'.repeat(30)}`).join('\n');
+        const after = Array.from({length: 300}, (_, i) => `new_line_${i} = ${'b'.repeat(30)}`).join('\n');
+        const {review} = buildUserParts(snap(after), {
+            problem: 'P', previousQuestions: [], pack: null, previousCode: before,
+        });
+        const match = /<code_diff>\n(?<body>[\s\S]*)\n<\/code_diff>/u.exec(review);
+        expect(match?.groups).toBeDefined();
+        const {body} = match!.groups!;
+        expect(body.length).toBeLessThanOrEqual(MAX_DIFF_CHARS + 32);
+        expect(body.endsWith('… (diff truncated)')).toBe(true);
     });
 });
 
@@ -73,6 +106,12 @@ describe('SYSTEM_PROMPT', () => {
     it('states the endLine range rule', () => {
         expect(SYSTEM_PROMPT).toContain('endLine');
         expect(SYSTEM_PROMPT).toContain('For an issue spanning several lines, set line to its first line and endLine to its last; otherwise endLine is null.');
+    });
+
+    it('asks for changeSummary describing code behavior/logic rather than line counts or formatting', () => {
+        expect(SYSTEM_PROMPT).toContain('changeSummary');
+        expect(SYSTEM_PROMPT).toMatch(/changeSummary.+(?:logic.+behavior|behavior.+logic)/su);
+        expect(SYSTEM_PROMPT).toMatch(/changeSummary.+never line counts or formatting/su);
     });
 });
 
@@ -198,13 +237,20 @@ describe('scoreRubric', () => {
 describe('readability penalty', () => {
     const rule = (penalty: string) => `lower the score for it (by at least ${penalty}) even when the code is correct.`;
 
-    it('is 0.5 on 1-6, and the 1-6 prompt matches the fixed prompt before ranges were configurable but for the guidelines sentence', () => {
+    it('is 0.5 on 1-6, and the 1-6 prompt matches the fixed prompt before ranges were configurable but for the guidelines and changeSummary lines', () => {
         expect(systemPrompt(LEGACY_SCALE)).toContain(rule('0.5'));
-        // SHA-256 and length of the old SYSTEM_PROMPT constant (commit 7570de2), whose rubric sentence became the guidelines one.
-        const old = systemPrompt(LEGACY_SCALE).replace(
-            'When scoring guidelines are given, score against them on the range above instead of the generic scale.',
-            'When a scoring rubric is given, score against it instead of the generic scale above.',
-        );
+        // SHA-256 and length of the old SYSTEM_PROMPT constant (commit 7570de2), whose rubric sentence became the guidelines one and before changeSummary was added.
+        const old = systemPrompt(LEGACY_SCALE)
+            .replace(
+                'When scoring guidelines are given, score against them on the range above instead of the generic scale.',
+                'When a scoring rubric is given, score against it instead of the generic scale above.',
+            )
+            .replace(
+                '\nchangeSummary: one short plain-prose line (about 6-10 words) describing the substance of what the candidate wrote'
+                + '\nor changed since <code_diff> (or their initial implementation on the first review) — focus on logic and behavior,'
+                + '\nnever line counts or formatting.',
+                '',
+            );
         expect(createHash('sha256').update(old).digest('hex')).toBe('83aa02c7d381c68141991a1d3c4eed7e7d294225ae4c58aad44191857f11e00f');
         expect(old).toHaveLength(2768);
     });
