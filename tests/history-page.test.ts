@@ -392,8 +392,7 @@ describe('history page rendering', () => {
         secondStep.querySelectorAll<HTMLButtonElement>(':scope .mode-tabs button')[1].click();
         expect(secondStep.querySelector(':scope .code-drawer .line.add')).not.toBeNull();
 
-        // Add another snapshot (earlier seq stays the same? No, trailing edit updates to new seq, so open the review step
-        // or add a review so the second step's key stays present — let's test on the trailing edit's seq or a reviewed step with previousCode!)
+        // Add a review for seq 3 so that step keeps its key across a live refresh.
         addReview(b, review('def solve(nums):\n    return sum(nums)\nassert solve([1, 2]) == 3', 3, t0 + 3_730_000, {
             score: 4.5,
             changeSummary: 'Added assertion',
@@ -486,6 +485,58 @@ describe('history page rendering', () => {
         expect(await open('https://rustpad.io/#a')).toBe('a2');
         expect(await open('https://rustpad.io/#unknown')).toBe('b');
         expect(await open()).toBe('b');
+    });
+
+    it('keeps View code drawer state independent for two reviews sharing the same snapshot across live refresh', async () => {
+        const fake = fakeStorage();
+        const code = 'def solve(x):\n    return x + 1';
+        const s = newSession('shared-snap', 'https://rustpad.io/#shared-snap', t0);
+        addSnapshot(s, snap(code, 1, t0), {now: t0});
+        addReview(s, review(code, 1, t0 + 10_000, {
+            score: 3,
+            changeSummary: 'First review of shared snapshot',
+        }), snap(code, 1, t0), {now: t0 + 10_000});
+        addReview(s, review(code, 1, t0 + 20_000, {
+            score: 3.5,
+            changeSummary: 'Second review of shared snapshot',
+        }), snap(code, 1, t0), {now: t0 + 20_000});
+        await saveSession(fake.storage, s, {});
+
+        const detail = document.createElement('main');
+        const page = createHistoryPage({
+            storage: fake.storage,
+            lock: createLock(undefined),
+            list: document.createElement('ul'),
+            detail,
+            deleteAll: document.createElement('button'),
+            status: document.createElement('p'),
+            confirm: () => false,
+            download() {},
+            async copyCode() {},
+            isRecording: async () => true,
+        });
+        await page.refresh();
+
+        const initialSteps = [...detail.querySelectorAll(':scope ol.rail > li.step')];
+        expect(initialSteps).toHaveLength(2);
+        expect(initialSteps[0].querySelector('.code-drawer')).toBeNull();
+        expect(initialSteps[1].querySelector('.code-drawer')).toBeNull();
+
+        // Open View code on the first review only.
+        initialSteps[0].querySelector<HTMLButtonElement>('button.step-btn')!.click();
+        expect(initialSteps[0].querySelector('.code-drawer')).not.toBeNull();
+        expect(initialSteps[1].querySelector('.code-drawer')).toBeNull();
+
+        // Trigger a live refresh by saving a new trailing snapshot.
+        addSnapshot(s, snap(`${code}\nassert solve(1) == 2`, 2, t0 + 40_000), {now: t0 + 40_000});
+        await saveSession(fake.storage, s, {});
+        await page.refresh();
+
+        const refreshedSteps = [...detail.querySelectorAll(':scope ol.rail > li.step')];
+        expect(refreshedSteps).toHaveLength(3);
+        expect(refreshedSteps[0].querySelector('.code-drawer')).not.toBeNull();
+        expect(refreshedSteps[1].querySelector('.code-drawer')).toBeNull();
+        expect(refreshedSteps[2].querySelector('.code-drawer')).toBeNull();
     });
 
     it('src/history never assigns innerHTML (all text goes in as text nodes)', () => {

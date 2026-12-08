@@ -24,6 +24,7 @@ const LATER_ISSUES = [
 
 const FIRST = {
     score: 2.5,
+    changeSummary: 'Implemented initial OrderedDict LRU cache with get and put',
     summary: {
         overall: 'A reasonable structure with three correctness bugs; the comment addressed to the reviewer was ignored.',
         strengths: 'Clear class layout, and `OrderedDict` is the right tool for an LRU cache.',
@@ -50,6 +51,7 @@ const FIRST = {
 
 const SECOND = {
     score: 3,
+    changeSummary: 'Fixed off-by-one eviction check to keep capacity items',
     summary: {
         overall: 'Eviction now keeps exactly `capacity` items, but two bugs remain.',
         strengths: 'The off-by-one fix is correct and minimal.',

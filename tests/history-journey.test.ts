@@ -173,10 +173,44 @@ describe('history journey', () => {
         expect(steps[1].summary).toBe('Legacy single-string summary');
         expect(steps[1].scale).toBeUndefined();
         expect(steps[1].band).toBeNull();
-        expect(steps[1].delta?.symbol).toBe('·');
-        expect(steps[1].delta?.dir).toBe('flat');
+        expect(steps[1].delta).toEqual({dir: 'flat', symbol: '·', title: 'Score range not recorded'});
         expect(steps[1].title).toBe(`#2 · ${clock(t2)} · 4 — Legacy single-string summary`);
+        expect(steps[2].delta).toEqual({dir: 'flat', symbol: '·', title: 'Score range not recorded'});
         expect(steps[2].summary).toBe('Reviewed');
+
+        // Consecutive pre-v0.6.0 reviews lacking scale report 'Score range not recorded' (not 'The score range changed').
+        const bothLegacy: Session = {
+            ...newSession('s-both-legacy', pad, 0),
+            snapshots: [
+                {
+                    seq: 1, at: t1 - 5000, versionId: 1, code: 'a = 1',
+                },
+                {
+                    seq: 2, at: t2 - 5000, versionId: 2, code: 'a = 2',
+                },
+            ],
+            reviews: [
+                {
+                    at: t1,
+                    snapshotSeq: 1,
+                    score: 3,
+                    summary: 'First legacy review',
+                    issues: [],
+                    questions: [],
+                    model: 'old-model',
+                } as unknown as HistoryReview,
+                {
+                    at: t2,
+                    snapshotSeq: 2,
+                    score: 4,
+                    summary: 'Second legacy review',
+                    issues: [],
+                    questions: [],
+                    model: 'old-model',
+                } as unknown as HistoryReview,
+            ],
+        };
+        expect(buildJourney(bothLegacy)[1].delta).toEqual({dir: 'flat', symbol: '·', title: 'Score range not recorded'});
 
         // First review with empty summary falls back to 'First review'.
         const emptyFirst = newSession('s-empty-summary', pad, 0);
@@ -370,6 +404,36 @@ describe('history journey', () => {
         expect(steps[0].summary).toBe('Missing snapshot review.');
         expect(steps[1].code).toBeUndefined();
         expect(steps[1].key).toBe(-2);
+    });
+
+    it('assigns distinct deterministic keys when multiple reviews share the same snapshotSeq', () => {
+        const t1 = 1_700_000_000_000;
+        const s = newSession('s-dup-seq', pad, t1);
+        const code = 'def solve(x):\n    return x\n';
+        addSnapshot(s, snap(code, 1, t1), {now: t1});
+        addReview(s, review(code, 1, t1 + 1000, {
+            score: 3,
+            scale: scale1to5,
+            changeSummary: 'First review of snapshot',
+        }), snap(code, 1, t1), {now: t1 + 1000});
+        addReview(s, review(code, 1, t1 + 2000, {
+            score: 3.5,
+            scale: scale1to5,
+            changeSummary: 'Second review of same snapshot',
+        }), snap(code, 1, t1), {now: t1 + 2000});
+        addReview(s, review(code, 1, t1 + 3000, {
+            score: 4,
+            scale: scale1to5,
+            changeSummary: 'Third review of same snapshot',
+        }), snap(code, 1, t1), {now: t1 + 3000});
+
+        expect(s.snapshots).toHaveLength(1);
+        expect(s.reviews.map(r => r.snapshotSeq)).toEqual([1, 1, 1]);
+
+        const steps = buildJourney(s);
+        expect(steps).toHaveLength(3);
+        expect(steps.map(step => step.key)).toEqual([1, -2, -3]);
+        expect(new Set(steps.map(step => step.key)).size).toBe(3);
     });
 
     it('attributes edited definition headers to the modified definition rather than an earlier one', () => {

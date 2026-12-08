@@ -135,23 +135,35 @@ try {
     const shown = await history.evaluate(() => ({
         sessions: [...document.querySelectorAll('button.session')].map(b => b.textContent.replaceAll(/\s+/gu, ' ').trim()),
         url: document.querySelector('.detail-head .url')?.textContent,
-        snapshots: document.querySelectorAll('.timeline > .snapshot').length,
-        reviews: [...document.querySelectorAll('.timeline > .review h3')].map(h => h.textContent.replaceAll(/\s+/gu, ' ').trim()),
-        order: [...document.querySelectorAll('.timeline > .entry')].map(element => (element.classList.contains('review') ? 'R' : 'S')).join(''),
-        lastCode: [...document.querySelectorAll('.timeline > .snapshot')].at(-1)?.querySelectorAll(':scope .line:not(.del) .text').length,
+        steps: [...document.querySelectorAll('ol.rail > li.step')].map(step => ({
+            review: step.classList.contains('review'),
+            score: step.querySelector('.step-score')?.textContent?.trim() ?? '',
+            summary: step.querySelector('.step-summary')?.textContent?.trim() ?? '',
+        })),
+        openDrawers: document.querySelectorAll('.code-drawer').length,
     }));
     console.log(JSON.stringify(shown, null, 2));
     check('one session, for this pad (URL incl. hash)', shown.sessions.length === 1 && shown.url === pad, shown.url);
-    check('one snapshot per burst (the in-burst pause coalesced)', shown.snapshots === 3, String(shown.snapshots));
-    check('both reviews shown, with their scores', shown.reviews.length === 2 && shown.reviews[0].includes(score1) && shown.reviews[1].includes(score2), shown.reviews.join(' | '));
-    check('timeline order: S S R S R', shown.order === 'SSRSR', shown.order);
-    check('final snapshot is open with every line of the pad', shown.lastCode === finalCode.split('\n').length, `${shown.lastCode} lines`);
+    check(
+        'progress rail shows both reviews with their scores and summaries',
+        shown.steps.length === 2
+        && shown.steps.every(s => s.review && s.summary.length > 0)
+        && shown.steps[0].score === score1
+        && shown.steps[1].score === score2,
+        shown.steps.map(s => `${s.score}: ${s.summary}`).join(' | '),
+    );
+    check('code drawers start collapsed', shown.openDrawers === 0, `${shown.openDrawers} open`);
+
+    await history.click('ol.rail > li.step:last-child button.step-btn');
+    const lastCode = await history.evaluate(() => [...document.querySelectorAll('ol.rail > li.step')].at(-1)?.querySelectorAll(':scope .code-drawer .line .text').length);
+    check('final step View code drawer shows every line of the pad', lastCode === finalCode.split('\n').length, `${lastCode} lines`);
 
     const stored = await history.evaluate(async () => {
         const all = await chrome.storage.local.get(null);
         const sessions = Object.entries(all).filter(([k]) => k.startsWith('history:session:')).map(([, v]) => v);
         return sessions.map(s => ({snapshots: s.snapshots.map(x => x.code), reviews: s.reviews.map(r => r.snapshotSeq), seqs: s.snapshots.map(x => x.seq)}));
     });
+    check('one snapshot per burst (the in-burst pause coalesced)', stored[0]?.snapshots.length === 3, String(stored[0]?.snapshots.length));
     check('stored final snapshot equals the pad text', stored[0]?.snapshots.at(-1) === finalCode);
     check('each review references a stored snapshot', stored[0]?.reviews.every(seq => stored[0].seqs.includes(seq)));
 

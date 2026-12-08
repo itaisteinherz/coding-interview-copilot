@@ -74,7 +74,11 @@ function reviewDelta(previous: HistoryReview | undefined, current: HistoryReview
 
     const previousScale = scaleOf(previous);
     const currentScale = scaleOf(current);
-    if (previousScale !== undefined && currentScale !== undefined && isSameScale(previousScale, currentScale)) {
+    if (previousScale === undefined || currentScale === undefined) {
+        return {dir: 'flat', symbol: '·', title: 'Score range not recorded'};
+    }
+
+    if (isSameScale(previousScale, currentScale)) {
         const delta = deltaText(previous.score, current.score);
         return {
             dir: delta.dir,
@@ -253,7 +257,23 @@ export function buildJourney(session: Session): JourneyStep[] {
     const bySeq = new Map<number, HistorySnapshot>(session.snapshots.map(snap => [snap.seq, snap]));
     const reviews = [...session.reviews].sort((a, b) => a.at - b.at);
     const steps: JourneyStep[] = [];
+    const usedKeys = new Set<number>();
     let lastReviewedCode: string | undefined;
+
+    const allocKey = (preferred: number | undefined, fallbackSeed: number): number => {
+        if (preferred !== undefined && !usedKeys.has(preferred)) {
+            usedKeys.add(preferred);
+            return preferred;
+        }
+
+        let key = fallbackSeed;
+        while (usedKeys.has(key)) {
+            key--;
+        }
+
+        usedKeys.add(key);
+        return key;
+    };
 
     for (const [index, review] of reviews.entries()) {
         const snap = bySeq.get(review.snapshotSeq);
@@ -265,7 +285,7 @@ export function buildJourney(session: Session): JourneyStep[] {
         }
 
         steps.push({
-            key: snap === undefined ? -(index + 1) : snap.seq,
+            key: allocKey(snap?.seq, -(index + 1)),
             kind: 'review',
             at: review.at,
             score: review.score,
@@ -291,7 +311,7 @@ export function buildJourney(session: Session): JourneyStep[] {
     ) {
         const summary = `${summarizeCodeChange(lastReviewedCode, lastSnap.code)} (unreviewed)`;
         steps.push({
-            key: lastSnap.seq,
+            key: allocKey(lastSnap.seq, -(steps.length + 1)),
             kind: 'edit',
             at: lastSnap.at,
             score: null,
