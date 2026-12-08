@@ -49,6 +49,7 @@ const issue = (line, endLine, kind, message) => {
 
 const REVIEW = {
     score: 3,
+    changeSummary: 'Wrote nested-loop two_sum implementation with unused map',
     summary: {
         overall: 'Mock review for the privacy check.', strengths: 'None yet.', weaknesses: 'Mock issues below.', complexity: 'O(n) time, O(1) space.',
     },

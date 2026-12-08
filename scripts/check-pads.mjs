@@ -37,6 +37,7 @@ const issue = (line, endLine, severity, message) => ({
 // Line numbers match scripts/fixtures/pads/code.js; lines 35-36 start below the 300 px editors.
 const REVIEW = {
     score: 3,
+    changeSummary: 'Wrote nested-loop two_sum solution with main entry point',
     summary: {
         overall: 'Mock review for the pads check.', strengths: 'None yet.', weaknesses: 'Mock issues below.', complexity: 'O(n^2) time.',
     },
