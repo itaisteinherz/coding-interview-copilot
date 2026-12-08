@@ -104,7 +104,7 @@ describe('history journey', () => {
         }
 
         expect(steps.map(step => step.delta)).toEqual([
-            {dir: 'flat', symbol: '·', title: 'First review'},
+            {dir: 'flat', symbol: '', title: 'First review'},
             {dir: 'up', symbol: '▲', title: 'Up from 2'},
             {dir: 'flat', symbol: '=', title: 'Same as 3.5'},
         ]);
@@ -173,9 +173,9 @@ describe('history journey', () => {
         expect(steps[1].summary).toBe('Legacy single-string summary');
         expect(steps[1].scale).toBeUndefined();
         expect(steps[1].band).toBeNull();
-        expect(steps[1].delta).toEqual({dir: 'flat', symbol: '·', title: 'Score range not recorded'});
+        expect(steps[1].delta).toEqual({dir: 'flat', symbol: '', title: 'Score range not recorded'});
         expect(steps[1].title).toBe(`#2 · ${clock(t2)} · 4 — Legacy single-string summary`);
-        expect(steps[2].delta).toEqual({dir: 'flat', symbol: '·', title: 'Score range not recorded'});
+        expect(steps[2].delta).toEqual({dir: 'flat', symbol: '', title: 'Score range not recorded'});
         expect(steps[2].summary).toBe('Reviewed');
 
         // Consecutive pre-v0.6.0 reviews lacking scale report 'Score range not recorded' (not 'The score range changed').
@@ -210,7 +210,7 @@ describe('history journey', () => {
                 } as unknown as HistoryReview,
             ],
         };
-        expect(buildJourney(bothLegacy)[1].delta).toEqual({dir: 'flat', symbol: '·', title: 'Score range not recorded'});
+        expect(buildJourney(bothLegacy)[1].delta).toEqual({dir: 'flat', symbol: '', title: 'Score range not recorded'});
 
         // First review with empty summary falls back to 'First review'.
         const emptyFirst = newSession('s-empty-summary', pad, 0);
@@ -246,7 +246,7 @@ describe('history journey', () => {
         addReview(s, review('v3', 3, t3, {score: 1.5, scale: scale1to5, changeSummary: 'Introduced regression'}), snap('v3', 3, t3 - 5000), {now: t3});
 
         const steps = buildJourney(s);
-        expect(steps[1].delta).toEqual({dir: 'flat', symbol: '·', title: 'The score range changed'});
+        expect(steps[1].delta).toEqual({dir: 'flat', symbol: '', title: 'The score range changed'});
         expect(steps[2].delta).toEqual({dir: 'down', symbol: '▼', title: 'Down from 3'});
         expect(steps[2].band).toBe('weak');
 
@@ -298,9 +298,10 @@ describe('history journey', () => {
             scale: undefined,
             band: null,
             delta: null,
-            summary: 'Added assertion test case (unreviewed)',
+            summary: 'Added assertion test case',
             code: afterCode,
             previousCode: reviewedCode,
+            hasIntegrity: false,
         });
         expect(steps[1].summary).not.toMatch(/[+\-−]\d+/u);
 
