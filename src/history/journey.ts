@@ -86,20 +86,36 @@ function reviewDelta(previous: HistoryReview | undefined, current: HistoryReview
     return {dir: 'flat', symbol: '·', title: 'The score range changed'};
 }
 
-function enclosingDefinitionName(diff: ReturnType<typeof lineDiff>, code: string): string | undefined {
+function firstChangedLineIndex(diff: ReturnType<typeof lineDiff>): number {
     let currentNewLine = 0;
-    let firstChangedIndex = -1;
-    for (const line of diff) {
-        if (line.op !== 'same') {
-            firstChangedIndex = (line.newNo ?? currentNewLine) - 1;
-            break;
+    for (const [i, line] of diff.entries()) {
+        if (line.op === 'same') {
+            if (line.newNo !== null) {
+                currentNewLine = line.newNo;
+            }
+
+            continue;
         }
 
-        if (line.newNo !== null) {
-            currentNewLine = line.newNo;
+        if (line.op === 'add') {
+            return (line.newNo ?? currentNewLine) - 1;
         }
+
+        // `del`: peek past consecutive deletions; if an `add` follows, this is a replacement hunk.
+        let next = i + 1;
+        while (next < diff.length && diff[next].op === 'del') {
+            next++;
+        }
+
+        const replacement = next < diff.length && diff[next].op === 'add' ? diff[next] : undefined;
+        return (replacement?.newNo ?? currentNewLine) - 1;
     }
 
+    return -1;
+}
+
+function enclosingDefinitionName(diff: ReturnType<typeof lineDiff>, code: string): string | undefined {
+    const firstChangedIndex = firstChangedLineIndex(diff);
     if (firstChangedIndex < 0) {
         return undefined;
     }

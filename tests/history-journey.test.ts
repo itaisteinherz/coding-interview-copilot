@@ -371,4 +371,41 @@ describe('history journey', () => {
         expect(steps[1].code).toBeUndefined();
         expect(steps[1].key).toBe(-2);
     });
+
+    it('attributes edited definition headers to the modified definition rather than an earlier one', () => {
+        const beforeLine1 = 'def two_sum(nums, target):\n    return []\n';
+        const afterLine1 = 'def two_sum(nums: list[int], target: int) -> list[int]:\n    return []\n';
+        expect(summarizeCodeChange(beforeLine1, afterLine1)).toBe('Updated two_sum()');
+
+        const beforeSecond = [
+            'def helper():',
+            '    return 1',
+            '',
+            'def solve(x):',
+            '    return x',
+            '',
+        ].join('\n');
+        const afterSecond = [
+            'def helper():',
+            '    return 1',
+            '',
+            'def solve(x: int) -> int:',
+            '    return x',
+            '',
+        ].join('\n');
+        expect(summarizeCodeChange(beforeSecond, afterSecond)).toBe('Updated solve()');
+
+        const beforePureDelete = [
+            'def solve(x):',
+            '    debug = x',
+            '    return x',
+            '',
+        ].join('\n');
+        const afterPureDelete = [
+            'def solve(x):',
+            '    return x',
+            '',
+        ].join('\n');
+        expect(summarizeCodeChange(beforePureDelete, afterPureDelete)).toBe('Updated solve()');
+    });
 });
