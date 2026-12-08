@@ -1,9 +1,9 @@
 import {exportFileName, sessionMarkdown} from './markdown.js';
 import {
-    defaultOpen,
     renderList,
     renderSession,
     sortSessions,
+    type ViewState,
 } from './render.js';
 import {
     deleteAllSessions,
@@ -24,6 +24,7 @@ export type PageDeps = {
     status: HTMLElement;
     confirm: (message: string) => boolean;
     download: (fileName: string, text: string) => void;
+    copyCode: (code: string) => Promise<void>;
     isRecording: () => Promise<boolean>;
     /**
     Session to show first (e.g. from ?session=); else the newest.
@@ -55,7 +56,7 @@ export function downloadText(fileName: string, text: string, doc: Document = doc
 export function createHistoryPage(deps: PageDeps) {
     let selected = deps.initialId;
     let session: Session | undefined;
-    let open = new Set<number>();
+    let view: ViewState = {open: new Set(), diffModes: new Set()};
     let renders = 0;
     let hasRenderedDetail = false;
     let lastDetailJson: string | null = null;
@@ -81,7 +82,7 @@ export function createHistoryPage(deps: PageDeps) {
 
         selected = nextSelected;
         if (loaded?.id !== session?.id) {
-            open = loaded ? defaultOpen(loaded) : new Set();
+            view = {open: new Set(), diffModes: new Set()};
         }
 
         session = loaded;
@@ -99,7 +100,7 @@ export function createHistoryPage(deps: PageDeps) {
         hasRenderedDetail = true;
         lastDetailJson = nextJson;
         if (session) {
-            renderSession(deps.detail, session, {onExport: exportSession, onDelete: deleteSession}, open);
+            renderSession(deps.detail, session, {onExport: exportSession, onDelete: deleteSession, onCopy: deps.copyCode}, view);
         } else {
             const empty = document.createElement('p');
             empty.className = 'empty';

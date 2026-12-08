@@ -1,12 +1,7 @@
 // All candidate code and model text goes into the DOM as text nodes (textContent), never as HTML.
-import {kindOf} from '../shared/highlights.js';
-import {
-    SUMMARY_LABELS,
-    type Issue,
-    type Question,
-    type ReviewSummary,
-} from '../shared/types.js';
-import {diffStats, lineDiff, type DiffLine} from './diff.js';
+import {lineDiff} from '../shared/diff.js';
+import {bandOf, type Band, type ScoreScale} from '../shared/score.js';
+import {lineCount, plural} from '../shared/text.js';
 import {
     clock,
     dateTime,
@@ -14,21 +9,30 @@ import {
     formatScore,
     padName,
 } from './format.js';
-import {timeline, type TimelineEntry} from './session.js';
-import type {
-    HistoryReview,
-    HistorySnapshot,
-    Session,
-    SessionMeta,
-} from './types.js';
+import {buildJourney, sessionSparklineScores, type JourneyStep} from './journey.js';
+import type {Session, SessionMeta} from './types.js';
 
 type Child = Node | string;
-type SnapshotEntry = Extract<TimelineEntry, {kind: 'snapshot'}>;
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const SPARK_W = 48;
+const SPARK_H = 20;
+const COPY_FEEDBACK_MS = 1500;
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, ...children: Child[]): HTMLElementTagNameMap[K] {
     const node = document.createElement(tag);
     if (className !== undefined) {
         node.className = className;
+    }
+
+    node.append(...children);
+    return node;
+}
+
+function svgElement<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string>, ...children: SVGElement[]): SVGElementTagNameMap[K] {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const [name, value] of Object.entries(attrs)) {
+        node.setAttribute(name, value);
     }
 
     node.append(...children);
@@ -42,6 +46,17 @@ function button(label: string, className: string, onClick: () => void): HTMLButt
     return b;
 }
 
+export type SessionHandlers = {
+    onExport: () => void;
+    onDelete: () => void;
+    onCopy: (code: string) => Promise<void>;
+};
+
+export type ViewState = {
+    open: Set<number>;
+    diffModes: Set<number>;
+};
+
 export function sortSessions(metas: SessionMeta[]): SessionMeta[] {
     return [...metas].sort((a, b) => b.lastActivityAt - a.lastActivityAt);
 }
@@ -54,10 +69,14 @@ export function renderList(container: HTMLElement, metas: SessionMeta[], selecte
         const pad = element('span', 'pad', padName(m.padUrl));
         const stats = [
             duration(m.lastActivityAt - m.startedAt),
-            `${m.snapshotCount} snapshot${m.snapshotCount === 1 ? '' : 's'}`,
-            `${m.reviewCount} review${m.reviewCount === 1 ? '' : 's'}`,
+            m.reviewCount === 0 ? 'unreviewed' : plural(m.reviewCount, 'review'),
         ];
-        const score = element('span', 'score', m.lastScore === null || m.lastScale === undefined ? '–' : formatScore(m.lastScore, m.lastScale));
+        const hasScore = m.lastScore !== null && m.lastScale !== undefined;
+        const score = element(
+            'span',
+            hasScore ? `score ${bandOf(m.lastScore!, m.lastScale!)}` : 'score',
+            hasScore ? formatScore(m.lastScore!, m.lastScale) : '–',
+        );
         const b = button('', 'session', () => {
             onSelect(m.id);
         });
@@ -77,8 +96,115 @@ export function renderList(container: HTMLElement, metas: SessionMeta[], selecte
     container.replaceChildren(...items);
 }
 
-function diffTable(lines: DiffLine[]): HTMLElement {
-    const rows = lines.map(l => {
+function makeSparkline(scores: number[], scale: ScoreScale, band: Band): SVGSVGElement {
+    const span = scale.max === scale.min ? 1 : scale.max - scale.min;
+    const yOf = (score: number) => (SPARK_H - 3 - (((score - scale.min) / span) * (SPARK_H - 6))).toFixed(1);
+    const xOf = (i: number) => (scores.length <= 1 ? SPARK_W - 5 : 3 + (i * (SPARK_W - 8) / (scores.length - 1))).toFixed(1);
+    const children: SVGElement[] = [];
+    const last = scores.at(-1);
+    if (last !== undefined) {
+        if (scores.length === 1) {
+            children.push(svgElement('line', {
+                class: 'spark-base', x1: '3', y1: yOf(last), x2: xOf(0), y2: yOf(last),
+            }));
+        } else {
+            children.push(svgElement('polyline', {
+                class: 'spark-line',
+                points: scores.map((s, i) => `${xOf(i)},${yOf(s)}`).join(' '),
+            }));
+        }
+
+        children.push(svgElement('circle', {
+            class: `spark-last ${band}`,
+            cx: xOf(scores.length - 1),
+            cy: yOf(last),
+            r: '2.8',
+        }));
+    }
+
+    return svgElement('svg', {
+        class: 'spark',
+        width: String(SPARK_W),
+        height: String(SPARK_H),
+        viewBox: `0 0 ${SPARK_W} ${SPARK_H}`,
+        'aria-hidden': 'true',
+    }, ...children);
+}
+
+function makeTrashIcon(): SVGSVGElement {
+    return svgElement(
+        'svg',
+        {
+            width: '16',
+            height: '16',
+            viewBox: '0 0 16 16',
+            fill: 'none',
+            stroke: 'currentColor',
+            'stroke-width': '1.5',
+            'stroke-linecap': 'round',
+            'stroke-linejoin': 'round',
+            'aria-hidden': 'true',
+        },
+        svgElement('path', {d: 'M2.5 4h11'}),
+        svgElement('path', {d: 'M6 4V2.5a.5.5 0 0 1 .5-.5h3a.5.5 0 0 1 .5.5V4'}),
+        svgElement('path', {d: 'M4 4l.7 9.1a1 1 0 0 0 1 .9h4.6a1 1 0 0 0 1-.9L12 4'}),
+        svgElement('path', {d: 'M6.5 7v4'}),
+        svgElement('path', {d: 'M9.5 7v4'}),
+    );
+}
+
+function sessionHeader(session: Session, handlers: SessionHandlers): HTMLElement {
+    const spark = sessionSparklineScores(session);
+    const finalReview = session.reviews.at(-1);
+    const titleChildren: Child[] = [element('h2', undefined, padName(session.padUrl))];
+
+    if (spark !== null) {
+        const finalScore = spark.scores.at(-1)!;
+        const sparkline = makeSparkline(spark.scores, spark.scale, spark.band);
+        const pill = element('span', `score ${spark.band}`, formatScore(finalScore, spark.scale));
+        titleChildren.push(element('div', 'detail-score', sparkline, pill));
+    } else if (finalReview !== undefined) {
+        const pill = element('span', 'score', formatScore(finalReview.score, finalReview.scale));
+        titleChildren.push(element('div', 'detail-score', pill));
+    }
+
+    const trashButton = element('button', 'danger icon-btn', makeTrashIcon());
+    trashButton.type = 'button';
+    trashButton.setAttribute('aria-label', 'Delete session');
+    trashButton.title = 'Delete session';
+    trashButton.addEventListener('click', handlers.onDelete);
+
+    const actions = element('div', 'actions', button('Export', 'primary', handlers.onExport), trashButton);
+    const topRow = element('div', 'detail-top', element('div', 'detail-title', ...titleChildren), actions);
+
+    const facts = [
+        `${dateTime(session.startedAt)} – ${clock(session.lastActivityAt).slice(0, 5)}`,
+        duration(session.lastActivityAt - session.startedAt),
+        session.language,
+        session.reviews.length === 0 ? 'not reviewed' : plural(session.reviews.length, 'review'),
+    ].filter(f => f !== '');
+    const meta = element(
+        'div',
+        'detail-meta',
+        element('p', 'muted url', session.padUrl),
+        element('p', 'muted', facts.join(' · ')),
+    );
+
+    return element('header', 'detail-head', topRow, meta);
+}
+
+function codeTable(code: string): HTMLElement {
+    const rows = code.split('\n').map((text, index) => element(
+        'div',
+        'line',
+        element('span', 'no', String(index + 1)),
+        element('span', 'text', text === '' ? ' ' : text),
+    ));
+    return element('pre', 'code', ...rows);
+}
+
+function diffTable(previousCode: string, code: string): HTMLElement {
+    const rows = lineDiff(previousCode, code).map(l => {
         const marker = l.op === 'add' ? '+' : (l.op === 'del' ? '−' : '');
         return element(
             'div',
@@ -91,158 +217,226 @@ function diffTable(lines: DiffLine[]): HTMLElement {
     return element('pre', 'code', ...rows);
 }
 
-function snapshotEntry(entry: SnapshotEntry, previous: HistorySnapshot | undefined, open: Set<number>): HTMLElement {
-    const snap = entry.snapshot;
-    const lines = lineDiff(previous?.code ?? '', snap.code);
-    const {added, removed} = diffStats(lines);
-    const change = previous ? `+${added} −${removed}` : `${snap.code.split('\n').length} lines`;
-    const tags = [entry.isReviewed ? 'reviewed' : '', entry.isFinal ? 'final' : ''].filter(t => t !== '');
-    const summary = element(
-        'summary',
-        undefined,
-        element('span', 'time', clock(snap.at)),
-        ` Code v${snap.versionId} `,
-        element('span', 'muted', change),
-        ...tags.map(t => element('span', `tag ${t}`, t)),
+function buildDrawer(step: JourneyStep, language: string, view: ViewState): HTMLElement {
+    const code = step.code ?? '';
+    const canDiff = step.previousCode !== undefined;
+    const metaText = [language, plural(lineCount(code), 'line')].filter(part => part !== '').join(' · ');
+    const bar = element('div', 'code-bar', element('span', 'code-meta', metaText));
+    const body = element('div', 'code-body');
+
+    const renderBody = () => {
+        const isDiff = canDiff && view.diffModes.has(step.key);
+        body.replaceChildren(isDiff ? diffTable(step.previousCode!, code) : codeTable(code));
+    };
+
+    if (canDiff) {
+        const codeBtn = button('Code', 'mode-btn', () => {
+            view.diffModes.delete(step.key);
+            syncTabs();
+            renderBody();
+        });
+        const diffBtn = button('Diff', 'mode-btn', () => {
+            view.diffModes.add(step.key);
+            syncTabs();
+            renderBody();
+        });
+        const syncTabs = () => {
+            const isDiff = view.diffModes.has(step.key);
+            codeBtn.setAttribute('aria-pressed', String(!isDiff));
+            diffBtn.setAttribute('aria-pressed', String(isDiff));
+        };
+
+        syncTabs();
+        const tabs = element('div', 'mode-tabs', codeBtn, diffBtn);
+        tabs.setAttribute('role', 'group');
+        tabs.setAttribute('aria-label', 'Code view');
+        bar.append(tabs);
+    }
+
+    renderBody();
+    return element('div', 'code-drawer', bar, body);
+}
+
+type StepContext = {
+    language: string;
+    isLatestReview: boolean;
+    handlers: SessionHandlers;
+    view: ViewState;
+};
+
+function renderStep(step: JourneyStep, {
+    language,
+    isLatestReview,
+    handlers,
+    view,
+}: StepContext): HTMLElement {
+    const classes = ['step', step.kind];
+    if (isLatestReview) {
+        classes.push('latest-review');
+        if (step.band !== null) {
+            classes.push(step.band);
+        }
+    }
+
+    const li = element('li', classes.join(' '));
+    li.dataset.key = String(step.key);
+
+    const timeElement = element('span', 'step-time', clock(step.at).slice(0, 5));
+    timeElement.title = clock(step.at);
+
+    const scoreElement = element(
+        'span',
+        step.band === null ? 'step-score' : `step-score ${step.band}`,
+        step.score === null ? '–' : formatScore(step.score, step.scale),
     );
-    const details = element('details', 'entry snapshot', summary);
-    details.dataset.seq = String(snap.seq);
-    let isBuilt = false;
-    const build = () => {
-        if (isBuilt) {
+
+    const deltaElement = element('span', `step-delta ${step.delta?.dir ?? 'flat'}`, step.delta?.symbol ?? '·');
+    deltaElement.title = step.delta?.title ?? 'Unreviewed edit';
+
+    const summaryElement = element('span', 'step-summary', step.summary);
+    summaryElement.title = step.title;
+
+    const hasCode = step.code !== undefined;
+    let drawer: HTMLElement | undefined;
+
+    const mountDrawer = () => {
+        if (!hasCode || drawer !== undefined) {
             return;
         }
 
-        isBuilt = true; // Built on first open: long sessions keep a light DOM
-        details.append(diffTable(previous ? lines : lines.map(l => ({...l, op: 'same' as const}))));
+        drawer = buildDrawer(step, language, view);
+        li.append(drawer);
+        viewBtn.textContent = 'Hide code';
+        viewBtn.setAttribute('aria-expanded', 'true');
     };
 
-    details.addEventListener('toggle', () => {
-        if (details.open) {
-            open.add(snap.seq);
-            build();
+    const unmountDrawer = () => {
+        if (drawer !== undefined) {
+            drawer.remove();
+            drawer = undefined;
+        }
+
+        viewBtn.textContent = 'View code';
+        viewBtn.setAttribute('aria-expanded', 'false');
+    };
+
+    const viewBtn = button('View code', 'step-btn', () => {
+        if (!hasCode) {
+            return;
+        }
+
+        if (view.open.has(step.key)) {
+            view.open.delete(step.key);
+            unmountDrawer();
         } else {
-            open.delete(snap.seq);
+            view.open.add(step.key);
+            mountDrawer();
         }
     });
-    if (open.has(snap.seq)) {
-        build();
-        details.open = true;
+    viewBtn.setAttribute('aria-expanded', 'false');
+    viewBtn.disabled = !hasCode;
+    if (!hasCode) {
+        viewBtn.title = 'Code snapshot unavailable';
     }
 
-    return details;
-}
+    let copyTimer: ReturnType<typeof setTimeout> | undefined;
+    let copySeq = 0;
+    const copyBtn = button('Copy', 'step-btn', () => {
+        if (step.code === undefined) {
+            return;
+        }
 
-function issueLines(line: number | null, endLine: number | null): string {
-    if (line === null) {
-        return 'general';
+        const codeToCopy = step.code;
+        const seq = ++copySeq;
+        clearTimeout(copyTimer);
+        void (async () => {
+            try {
+                await handlers.onCopy(codeToCopy);
+                if (seq !== copySeq) {
+                    return;
+                }
+
+                copyBtn.textContent = 'Copied';
+                copyBtn.classList.add('copied');
+            } catch {
+                if (seq !== copySeq) {
+                    return;
+                }
+
+                copyBtn.textContent = 'Copy failed';
+                copyBtn.classList.remove('copied');
+            }
+
+            clearTimeout(copyTimer);
+            copyTimer = setTimeout(() => {
+                if (seq !== copySeq) {
+                    return;
+                }
+
+                copyBtn.textContent = 'Copy';
+                copyBtn.classList.remove('copied');
+            }, COPY_FEEDBACK_MS);
+        })();
+    });
+    copyBtn.disabled = !hasCode;
+    if (!hasCode) {
+        copyBtn.title = 'Code snapshot unavailable';
     }
 
-    return endLine !== null && endLine !== line ? `L${line}–${endLine}` : `L${line}`;
-}
+    const row = element(
+        'div',
+        'step-row',
+        timeElement,
+        scoreElement,
+        deltaElement,
+        summaryElement,
+        element('div', 'step-actions', viewBtn, copyBtn),
+    );
+    li.append(row);
 
-const issueItem = (i: Issue) => element(
-    'li',
-    undefined,
-    element('span', `sev ${kindOf(i)}`, i.severity),
-    element('span', 'muted', ` ${issueLines(i.line, i.endLine)} · ${i.category} `),
-    i.message,
-);
-
-function questionItem(q: Question): HTMLElement {
-    const li = element('li', undefined, q.question);
-    if (q.why.trim() !== '') {
-        li.append(element('div', 'muted', q.why));
+    if (hasCode && view.open.has(step.key)) {
+        mountDrawer();
     }
 
     return li;
 }
 
-function summaryList(summary: ReviewSummary | string | undefined): HTMLElement {
-    // Sessions saved before v0.6.0 stored a single free-text summary string.
-    if (typeof summary === 'string') {
-        return element('p', undefined, summary);
-    }
-
-    if (summary === undefined || summary === null) {
-        return element('p', undefined, '');
-    }
-
-    const items = SUMMARY_LABELS.map(([key, label]) => {
-        const text = typeof summary[key] === 'string' ? summary[key] : '';
-        const name = element('b', undefined, `${label}: `);
-        return element('li', undefined, name, text);
-    });
-    return element('ul', 'summary', ...items);
-}
-
-function reviewEntry(r: HistoryReview, reviewed: HistorySnapshot | undefined): HTMLElement {
-    const meta = [
-        reviewed ? `on v${reviewed.versionId} (${clock(reviewed.at)})` : '',
-        r.model,
-        r.usage ? `${r.usage.input.toLocaleString('en-US')} in / ${r.usage.output.toLocaleString('en-US')} out tokens` : '',
-    ].filter(m => m !== '');
-
-    const time = element('span', 'time', clock(r.at));
-    const score = element('span', 'score', formatScore(r.score, r.scale));
-    const section = element('section', 'entry review', element('h3', undefined, time, ' Review ', score), element('p', 'muted', meta.join(' · ')));
-    section.append(summaryList(r.summary));
-
-    if (r.issues.length > 0) {
-        section.append(element('h4', undefined, `Issues (${r.issues.length})`), element('ul', 'issues', ...r.issues.map(i => issueItem(i))));
-    }
-
-    if (r.questions.length > 0) {
-        section.append(element('h4', undefined, 'Questions'), element('ol', 'questions', ...r.questions.map(q => questionItem(q))));
-    }
-
-    return section;
-}
-
-export type SessionHandlers = {onExport: () => void; onDelete: () => void};
-
-function sessionHeader(s: Session, handlers: SessionHandlers): HTMLElement {
-    const final = s.reviews.at(-1);
-    const facts = [
-        `${dateTime(s.startedAt)} – ${clock(s.lastActivityAt).slice(0, 5)}`,
-        duration(s.lastActivityAt - s.startedAt),
-        s.language,
-        `${s.snapshots.length} snapshots`,
-        `${s.reviews.length} reviews`,
-        final ? `final score ${formatScore(final.score, final.scale)}` : 'not reviewed',
-    ].filter(f => f !== '');
-    const title = element('div', undefined, element('h2', undefined, padName(s.padUrl)), element('p', 'muted url', s.padUrl), element('p', 'muted', facts.join(' · ')));
-    const actions = element('div', 'actions', button('Export Markdown', 'primary', handlers.onExport), button('Delete session', 'danger', handlers.onDelete));
-    return element('header', 'detail-head', title, actions);
-}
-
 /**
-The selected session: header with actions, then the timeline (snapshots and reviews by time).
-`open` holds the snapshot seqs whose code is expanded; it survives re-renders.
+The selected session: header with sparkline and actions, optional problem statement, and the progress rail.
+`view` tracks expanded code drawers and Code/Diff mode selections so they survive live refreshes.
 */
-export function renderSession(container: HTMLElement, s: Session, handlers: SessionHandlers, open: Set<number>): void {
-    const parts: HTMLElement[] = [sessionHeader(s, handlers)];
-    if (s.problem.trim() !== '') {
+export function renderSession(container: HTMLElement, session: Session, handlers: SessionHandlers, view: ViewState): void {
+    const parts: HTMLElement[] = [sessionHeader(session, handlers)];
+    if (session.problem.trim() !== '') {
         const summary = element('summary', undefined, 'Problem statement');
-        parts.push(element('details', 'problem', summary, element('p', 'pre', s.problem)));
+        parts.push(element('details', 'problem', summary, element('p', 'pre', session.problem)));
     }
 
-    const nodes = timeline(s).map(entry => (entry.kind === 'review'
-        ? reviewEntry(entry.review, entry.reviewed)
-        : snapshotEntry(entry, s.snapshots[entry.index - 1], open)));
-    parts.push(element('div', 'timeline', ...nodes));
+    const steps = buildJourney(session);
+    if (steps.length === 0) {
+        parts.push(element('p', 'empty', 'No code snapshots recorded yet.'));
+    } else {
+        let latestReviewIndex = -1;
+        for (let i = steps.length - 1; i >= 0; i--) {
+            if (steps[i].kind === 'review') {
+                latestReviewIndex = i;
+                break;
+            }
+        }
+
+        const heading = element('h3', 'section-title', 'Progress ', element('span', 'n', String(steps.length)));
+        const rail = element(
+            'ol',
+            'rail',
+            ...steps.map((step, index) => renderStep(step, {
+                language: session.language,
+                isLatestReview: index === latestReviewIndex,
+                handlers,
+                view,
+            })),
+        );
+        parts.push(element('section', 'progress', heading, rail));
+    }
+
     container.replaceChildren(...parts);
-}
-
-/**
-Snapshots expanded when a session is first shown: the reviewed ones and the final one.
-*/
-export function defaultOpen(s: Session): Set<number> {
-    const open = new Set(s.reviews.map(r => r.snapshotSeq));
-    const last = s.snapshots.at(-1);
-    if (last) {
-        open.add(last.seq);
-    }
-
-    return open;
 }

@@ -16,6 +16,7 @@ if (typeof chrome !== 'undefined' && Boolean(chrome.storage?.local)) {
         // eslint-disable-next-line no-alert -- a native confirm is the right weight for "delete this session?"
         confirm: message => globalThis.confirm(message),
         download: downloadText,
+        copyCode: async code => navigator.clipboard.writeText(code),
         async isRecording() {
             const settings = await getSettings();
             return settings.recordHistory;
