@@ -1,5 +1,10 @@
 import {describe, expect, it} from 'vitest';
-import {PanelConnection, pinnedTabId, type PortLike} from '../src/sidepanel/connection.js';
+import {
+    isTabPanelMode,
+    PanelConnection,
+    pinnedTabId,
+    type PortLike,
+} from '../src/sidepanel/connection.js';
 import type {PanelState} from '../src/shared/types.js';
 
 function setup() {
@@ -217,6 +222,24 @@ describe('PanelConnection', () => {
         expect(s.states[0].status).toBe('no-pad');
         expect(s.ports).toHaveLength(0);
     });
+
+    it('disconnect flushes pending problem, stops ping/reconnect and cancels an in-flight connect', async () => {
+        const s = setup();
+        const a = s.conn.connect();
+        s.queries[0].resolve(1);
+        await a;
+        s.conn.setProblem('unsent');
+        s.conn.disconnect();
+        expect(s.ports[0].sent.at(-1)).toEqual({kind: 'set-problem', text: 'unsent'});
+        expect(s.ports[0].live).toBe(false);
+        expect(s.intervals.size).toBe(0);
+
+        const inflight = s.conn.connect();
+        s.conn.disconnect();
+        s.queries[1].resolve(2);
+        await inflight;
+        expect(s.ports).toHaveLength(1);
+    });
 });
 
 describe('pinnedTabId', () => {
@@ -230,5 +253,15 @@ describe('pinnedTabId', () => {
         expect(pinnedTabId('?tab=abc')).toBeUndefined();
         expect(pinnedTabId('?tab=-3')).toBeUndefined();
         expect(pinnedTabId('?tab=1.5')).toBeUndefined();
+    });
+});
+
+describe('isTabPanelMode', () => {
+    it('is true only when ?panel=1 is present', () => {
+        expect(isTabPanelMode('?tab=42&panel=1')).toBe(true);
+        expect(isTabPanelMode('?panel=1')).toBe(true);
+        expect(isTabPanelMode('?tab=42')).toBe(false);
+        expect(isTabPanelMode('?tab=42&panel=0')).toBe(false);
+        expect(isTabPanelMode('')).toBe(false);
     });
 });

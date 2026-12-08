@@ -95,15 +95,23 @@ export function startRelay(
         }
     };
 
+    const sendResync = () => {
+        const resync: RelayRequest = {source: 'coding-interview-copilot-relay', type: 'resync'};
+        win.postMessage(resync, win.location.origin);
+    };
+
     win.addEventListener('message', onMessage);
+    // Switching pads via hash (#a -> #b) in the same tab keeps the same page alive; ask the bridge for a fresh
+    // snapshot so the worker sees the new tab URL even when both pads have the same (e.g. empty) text.
+    win.addEventListener('hashchange', sendResync);
     const unsubscribe = onWorkerMessage?.(toPage);
     forward({kind: 'hello'});
     // If the bridge started before this relay (pad already open when the extension was installed
     // or updated), its first snapshot was missed: ask for the current state.
-    const resync: RelayRequest = {source: 'coding-interview-copilot-relay', type: 'resync'};
-    win.postMessage(resync, win.location.origin);
+    sendResync();
     const stop = () => {
         win.removeEventListener('message', onMessage);
+        win.removeEventListener('hashchange', sendResync);
         release();
         unsubscribe?.(); // Last: throws once this instance's extension context is gone
     };
