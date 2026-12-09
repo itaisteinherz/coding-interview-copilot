@@ -15,6 +15,7 @@ import {
 import {addPacks, getPacks, removePack} from '../src/packs.js';
 import {packGroups} from '../src/sidepanel/setup.js';
 import {importedText} from '../src/options/main.js';
+import {fakeStorage} from './helpers/fixtures.js';
 
 const example = readFileSync('docs/question-pack-example.md', 'utf8');
 
@@ -151,19 +152,11 @@ describe('importedText', () => {
 });
 
 describe('pack storage', () => {
-    let data: Record<string, unknown>;
+    let data: Map<string, unknown>;
     beforeEach(() => {
-        data = {};
-        (globalThis as any).chrome = {
-            storage: {
-                local: {
-                    get: async (k: string) => (Object.hasOwn(data, k) ? {[k]: data[k]} : {}),
-                    async set(o: Record<string, unknown>) {
-                        Object.assign(data, o);
-                    },
-                },
-            },
-        };
+        const fake = fakeStorage();
+        data = fake.data;
+        (globalThis as any).chrome = {storage: {local: fake.storage}};
     });
 
     it('has no packs before any import (settings from older versions have none)', async () => {
@@ -175,7 +168,7 @@ describe('pack storage', () => {
         expect('error' in added).toBe(false);
         const [{id}] = added as Pack[];
         expect(id).toMatch(/^[\d\-a-f]{36}$/u);
-        expect(data.packs).toEqual([{id, markdown: example}]);
+        expect(data.get('packs')).toEqual([{id, markdown: example}]);
         const packs = await getPacks();
         expect(packs.map(p => p.title)).toEqual(['Top-k frequent elements']);
         await removePack(id);
@@ -186,7 +179,7 @@ describe('pack storage', () => {
         const file = 'Notes for the interviewers.\n\n# One\n## Problem\nP1\n\n# Two\n## Problem\nP2\n## Hints\n- h\n';
         const added = await addPacks(file, 'Arrays.md') as Pack[];
         expect(added.map(p => [p.title, p.problem, p.source])).toEqual([['One', 'P1', 'Arrays'], ['Two', 'P2', 'Arrays']]);
-        expect((data.packs as any[]).map(entry => [entry.markdown, entry.source])).toEqual([
+        expect((data.get('packs') as any[]).map(entry => [entry.markdown, entry.source])).toEqual([
             ['# One\n## Problem\nP1\n', 'Arrays'],
             ['# Two\n## Problem\nP2\n## Hints\n- h\n', 'Arrays'],
         ]);
@@ -200,13 +193,13 @@ describe('pack storage', () => {
     it('stores none of a file\'s problems when one does not parse, and names it', async () => {
         expect(await addPacks('# One\n## Problem\nP1\n# Two\n## Hints\n- h\n')).toEqual({error: 'Problem 2, "Two": It has no \'## Problem\' section.'});
         expect(await addPacks('# Solo\n## Hints\n- h\n')).toEqual({error: '"Solo": It has no \'## Problem\' section.'});
-        expect(data.packs).toBeUndefined();
+        expect(data.get('packs')).toBeUndefined();
     });
 
     it('stores nothing for a file without a title (ignoring # comments inside code fences)', async () => {
         expect(await addPacks('no title')).toEqual({error: 'The pack has no title (a line starting with \'# \').'});
         expect(await addPacks('```python\n# comment\n```')).toEqual({error: 'The pack has no title (a line starting with \'# \').'});
-        expect(data.packs).toBeUndefined();
+        expect(data.get('packs')).toBeUndefined();
     });
 
     it('rejects a file longer than MAX_FILE_CHARS', async () => {
@@ -214,7 +207,7 @@ describe('pack storage', () => {
     });
 
     it('skips stored entries that no longer parse', async () => {
-        data.packs = [{id: 'bad', markdown: 'no title'}, {id: 'good', markdown: '# Good\n## Problem\nP'}];
+        data.set('packs', [{id: 'bad', markdown: 'no title'}, {id: 'good', markdown: '# Good\n## Problem\nP'}]);
         const packs = await getPacks();
         expect(packs.map(p => p.id)).toEqual(['good']);
     });

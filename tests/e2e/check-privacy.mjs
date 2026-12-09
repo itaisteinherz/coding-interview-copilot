@@ -102,7 +102,7 @@ let fatal = null;
 try {
     mock = await startMockLlm({delayMs: 8000, review: REVIEW});
     browser = await puppeteer.launch({
-        executablePath: '/usr/bin/chromium',
+        executablePath: process.env.CHROME_PATH ?? '/usr/bin/chromium',
         headless: 'new',
         pipe: true,
         enableExtensions: true,

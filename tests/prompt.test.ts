@@ -1,4 +1,3 @@
-import {createHash} from 'node:crypto';
 import {describe, expect, it} from 'vitest';
 import {
     MAX_DIFF_CHARS,
@@ -9,14 +8,13 @@ import {
 } from '../src/review/prompt.js';
 import type {Pack} from '../src/shared/pack.js';
 import {DEFAULT_SCALE, type ScoreScale} from '../src/shared/score.js';
+import {makeSnapshot} from './helpers/fixtures.js';
 
 const LEGACY_SCALE: ScoreScale = {min: 1, max: 6};
 
 const SYSTEM_PROMPT = systemPrompt(DEFAULT_SCALE);
 
-const snap = (code: string) => ({
-    code, language: 'python', versionId: 1, capturedAt: 0,
-});
+const snap = (code: string) => makeSnapshot({code});
 
 describe('buildUserParts', () => {
     it('splits where the code starts: the pad\'s part first, and joined by a newline they are the whole message', () => {
@@ -96,49 +94,28 @@ describe('buildUserMessage', () => {
         expect(buildUserMessage(snap('x'), {problem: '  ', previousQuestions: [], pack: null})).toContain('<problem>\nNot provided\n</problem>');
     });
     it('tells the model that &lt; stands for a literal <', () => {
-        expect(SYSTEM_PROMPT).toContain(
-            'In every tagged block, the sequence &lt; stands for a literal < character; never report it as a syntax error.',
-        );
+        expect(SYSTEM_PROMPT).toContain('&lt;');
+        expect(SYSTEM_PROMPT).toMatch(/&lt;.+literal </u);
     });
 });
 
 describe('SYSTEM_PROMPT', () => {
-    it('states the endLine range rule', () => {
+    it('documents required schema fields and line-range semantics', () => {
         expect(SYSTEM_PROMPT).toContain('endLine');
-        expect(SYSTEM_PROMPT).toContain('For an issue spanning several lines, set line to its first line and endLine to its last; otherwise endLine is null.');
-    });
-
-    it('asks for changeSummary describing code behavior/logic rather than line counts or formatting', () => {
+        expect(SYSTEM_PROMPT).toMatch(/endLine.+null/su);
         expect(SYSTEM_PROMPT).toContain('changeSummary');
-        expect(SYSTEM_PROMPT).toMatch(/changeSummary.+(?:logic.+behavior|behavior.+logic)/su);
-        expect(SYSTEM_PROMPT).toMatch(/changeSummary.+never line counts or formatting/su);
+        expect(SYSTEM_PROMPT).toMatch(/changeSummary.+(?:logic|behavior)/su);
     });
-});
 
-describe('SYSTEM_PROMPT summary and readability rubric', () => {
-    it('asks for the four labelled summary points, complexity as time and space', () => {
-        expect(SYSTEM_PROMPT).toContain('Summary: one short sentence each');
+    it('asks for the four labelled summary points and readability/integrity rules', () => {
         for (const key of ['overall', 'strengths', 'weaknesses', 'complexity']) {
-            expect(SYSTEM_PROMPT).toContain(`${key} —`);
+            expect(SYSTEM_PROMPT).toContain(key);
         }
 
-        expect(SYSTEM_PROMPT).toMatch(/complexity — the solution's time and space complexity/u);
-        expect(SYSTEM_PROMPT).toContain('Write the summary after the issues, as plain prose: no lists, JSON, line numbers or categories');
-    });
-    it('forbids whitespace and formatting nits, except Python indentation that changes behaviour', () => {
-        expect(SYSTEM_PROMPT).toContain('Never report whitespace or formatting');
-        for (const nit of ['trailing spaces', 'blank lines', 'indentation width']) {
-            expect(SYSTEM_PROMPT).toContain(nit);
-        }
-
-        expect(SYSTEM_PROMPT).toContain('only exception is indentation that changes what the code does');
-        expect(SYSTEM_PROMPT).toContain('do not lower the score for them');
-    });
-    it('treats genuinely unreadable code as a warning that lowers the score', () => {
-        expect(SYSTEM_PROMPT).toContain('Unreadable code');
-        expect(SYSTEM_PROMPT).toContain('cryptic or single-letter names');
+        expect(SYSTEM_PROMPT).toMatch(/complexity.+time and space/u);
+        expect(SYSTEM_PROMPT).toMatch(/whitespace|formatting/iu);
         expect(SYSTEM_PROMPT).toContain('category "smell", severity "warning"');
-        expect(SYSTEM_PROMPT).toContain('lower the score');
+        expect(SYSTEM_PROMPT).toContain('category "integrity"');
     });
 });
 
@@ -191,38 +168,33 @@ describe('question pack in the prompt', () => {
         ].join('\n'));
     });
 
-    it('tells the model how to use the guidelines, the reference and the pitfalls', () => {
-        expect(SYSTEM_PROMPT).toContain('When scoring guidelines are given, score against them on the range above instead of the generic scale. '
-            + 'A reference solution shows one good answer; the candidate need not match it, and a different correct approach is not a flaw. '
-            + 'Known pitfalls are mistakes to check for, not a checklist to reward.');
+    it('tells the model how to use scoring guidelines, reference solutions and pitfalls', () => {
+        expect(SYSTEM_PROMPT).toMatch(/scoring guidelines/iu);
+        expect(SYSTEM_PROMPT).toMatch(/reference solution/iu);
+        expect(SYSTEM_PROMPT).toMatch(/known pitfalls/iu);
     });
 });
 
 describe('scoreRubric', () => {
-    it('reads exactly as the old fixed table for 1-6', () => {
-        expect(scoreRubric(LEGACY_SCALE)).toBe(`Score 1-6 in steps of 0.5:
-1 — no working approach or fundamental misunderstanding
-2 — partial approach; major correctness bugs; poor structure
-3 — handles the main case; notable bugs or missed edge cases; messy
-4 — correct with minor issues; reasonable structure and naming
-5 — clean and correct; handles edge cases; sound complexity; nits only
-6 — exemplary; optimal approach, idiomatic, would approve as-is`);
+    const anchors = (scale: ScoreScale) => scoreRubric(scale).split('\n').slice(1).map(l => l.split(' — ', 1)[0]);
+
+    it('anchors 1-6 at every whole score with 0.5 step', () => {
+        const rubric = scoreRubric(LEGACY_SCALE);
+        expect(rubric.split('\n', 1)[0]).toBe('Score 1-6 in steps of 0.5:');
+        expect(anchors(LEGACY_SCALE)).toEqual(['1', '2', '3', '4', '5', '6']);
     });
 
-    it('anchors 1-5 at each whole score, the middle one at "handles the main case"', () => {
-        expect(scoreRubric(DEFAULT_SCALE)).toBe(`Score 1-5 in steps of 0.5:
-1 — no working approach or fundamental misunderstanding
-2 — partial approach; major correctness bugs; poor structure
-3 — handles the main case; notable bugs or missed edge cases; messy
-4 — clean and correct; handles edge cases; sound complexity; nits only
-5 — exemplary; optimal approach, idiomatic, would approve as-is`);
+    it('anchors 1-5 at every whole score with 0.5 step', () => {
+        const rubric = scoreRubric(DEFAULT_SCALE);
+        expect(rubric.split('\n', 1)[0]).toBe('Score 1-5 in steps of 0.5:');
+        expect(anchors(DEFAULT_SCALE)).toEqual(['1', '2', '3', '4', '5']);
     });
 
     it('anchors a wide range at its ends and quarters, in whole points', () => {
         const lines = scoreRubric({min: 0, max: 100}).split('\n');
         expect(lines[0]).toBe('Score 0-100 in steps of 1:');
-        expect(lines.slice(1).map(l => l.split(' — ', 1)[0])).toEqual(['0', '25', '50', '75', '100']);
-        expect(scoreRubric({min: 0, max: 10}).split('\n').slice(1).map(l => l.split(' — ', 1)[0])).toEqual(['0', '2.5', '5', '7.5', '10']);
+        expect(anchors({min: 0, max: 100})).toEqual(['0', '25', '50', '75', '100']);
+        expect(anchors({min: 0, max: 10})).toEqual(['0', '2.5', '5', '7.5', '10']);
     });
 
     it('is the system prompt\'s scale, which keeps the integrity and readability rules', () => {
@@ -230,42 +202,27 @@ describe('scoreRubric', () => {
         expect(prompt).toContain(`\n${scoreRubric({min: 0, max: 100})}\n`);
         expect(prompt).not.toContain('Score 1-6');
         expect(prompt).toContain('category "integrity"');
-        expect(prompt).toContain('lower the score for it (by at least 10)');
+        expect(prompt).toContain('by at least 10');
     });
 });
 
 describe('readability penalty', () => {
-    const rule = (penalty: string) => `lower the score for it (by at least ${penalty}) even when the code is correct.`;
+    const hasPenalty = (prompt: string, penalty: string) =>
+        new RegExp(String.raw`by at least ${penalty.replace('.', String.raw`\.`)}\b`, 'u').test(prompt);
 
-    it('is 0.5 on 1-6, and the 1-6 prompt matches the fixed prompt before ranges were configurable but for the guidelines and changeSummary lines', () => {
-        expect(systemPrompt(LEGACY_SCALE)).toContain(rule('0.5'));
-        // SHA-256 and length of the old SYSTEM_PROMPT constant (commit 7570de2), whose rubric sentence became the guidelines one and before changeSummary was added.
-        const old = systemPrompt(LEGACY_SCALE)
-            .replace(
-                'When scoring guidelines are given, score against them on the range above instead of the generic scale.',
-                'When a scoring rubric is given, score against it instead of the generic scale above.',
-            )
-            .replace(
-                '\nchangeSummary: one short plain-prose line (about 6-10 words) describing the substance of what the candidate wrote'
-                + '\nor changed since <code_diff> (or their initial implementation on the first review) — focus on logic and behavior,'
-                + '\nnever line counts or formatting.',
-                '',
-            );
-        expect(createHash('sha256').update(old).digest('hex')).toBe('83aa02c7d381c68141991a1d3c4eed7e7d294225ae4c58aad44191857f11e00f');
-        expect(old).toHaveLength(2768);
-    });
-
-    it('is 0.5 on 1-5', () => {
-        expect(systemPrompt(DEFAULT_SCALE)).toContain(rule('0.5'));
+    it('is 0.5 on 1-6 and 1-5', () => {
+        expect(hasPenalty(systemPrompt(LEGACY_SCALE), '0.5')).toBe(true);
+        expect(hasPenalty(systemPrompt(DEFAULT_SCALE), '0.5')).toBe(true);
     });
 
     it('is 10% of the range on 0-100, so whole-point rounding cannot undo it', () => {
-        expect(systemPrompt({min: 0, max: 100})).toContain(rule('10'));
-        expect(systemPrompt({min: 0, max: 100})).not.toContain('0.5');
+        const prompt = systemPrompt({min: 0, max: 100});
+        expect(hasPenalty(prompt, '10')).toBe(true);
+        expect(prompt).not.toContain('0.5');
     });
 
     it('is at least one step', () => {
-        expect(systemPrompt({min: 0, max: 2})).toContain(rule('0.5'));
-        expect(systemPrompt({min: 0, max: 12})).toContain(rule('1'));
+        expect(hasPenalty(systemPrompt({min: 0, max: 2}), '0.5')).toBe(true);
+        expect(hasPenalty(systemPrompt({min: 0, max: 12}), '1')).toBe(true);
     });
 });

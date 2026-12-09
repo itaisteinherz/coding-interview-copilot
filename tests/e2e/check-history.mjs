@@ -46,7 +46,7 @@ const BURSTS = [
 ];
 
 const launch = (dir, extension) => puppeteer.launch({
-    executablePath: '/usr/bin/chromium', headless: 'new', pipe: true, enableExtensions: extension, userDataDir: dir, defaultViewport: null, args: ['--no-sandbox'],
+    executablePath: process.env.CHROME_PATH ?? '/usr/bin/chromium', headless: 'new', pipe: true, enableExtensions: extension, userDataDir: dir, defaultViewport: null, args: ['--no-sandbox'],
 });
 
 async function typeLines(page, lines, {first}) {
