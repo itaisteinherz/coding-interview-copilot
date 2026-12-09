@@ -156,9 +156,12 @@ describe('history page rendering', () => {
         expect(text(firstRow)).not.toMatch(/\+\d+\s*−\d+/u);
 
         const buttons = [...firstRow.querySelectorAll<HTMLButtonElement>('button.step-btn')];
-        expect(buttons.map(b => b.textContent)).toEqual(['View code', 'Copy']);
+        expect(buttons).toHaveLength(2);
+        expect(buttons[0].textContent).toBe('View code');
         expect(buttons[0].getAttribute('aria-expanded')).toBe('false');
         expect(buttons[0].getAttribute('aria-label')).toBe(`View code at ${firstTime}`);
+        expect(buttons[1].textContent).toBe('');
+        expect(buttons[1].querySelector('svg')?.dataset.icon).toBe('clipboard');
         expect(buttons[1].getAttribute('aria-label')).toBe(`Copy code at ${firstTime}`);
         expect(buttons[1].title).toBe('Copy full code snapshot');
         expect(detail.querySelector('.code-drawer')).toBeNull();
@@ -274,11 +277,13 @@ describe('history page rendering', () => {
         firstCopyBtn.click();
         expect(copied).toEqual([`def solve(nums):\n    y = "${evil}"\n    return sum(nums)`]);
         await Promise.resolve();
-        expect(firstCopyBtn.textContent).toBe('Copied');
+        expect(firstCopyBtn.querySelector('svg')?.dataset.icon).toBe('check');
+        expect(firstCopyBtn.title).toBe('Copied');
         expect(firstCopyBtn.classList.contains('copied')).toBe(true);
         expect(detail.querySelector('[role="status"][aria-live="polite"]')?.textContent).toMatch(/^Copied code from \d{2}:\d{2}$/u);
         vi.advanceTimersByTime(1500);
-        expect(firstCopyBtn.textContent).toBe('Copy');
+        expect(firstCopyBtn.querySelector('svg')?.dataset.icon).toBe('clipboard');
+        expect(firstCopyBtn.title).toBe('Copy full code snapshot');
         expect(firstCopyBtn.classList.contains('copied')).toBe(false);
 
         // Failure path (no unhandled rejection)
@@ -286,11 +291,15 @@ describe('history page rendering', () => {
         firstCopyBtn.click();
         await Promise.resolve();
         await Promise.resolve();
-        expect(firstCopyBtn.textContent).toBe('Copy failed');
+        expect(firstCopyBtn.querySelector('svg')?.dataset.icon).toBe('error');
+        expect(firstCopyBtn.title).toBe('Copy failed');
         expect(firstCopyBtn.classList.contains('copied')).toBe(false);
+        expect(firstCopyBtn.classList.contains('copy-error')).toBe(true);
         expect(detail.querySelector('[role="status"][aria-live="polite"]')?.textContent).toMatch(/^Failed to copy code from \d{2}:\d{2}$/u);
         vi.advanceTimersByTime(1500);
-        expect(firstCopyBtn.textContent).toBe('Copy');
+        expect(firstCopyBtn.querySelector('svg')?.dataset.icon).toBe('clipboard');
+        expect(firstCopyBtn.title).toBe('Copy full code snapshot');
+        expect(firstCopyBtn.classList.contains('copy-error')).toBe(false);
 
         // Missing snapshot step: both View code and Copy are disabled
         const missingButtons = [...steps[1].querySelectorAll<HTMLButtonElement>('button.step-btn')];

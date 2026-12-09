@@ -162,6 +162,47 @@ function makeTrashIcon(): SVGSVGElement {
     );
 }
 
+function makeSmallIcon(kind: string, ...children: SVGElement[]): SVGSVGElement {
+    return svgElement(
+        'svg',
+        {
+            width: '14',
+            height: '14',
+            viewBox: '0 0 16 16',
+            fill: 'none',
+            stroke: 'currentColor',
+            'stroke-width': '1.5',
+            'stroke-linecap': 'round',
+            'stroke-linejoin': 'round',
+            'aria-hidden': 'true',
+            'data-icon': kind,
+        },
+        ...children,
+    );
+}
+
+function makeClipboardIcon(): SVGSVGElement {
+    return makeSmallIcon(
+        'clipboard',
+        svgElement('rect', {
+            x: '5.5', y: '1.75', width: '5', height: '2.5', rx: '0.75',
+        }),
+        svgElement('path', {d: 'M5.5 3h-1a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V4a1 1 0 0 0-1-1h-1'}),
+    );
+}
+
+function makeCheckIcon(): SVGSVGElement {
+    return makeSmallIcon('check', svgElement('path', {d: 'M3.5 8.5l3 3 6-6.5'}));
+}
+
+function makeCopyErrorIcon(): SVGSVGElement {
+    return makeSmallIcon(
+        'error',
+        svgElement('path', {d: 'M4.5 4.5l7 7'}),
+        svgElement('path', {d: 'M11.5 4.5l-7 7'}),
+    );
+}
+
 function safePadUrlNode(padUrl: string): HTMLElement {
     try {
         const parsed = new URL(padUrl);
@@ -515,7 +556,10 @@ function renderStep(step: JourneyStep, {
 
     let copyTimer: ReturnType<typeof setTimeout> | undefined;
     let copySeq = 0;
-    const copyBtn = button('Copy', 'step-btn copy-btn', () => {
+    const defaultCopyTitle = hasCode ? 'Copy full code snapshot' : 'Code snapshot unavailable';
+    const copyBtn = element('button', 'step-btn copy-btn', makeClipboardIcon());
+    copyBtn.type = 'button';
+    copyBtn.addEventListener('click', () => {
         if (step.code === undefined) {
             return;
         }
@@ -530,16 +574,20 @@ function renderStep(step: JourneyStep, {
                     return;
                 }
 
-                copyBtn.textContent = 'Copied';
+                copyBtn.replaceChildren(makeCheckIcon());
                 copyBtn.classList.add('copied');
+                copyBtn.classList.remove('copy-error');
+                copyBtn.title = 'Copied';
                 announce(`Copied code from ${shortTime}`);
             } catch {
                 if (seq !== copySeq) {
                     return;
                 }
 
-                copyBtn.textContent = 'Copy failed';
+                copyBtn.replaceChildren(makeCopyErrorIcon());
                 copyBtn.classList.remove('copied');
+                copyBtn.classList.add('copy-error');
+                copyBtn.title = 'Copy failed';
                 announce(`Failed to copy code from ${shortTime}`);
             }
 
@@ -549,13 +597,14 @@ function renderStep(step: JourneyStep, {
                     return;
                 }
 
-                copyBtn.textContent = 'Copy';
-                copyBtn.classList.remove('copied');
+                copyBtn.replaceChildren(makeClipboardIcon());
+                copyBtn.classList.remove('copied', 'copy-error');
+                copyBtn.title = defaultCopyTitle;
             }, COPY_FEEDBACK_MS);
         })();
     });
     copyBtn.setAttribute('aria-label', `Copy code at ${shortTime}`);
-    copyBtn.title = hasCode ? 'Copy full code snapshot' : 'Code snapshot unavailable';
+    copyBtn.title = defaultCopyTitle;
     copyBtn.disabled = !hasCode;
 
     const row = element(
