@@ -1,7 +1,11 @@
-import type {ReviewError} from '../review/client.js';
 import type {Pack} from './pack.js';
 import type {ReviewDiff} from './review-diff.js';
 import type {Band, ScoreScale} from './score.js';
+
+export type ReviewError = {
+    kind: 'no-key' | 'auth' | 'rate-limit' | 'network' | 'bad-model' | 'refusal' | 'incomplete' | 'bad-output' | 'too-large';
+    message: string;
+};
 
 export type Snapshot = {code: string; language: string; versionId: number; capturedAt: number};
 export type Severity = 'error' | 'warning' | 'info';
@@ -38,9 +42,6 @@ export type Review = {
 export type BridgeMessage =
     | {source: 'coding-interview-copilot-bridge'; type: 'snapshot'; snapshot: Snapshot}
     | {source: 'coding-interview-copilot-bridge'; type: 'no-editor'};
-/**
-Relay -> bridge: "send me the current state" (a freshly injected relay missed the bridge's first post).
-*/
 export type Phase = 'sending' | 'started' | 'thinking' | 'writing' | 'checking';
 export const PHASES: readonly Phase[] = ['sending', 'started', 'thinking', 'writing', 'checking'];
 export type HighlightItem = {start: number; end: number; severity: Severity; category: IssueCategory; message: string};
@@ -53,6 +54,10 @@ export type WorkerToTab =
     | {kind: 'reveal'; reviewedAt: number; start: number; end: number}
     | {kind: 'hover'; reviewedAt: number; start: number; end: number}
     | {kind: 'hover'; reviewedAt: number; start: null};
+/**
+Relay -> bridge: "send me the current state" (a freshly injected relay missed the bridge's first post),
+or a forwarded WorkerToTab command.
+*/
 export type RelayRequest =
     | {source: 'coding-interview-copilot-relay'; type: 'resync'}
     | {source: 'coding-interview-copilot-relay'; type: 'highlights'; reviewedCode: string; reviewedAt: number; items: HighlightItem[]}

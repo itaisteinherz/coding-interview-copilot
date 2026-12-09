@@ -1,10 +1,11 @@
-import type {ReviewContext, ReviewError} from '../review/client.js';
+import type {ReviewContext} from '../review/prompt.js';
 import type {Pack} from '../shared/pack.js';
 import {
     PHASES,
     type PanelState,
     type Phase,
     type Review,
+    type ReviewError,
     type Snapshot,
     type TimelineEntry,
     type Usage,

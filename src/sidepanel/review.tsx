@@ -1,14 +1,15 @@
 import {Fragment, type ComponentChildren} from 'preact';
 import {useState} from 'preact/hooks';
-import {issueRange} from '../shared/highlights.js';
-import {bandOf, isSameScale} from '../shared/score.js';
+import {ERROR_TEXT, errorHeadline} from '../shared/errors.js';
+import {issueRange, kindOf, type IssueKind} from '../shared/highlights.js';
+import {bandOf, deltaText, isSameScale} from '../shared/score.js';
 import {
     type Issue,
     type PanelState,
     type Review,
+    type ReviewError,
     SUMMARY_LABELS,
 } from '../shared/types.js';
-import type {ReviewError} from '../review/client.js';
 import {
     capitalize,
     jumpProps,
@@ -20,16 +21,7 @@ import {
     shortTime,
     type Jump,
 } from './ui.js';
-import {
-    currentEntry,
-    deltaText,
-    earlierEntries,
-    ERROR_TEXT,
-    errorHeadline,
-    kindOf,
-    reviewNumber,
-    type Kind,
-} from './view.js';
+import {currentEntry, earlierEntries, reviewNumber} from './view.js';
 
 const STATUS_TEXT: Partial<Record<PanelState['status'], [text: string, hint?: string]>> = {
     empty: ['The pad is empty. Analyze becomes available once the candidate writes code.'],
@@ -38,8 +30,8 @@ const STATUS_TEXT: Partial<Record<PanelState['status'], [text: string, hint?: st
 };
 
 // Sections in the panel: integrity first. The count line counts severities first.
-const SECTION_ORDER: Kind[] = ['integrity', 'error', 'warning', 'info'];
-const SUMMARY_ORDER: Kind[] = ['error', 'warning', 'info', 'integrity'];
+const SECTION_ORDER: IssueKind[] = ['integrity', 'error', 'warning', 'info'];
+const SUMMARY_ORDER: IssueKind[] = ['error', 'warning', 'info', 'integrity'];
 
 type Tag = 'new' | 'same' | 'fixed';
 type WithReview = PanelState & {review: Review};
@@ -52,7 +44,7 @@ function LineCell({issue}: {issue: Issue}) {
 /**
 A row of the shown review; it reveals and highlights its lines when `jump` is given and it has a line.
 */
-function IssueRow({issue, kind, tag, jump}: {issue: Issue; kind: Kind; tag?: Tag; jump?: Jump}) {
+function IssueRow({issue, kind, tag, jump}: {issue: Issue; kind: IssueKind; tag?: Tag; jump?: Jump}) {
     // The chip adds nothing under a heading that already names it ("integrity" under "Integrity").
     const hasChip = issue.category !== kind;
     const range = issueRange(issue);

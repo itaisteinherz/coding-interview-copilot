@@ -6,14 +6,16 @@ import {
     vi,
 } from 'vitest';
 import {
-    BUILTIN_MATCHES,
     injectIntoOpenTabs,
-    isBuiltinPattern,
-    isPadUrl,
     openPadTabIds,
     syncContentScripts,
-    toMatchPattern,
 } from '../src/background/origins.js';
+import {
+    BUILTIN_MATCHES,
+    isBuiltinPattern,
+    isPadUrl,
+    toMatchPattern,
+} from '../src/shared/origins.js';
 
 describe('toMatchPattern', () => {
     it.each([

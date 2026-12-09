@@ -1,20 +1,12 @@
-import type {
-    Issue,
-    PanelState,
-    Severity,
-    TimelineEntry,
-} from '../shared/types.js';
-import type {ReviewError} from '../review/client.js';
+import type {PanelState, TimelineEntry} from '../shared/types.js';
 import {isSameScale} from '../shared/score.js';
 import type {IssueKind} from '../shared/highlights.js';
 
 /**
 Derived facts the header, tabs and tab panels share.
 */
-export type Kind = IssueKind;
-export {kindOf} from '../shared/highlights.js';
 // Badge colour: the worst kind present. Integrity ranks above info: it is the one thing an interviewer must not miss.
-export const WORST_FIRST: Kind[] = ['error', 'warning', 'integrity', 'info'];
+export const WORST_FIRST: IssueKind[] = ['error', 'warning', 'integrity', 'info'];
 
 /**
 The timeline entry of the review shown; undefined when the review predates the timeline or there is none.
@@ -62,19 +54,3 @@ export function scoresOnScale(state: PanelState): number[] {
 
     return scores;
 }
-
-export const ERROR_TEXT: Record<ReviewError['kind'], [headline: string, action?: 'options' | 'retry']> = {
-    'no-key': ['No API key set', 'options'],
-    auth: ['API key rejected', 'options'],
-    'bad-model': ['Model settings not accepted', 'options'],
-    'rate-limit': ['Provider rate limit reached', 'retry'],
-    network: ['Couldn\'t reach the provider', 'retry'],
-    incomplete: ['The review was cut off', 'retry'],
-    'bad-output': ['The model returned an unusable review', 'retry'],
-    refusal: ['The model declined to review'],
-    'too-large': ['Code too long to review'],
-};
-
-export const errorHeadline = (error: ReviewError) => (ERROR_TEXT[error.kind] ?? ['Review failed'])[0];
-
-export {deltaText, type ScoreDelta} from '../shared/score.js';

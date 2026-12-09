@@ -1,6 +1,7 @@
+import {kindOf} from '../shared/highlights.js';
 import type {PanelState} from '../shared/types.js';
 import {capitalize, plural} from './ui.js';
-import {kindOf, WORST_FIRST} from './view.js';
+import {WORST_FIRST} from './view.js';
 
 export const TAB_NAMES = ['review', 'ask', 'setup'] as const;
 export type TabName = typeof TAB_NAMES[number];

@@ -6,12 +6,12 @@ import {
     it,
     vi,
 } from 'vitest';
-import type * as Client from '../src/review/client.js';
+import type * as ReviewModels from '../src/review/models.js';
 import {fakeStorage} from './history-fakes.js';
 
 const sent: Array<{kind: 'test' | 'models'; apiKey: string; baseUrl: string}> = [];
-vi.mock('../src/review/client.js', async importOriginal => ({
-    ...await importOriginal<typeof Client>(),
+vi.mock('../src/review/models.js', async importOriginal => ({
+    ...await importOriginal<typeof ReviewModels>(),
     async checkKey(o: {apiKey: string; baseUrl: string}) {
         sent.push({kind: 'test', apiKey: o.apiKey, baseUrl: o.baseUrl});
         return null;

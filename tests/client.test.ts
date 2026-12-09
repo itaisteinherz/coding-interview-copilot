@@ -4,19 +4,13 @@ import {
     it,
     vi,
 } from 'vitest';
-import {
-    checkKey,
-    isMissingKey,
-    listModels,
-    providerFor,
-    reviewCode,
-    type ReviewError,
-} from '../src/review/client.js';
+import {providerFor, reviewCode} from '../src/review/client.js';
 import {retryDelay, send, type Transport} from '../src/review/http.js';
-import {REVIEW_FORMAT, reviewSchema} from '../src/review/schema.js';
+import {checkKey, isMissingKey, listModels} from '../src/review/models.js';
+import {REVIEW_FORMAT, parseReview} from '../src/review/schema.js';
 import {buildUserMessage, buildUserParts, systemPrompt} from '../src/review/prompt.js';
 import type {ScoreScale} from '../src/shared/score.js';
-import type {Review} from '../src/shared/types.js';
+import type {Review, ReviewError} from '../src/shared/types.js';
 
 const LEGACY_SCALE: ScoreScale = {min: 1, max: 6};
 
@@ -658,6 +652,20 @@ describe('provider error pages', () => {
                 f.restore();
             }
         });
+
+        it('reports abort during the 404 retry wait as network instead of the stale 404', async () => {
+            const controller = new AbortController();
+            const fetchMock = vi.fn(async () => bare404());
+            const r = await reviewCode(snap, ctx, {...together, signal: controller.signal}, {
+                fetch: fetchMock,
+                async sleep() {
+                    controller.abort();
+                },
+            }) as ReviewError;
+            expect(r.kind).toBe('network');
+            expect(r.message).toMatch(/aborted/u);
+            expect(fetchMock).toHaveBeenCalledTimes(1);
+        });
     });
 
     it('never sends browser cookies to the provider', async () => {
@@ -743,7 +751,9 @@ describe('model list shapes (stubbed global fetch)', () => {
     });
 });
 
-describe('reviewSchema issues', () => {
+const parseJson = (v: object) => parseReview(JSON.stringify(v));
+
+describe('parseReview issues', () => {
     const withIssue = (issue: object) => ({
         score: 1, summary: {
             overall: 'o', strengths: 's', weaknesses: 'w', complexity: 'c',
@@ -751,15 +761,23 @@ describe('reviewSchema issues', () => {
     });
     const base = {severity: 'info', category: 'style', message: 'm'};
     it('accepts endLine null and an int', () => {
-        expect(reviewSchema.safeParse(withIssue({...base, line: 2, endLine: null})).success).toBe(true);
-        expect(reviewSchema.safeParse(withIssue({...base, line: 2, endLine: 4})).success).toBe(true);
+        expect(parseJson(withIssue({...base, line: 2, endLine: null}))).toBeDefined();
+        expect(parseJson(withIssue({...base, line: 2, endLine: 4}))).toBeDefined();
     });
-    it('requires the endLine key', () => {
-        expect(reviewSchema.safeParse(withIssue({...base, line: 2})).success).toBe(false);
+    it('requires the endLine key and rejects invalid issue fields', () => {
+        expect(parseJson(withIssue({...base, line: 2}))).toBeUndefined();
+        expect(parseJson(withIssue({...base, line: 1.5, endLine: null}))).toBeUndefined();
+        expect(parseJson(withIssue({...base, line: 2, endLine: 2.5}))).toBeUndefined();
+        expect(parseJson(withIssue({
+            ...base, line: 2, endLine: null, severity: 'critical',
+        }))).toBeUndefined();
+        expect(parseJson(withIssue({
+            ...base, line: 2, endLine: null, category: 'other',
+        }))).toBeUndefined();
     });
 });
 
-describe('reviewSchema summary', () => {
+describe('parseReview summary and validation', () => {
     const summary = {
         overall: 'o', strengths: 's', weaknesses: 'w', complexity: 'c',
     };
@@ -767,9 +785,17 @@ describe('reviewSchema summary', () => {
         score: 1, issues: [], changeSummary: 'Added helper', questions: [], ...extra,
     });
     it('requires the four labelled summary points (weaknesses, not "issues": GLM-5.3-Flash confused that with the issues array)', () => {
-        expect(reviewSchema.safeParse(review({summary})).success).toBe(true);
-        expect(reviewSchema.safeParse(review({summary: {...summary, complexity: undefined}})).success).toBe(false);
-        expect(reviewSchema.safeParse(review({scoreRationale: 'old'})).success).toBe(false);
+        expect(parseJson(review({summary}))).toBeDefined();
+        expect(parseJson(review({summary: {...summary, complexity: undefined}}))).toBeUndefined();
+        expect(parseJson(review({scoreRationale: 'old'}))).toBeUndefined();
+    });
+    it('rejects malformed JSON, non-objects, non-string changeSummary, and invalid question lines', () => {
+        expect(parseReview('not json')).toBeUndefined();
+        expect(parseReview('[]')).toBeUndefined();
+        expect(parseJson(review({summary, score: 'high'}))).toBeUndefined();
+        expect(parseJson(review({summary, changeSummary: 42}))).toBeUndefined();
+        expect(parseJson(review({summary, questions: [{question: 'q', why: 'w', lines: [1.5]}]}))).toBeUndefined();
+        expect(parseJson(review({summary, questions: [{question: 'q', why: 'w', lines: ['1']}]}))).toBeUndefined();
     });
     it('is strict JSON schema: every summary key required, no additional properties, no free-text rationale', () => {
         const schema = REVIEW_FORMAT.schema as any;
