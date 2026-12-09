@@ -35,8 +35,8 @@ How an issue is shown: its severity, or integrity, which outranks severity.
 export type IssueKind = Severity | 'integrity';
 export const kindOf = (i: {category: IssueCategory; severity: Severity}): IssueKind => (i.category === 'integrity' ? 'integrity' : i.severity);
 
-export const maxHighlightItems = 100;
-export const maxHighlightMessage = 500;
+const maxHighlightItems = 100;
+const maxHighlightMessage = 500;
 
 const severities = new Set<unknown>(['error', 'warning', 'info'] satisfies Severity[]);
 const categories = new Set<unknown>(['syntax', 'bug', 'smell', 'complexity', 'style', 'integrity'] satisfies IssueCategory[]);

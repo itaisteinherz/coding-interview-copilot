@@ -140,6 +140,51 @@ describe('history recorder', () => {
         await deleteAllSessions(h.storage);
         expect([...h.data.keys()].filter(k => k !== 'history:prunedAt')).toEqual([]);
     });
+
+    it('normalizes pre-v0.6.0 stored sessions and index rows on load', async () => {
+        const h = setup();
+        h.data.set(INDEX_KEY, {
+            legacy: {
+                id: 'legacy',
+                padUrl: pad,
+                startedAt: 1000,
+                lastActivityAt: 2000,
+                language: 'python',
+                snapshotCount: 1,
+                reviewCount: 1,
+                lastScore: 4,
+                lastScale: {min: 5, max: 1}, // Invalid scale dropped on load
+            },
+        });
+        h.data.set(sessionKey('legacy'), {
+            id: 'legacy',
+            padUrl: pad,
+            startedAt: 1000,
+            lastActivityAt: 2000,
+            language: 'python',
+            problem: '',
+            nextSeq: 2,
+            snapshots: [{
+                seq: 1, at: 1000, versionId: 1, code: 'x = 1',
+            }],
+            reviews: [{
+                at: 2000,
+                snapshotSeq: 1,
+                score: 4,
+                summary: {overall: 'Good.'}, // Missing fields filled in
+                model: 'old',
+            }],
+        });
+        const idx = await loadIndex(h.storage);
+        expect(idx.legacy.lastScale).toBeUndefined();
+        const s = await loadSession(h.storage, 'legacy');
+        expect(s?.reviews[0].scale).toBeUndefined();
+        expect(s?.reviews[0].summary).toEqual({
+            overall: 'Good.', strengths: '', weaknesses: '', complexity: '',
+        });
+        expect(s?.reviews[0].issues).toEqual([]);
+        expect(s?.reviews[0].questions).toEqual([]);
+    });
 });
 
 describe('history lock', () => {

@@ -1,4 +1,4 @@
-import {noop} from './shared/noop.js';
+import {createQueue} from './shared/queue.js';
 import {
     MAX_FILE_CHARS,
     parsePack,
@@ -34,14 +34,8 @@ export async function getPacks(): Promise<Pack[]> {
     return packs;
 }
 
-// Serializes pack writes from one page so rapid imports/deletes never clobber each other.
-let packQueue: Promise<void> = Promise.resolve();
-
-function enqueuePackWrite(write: () => Promise<void>): Promise<void> {
-    const next = packQueue.then(write);
-    packQueue = next.catch(noop);
-    return next;
-}
+// Serializes pack writes across pages so rapid imports/deletes never clobber each other.
+const enqueuePackWrite = createQueue('coding-interview-copilot-packs');
 
 /**
 Stores every problem in a pack file, each under a new id, or none of them: if one does not parse, the error names it.
@@ -58,8 +52,7 @@ export async function addPacks(markdown: string, source?: string): Promise<Pack[
     for (const [index, text] of problems.entries()) {
         const pack = parsePack(text, crypto.randomUUID());
         if ('error' in pack) {
-            const title = /^# (?<title>.+)$/mu.exec(text)?.groups?.title.trim();
-            const which = title === undefined ? '' : `${problems.length > 1 ? `Problem ${index + 1}, ` : ''}"${title}": `;
+            const which = pack.title === undefined ? '' : `${problems.length > 1 ? `Problem ${index + 1}, ` : ''}"${pack.title}": `;
             return {error: `${which}${pack.error}`};
         }
 

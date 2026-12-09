@@ -1,5 +1,5 @@
-import {noop} from '../shared/noop.js';
 import {BUILTIN_MATCHES, isBuiltinPattern, toMatchPattern} from '../shared/origins.js';
+import {createQueue} from '../shared/queue.js';
 
 // Other pad sites: user-added origins get the same bridge/relay content scripts
 // that the manifest declares for rustpad.io, registered dynamically.
@@ -9,7 +9,7 @@ type ScriptingLike = {
     registerContentScripts(s: unknown[]): Promise<void>;
     unregisterContentScripts(f: {ids: string[]}): Promise<void>;
 };
-export type ChromeLike = {
+type ChromeLike = {
     scripting: ScriptingLike;
     permissions: {contains(p: {origins: string[]}): Promise<boolean>};
 };
@@ -30,7 +30,7 @@ async function grantedPatterns(origins: string[], c: Pick<ChromeLike, 'permissio
     return patterns;
 }
 
-export type InjectorLike = Pick<ChromeLike, 'permissions'> & {
+type InjectorLike = Pick<ChromeLike, 'permissions'> & {
     tabs: {query(q: {url: string[]}): Promise<Array<{id?: number}>>};
     scripting: {executeScript(i: {target: {tabId: number}; files: string[]; world?: 'MAIN'}): Promise<unknown>};
 };
@@ -64,21 +64,23 @@ export async function injectIntoOpenTabs(origins: string[], c: InjectorLike): Pr
 }
 
 // Serializes concurrent syncs (install, settings change, permission removal) so they never register duplicate ids.
-let syncQueue: Promise<void> = Promise.resolve();
+const enqueueSync = createQueue();
 
 /**
 Makes the registered content scripts match exactly the granted custom origins.
 */
 export async function syncContentScripts(origins: string[], c: ChromeLike): Promise<void> {
-    const run = syncQueue.then(async () => {
+    return enqueueSync(async () => {
         const patterns = await grantedPatterns(origins, c);
         const wanted = new Map<string, unknown>();
         for (const p of patterns) {
-            wanted.set(idFor('bridge', p), {
-                id: idFor('bridge', p), matches: [p], js: ['src/page/bridge.js'], world: 'MAIN', runAt: 'document_idle',
+            const bridgeId = idFor('bridge', p);
+            const relayId = idFor('relay', p);
+            wanted.set(bridgeId, {
+                id: bridgeId, matches: [p], js: ['src/page/bridge.js'], world: 'MAIN', runAt: 'document_idle',
             });
-            wanted.set(idFor('relay', p), {
-                id: idFor('relay', p), matches: [p], js: ['src/content/relay.js'], runAt: 'document_idle',
+            wanted.set(relayId, {
+                id: relayId, matches: [p], js: ['src/content/relay.js'], runAt: 'document_idle',
             });
         }
 
@@ -95,6 +97,4 @@ export async function syncContentScripts(origins: string[], c: ChromeLike): Prom
             await c.scripting.registerContentScripts(fresh);
         }
     });
-    syncQueue = run.catch(noop);
-    return run;
 }

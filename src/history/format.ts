@@ -5,7 +5,7 @@ const two = (n: number) => String(n).padStart(2, '0');
 /**
 Local wall-clock time, HH:MM:SS.
 */
-export function clock(at: number): string {
+export function formatClockTime(at: number): string {
     const d = new Date(at);
     return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
 }
@@ -19,7 +19,7 @@ export function day(at: number): string {
 }
 
 export function dateTime(at: number): string {
-    return `${day(at)} ${clock(at).slice(0, 5)}`;
+    return `${day(at)} ${formatClockTime(at).slice(0, 5)}`;
 }
 
 export function duration(ms: number): string {

@@ -1,5 +1,5 @@
 import {DEFAULT_SCALE, parseScale, type ScoreScale} from './shared/score.js';
-import {noop} from './shared/noop.js';
+import {createQueue} from './shared/queue.js';
 
 export type ReasoningEffort = 'low' | 'medium' | 'high';
 export const REASONING_EFFORTS: readonly ReasoningEffort[] = ['low', 'medium', 'high'];
@@ -118,18 +118,14 @@ export async function getSettings(): Promise<Settings> {
     return s;
 }
 
-// Each save reads what the one before it wrote, so two saves in a row cannot both start from the same old settings.
-// This only orders saves made from one page; Options and the side panel are separate pages with their own queues.
-let saveQueue: Promise<void> = Promise.resolve();
+// Each save reads what the one before it wrote, serialized within and across extension pages via Web Locks.
+const enqueueSave = createQueue('coding-interview-copilot-settings');
 
 export async function updateSettings(update: (current: Settings) => Partial<Settings>): Promise<void> {
-    const save = saveQueue.then(async () => {
+    return enqueueSave(async () => {
         const current = await getSettings();
         await chrome.storage.local.set({[SETTINGS_KEY]: {...current, ...update(current)}});
     });
-    // The queue keeps going after a failed save; the failure still reaches this save's caller.
-    saveQueue = save.catch(noop);
-    return save;
 }
 
 export async function saveSettings(p: Partial<Settings>): Promise<void> {

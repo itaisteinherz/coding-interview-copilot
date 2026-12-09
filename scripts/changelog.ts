@@ -9,7 +9,7 @@ import {execFileSync} from 'node:child_process';
 import process from 'node:process';
 import {pathToFileURL} from 'node:url';
 
-export type Commit = {sha: string; subject: string; body?: string};
+type Commit = {sha: string; subject: string; body?: string};
 
 const SECTIONS: Array<[string, string[]]> = [
     ['Features', ['feat']],

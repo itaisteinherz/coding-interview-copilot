@@ -12,8 +12,10 @@ import {
 import {
     createLock,
     deleteSessions,
+    INDEX_KEY,
     loadIndex,
     loadSession,
+    parseIndex,
     PRUNED_KEY,
     saveSession,
     type Lock,
@@ -21,7 +23,7 @@ import {
 } from '../history/storage.js';
 import type {HistoryIndex, Session} from '../history/types.js';
 
-export type HistoryDeps = {
+type HistoryDeps = {
     storage: StorageLike;
     /**
     The "Record code history" setting; read on every event so turning it off stops recording at once.
@@ -56,9 +58,9 @@ export function createHistoryRecorder(deps: HistoryDeps) {
 
     async function pruneLocked(index: HistoryIndex, at: number): Promise<HistoryIndex> {
         const expired = expiredSessions(index, at);
-        await deleteSessions(storage, expired);
+        const nextIndex = expired.length > 0 ? await deleteSessions(storage, expired, index) : index;
         await storage.set({[PRUNED_KEY]: at});
-        return expired.length > 0 ? loadIndex(storage) : index;
+        return nextIndex;
     }
 
     async function record(tabId: number, given: string | undefined, hasChanged: (s: Session, at: number) => boolean, isNew = false): Promise<void> {
@@ -77,8 +79,8 @@ export function createHistoryRecorder(deps: HistoryDeps) {
 
         await lock(async () => {
             const at = now();
-            const [loaded, got] = await Promise.all([loadIndex(storage), storage.get(PRUNED_KEY)]);
-            let index = loaded;
+            const got = await storage.get([INDEX_KEY, PRUNED_KEY]);
+            let index = parseIndex(got[INDEX_KEY]);
             const pruned = got[PRUNED_KEY];
             if (typeof pruned !== 'number' || at - pruned >= PRUNE_EVERY_MS) {
                 index = await pruneLocked(index, at);

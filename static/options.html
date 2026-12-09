@@ -4,15 +4,12 @@
         <meta charset="utf-8">
         <meta content="width=device-width, initial-scale=1" name="viewport">
         <title>Coding Interview Copilot options</title>
+        <link href="theme.css" rel="stylesheet">
         <style>
-  :root { --bg: #fff; --fg: #1f2328; --muted: #656d76; --border: #d0d7de; --chip: #eaeef2; --error: #cf222e; --ok: #1a7f37; }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #0d1117; --fg: #e6edf3; --muted: #8b949e; --border: #30363d; --chip: #21262d; --error: #ff7b72; --ok: #3fb950; }
-  }
   body { margin: 0 auto; padding: 24px 16px; max-width: 560px; background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, sans-serif; }
   h1 { font-size: 18px; } h2 { font-size: 15px; margin-top: 28px; }
   label { display: block; margin: 12px 0 4px; font-weight: 600; }
-  input, select, button { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; box-sizing: border-box; }
+  input, select, button { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
   input, select { width: 100%; }
   button { background: var(--chip); cursor: pointer; width: auto; }
   .row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
@@ -38,8 +35,7 @@
   input[aria-invalid="true"] { border-color: var(--error); }
   .pack-msgs .msg { margin: 0 0 0 6px; }
   #packs .from { margin-left: 6px; color: var(--muted); font-size: 12px; }
-  a { color: #0969da; }
-  @media (prefers-color-scheme: dark) { a { color: #58a6ff; } }
+  a { color: var(--accent); }
         </style>
         <link href="icons/icon-32.png" rel="icon">
     </head>
@@ -163,7 +159,6 @@
         </label>
         <p class="hint">Keep each pad's code snapshots and reviews to look back on and export as Markdown. Stored only in this browser; deleted after 30 days.</p>
         <p><a
-                id="openHistory"
                 href="history.html"
                 target="_blank"
             >Open the History page</a></p>

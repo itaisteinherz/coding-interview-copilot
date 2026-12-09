@@ -1,10 +1,10 @@
-import {isLineNumber} from '../shared/highlights.js';
+import {unifiedDiff} from '../shared/diff.js';
+import {isLineNumber, issueRange} from '../shared/highlights.js';
 import {SUMMARY_LABELS, type Issue, type ReviewSummary} from '../shared/types.js';
-import {unifiedDiff} from './diff.js';
 import {
-    clock,
     day,
     duration,
+    formatClockTime,
     formatScore,
     padName,
 } from './format.js';
@@ -35,16 +35,17 @@ export function exportFileName(s: Session): string {
 }
 
 function lines(issue: Issue): string {
-    if (issue.line === null) {
+    const range = issueRange(issue);
+    if (range === null) {
         return 'general';
     }
 
-    return issue.endLine !== null && issue.endLine !== issue.line ? `lines ${issue.line}–${issue.endLine}` : `line ${issue.line}`;
+    return range[0] === range[1] ? `line ${range[0]}` : `lines ${range[0]}–${range[1]}`;
 }
 
 function reviewMeta(r: HistoryReview, reviewed: HistorySnapshot | undefined): string {
     const meta = [
-        reviewed ? `reviewed code v${reviewed.versionId} (${clock(reviewed.at)})` : '',
+        reviewed ? `reviewed code v${reviewed.versionId} (${formatClockTime(reviewed.at)})` : '',
         r.model === '' ? '' : `model ${r.model}`,
         r.usage ? `${r.usage.input.toLocaleString('en-US')} tokens in, ${r.usage.output.toLocaleString('en-US')} out` : '',
     ];
@@ -86,7 +87,7 @@ function reviewSection(r: HistoryReview, reviewed: HistorySnapshot | undefined):
         ? ['None.']
         : r.issues.map(i => `- **${i.severity}** (${i.category}), ${lines(i)}: ${inline(i.message)}`);
     return [
-        `### ${clock(r.at)} — Review: ${formatScore(r.score, r.scale)}`,
+        `### ${formatClockTime(r.at)} — Review: ${formatScore(r.score, r.scale)}`,
         '',
         reviewMeta(r, reviewed),
         '',
@@ -107,8 +108,8 @@ function header(s: Session): string[] {
         `# Interview: ${padName(s.padUrl)}`,
         '',
         `- **Pad:** <${s.padUrl}>`,
-        `- **Started:** ${day(s.startedAt)} ${clock(s.startedAt)}`,
-        `- **Ended:** ${day(end)} ${clock(end)}`,
+        `- **Started:** ${day(s.startedAt)} ${formatClockTime(s.startedAt)}`,
+        `- **Ended:** ${day(end)} ${formatClockTime(end)}`,
         `- **Duration:** ${duration(end - s.startedAt)}`,
         ...(s.language === '' ? [] : [`- **Language:** ${s.language}`]),
         `- **Final score:** ${final ? formatScore(final.score, final.scale) : 'not reviewed'}`,
@@ -138,7 +139,7 @@ export function sessionMarkdown(s: Session): string {
         const {snapshot, index, isReviewed, isFinal} = entry;
         const tags = [isReviewed ? 'reviewed' : '', isFinal ? 'final' : ''].filter(t => t !== '');
         const suffix = tags.length > 0 ? ` · ${tags.join(', ')}` : '';
-        out.push(`### ${clock(snapshot.at)} — Code (v${snapshot.versionId})${suffix}`, '');
+        out.push(`### ${formatClockTime(snapshot.at)} — Code (v${snapshot.versionId})${suffix}`, '');
         if (index === 0 || isFinal || isReviewed) {
             out.push(fence(snapshot.code, infoOf(s.language)), '');
         }

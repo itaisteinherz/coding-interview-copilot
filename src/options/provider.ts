@@ -9,7 +9,7 @@ export function syncBaseUrlField(input: HTMLInputElement, provider: string): voi
     input.title = input.readOnly ? 'Set by the provider. Choose "Custom" to enter another URL.' : '';
 }
 
-export const LOCAL_NOTE = 'Runs on this computer: the candidate\'s code never leaves it. Start the app and load a model first.';
+const LOCAL_NOTE = 'Runs on this computer: the candidate\'s code never leaves it. Start the app and load a model first.';
 
 /**
 A local provider takes no API key: the key field is hidden, a note says why, and the test button checks only the model.

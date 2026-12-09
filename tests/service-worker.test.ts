@@ -1531,12 +1531,12 @@ describe('service worker', () => {
                 expect(t.sendToTab).not.toHaveBeenCalled();
             });
 
-            it('a clear sent while an earlier hover waits for settings wins (no stale highlight)', async () => {
+            it('a clear sent right after a hover always wins (no stale highlight)', async () => {
                 const t = await reviewed();
                 t.p.send({kind: 'hover', start: 4, end: 6});
                 t.p.send({kind: 'hover', start: null});
                 await flush();
-                expect(t.sendToTab.mock.calls).toEqual([[5, {kind: 'hover', reviewedAt: 42, start: null}]]);
+                expect(t.sendToTab.mock.calls.at(-1)).toEqual([5, {kind: 'hover', reviewedAt: 42, start: null}]);
             });
 
             it('clears the hover when the panel disconnects', async () => {

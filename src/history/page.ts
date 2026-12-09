@@ -1,5 +1,6 @@
 import {exportFileName, sessionMarkdown} from './markdown.js';
 import {
+    clearSession,
     renderList,
     renderSession,
     sortSessions,
@@ -15,7 +16,7 @@ import {
 } from './storage.js';
 import type {Session} from './types.js';
 
-export type PageDeps = {
+type PageDeps = {
     storage: StorageLike;
     lock: Lock;
     list: HTMLElement;
@@ -27,14 +28,14 @@ export type PageDeps = {
     copyCode: (code: string) => Promise<void>;
     isRecording: () => Promise<boolean>;
     /**
-    Session to show first (e.g. from ?session=); else the newest.
-    */
-    initialId?: string;
-    /**
-    Pad URL whose newest session to show first (the side panel's ?pad=), when no initialId is given.
+    Pad URL whose newest session to show first (the side panel's ?pad=).
     */
     initialPad?: string;
 };
+
+function sessionRevision(s: Session): string {
+    return `${s.id}\0${s.lastActivityAt}\0${s.nextSeq}\0${s.reviews.length}\0${s.snapshots.length}\0${s.language}\0${s.problem}`;
+}
 
 /**
 Offers `text` as a file download: a Blob URL on a temporary link (no "downloads" permission needed).
@@ -54,12 +55,12 @@ export function downloadText(fileName: string, text: string, doc: Document = doc
 }
 
 export function createHistoryPage(deps: PageDeps) {
-    let selected = deps.initialId;
+    let selected: string | undefined;
     let session: Session | undefined;
     let view: ViewState = {open: new Set(), modes: new Map()};
     let renders = 0;
     let hasRenderedDetail = false;
-    let lastDetailJson: string | null = null;
+    let lastDetailRev: string | null = null;
 
     async function refresh(): Promise<void> {
         const run = ++renders;
@@ -93,16 +94,17 @@ export function createHistoryPage(deps: PageDeps) {
         deps.list.closest('.layout')?.classList.toggle('is-empty', metas.length === 0);
         deps.deleteAll.disabled = metas.length === 0;
         deps.status.textContent = isRecording ? '' : 'Recording is off (Options → Record code history). Nothing new is recorded.';
-        const nextJson = session ? JSON.stringify(session) : null;
-        if (hasRenderedDetail && nextJson === lastDetailJson) {
+        const nextRev = session ? sessionRevision(session) : null;
+        if (hasRenderedDetail && nextRev === lastDetailRev) {
             return;
         }
 
         hasRenderedDetail = true;
-        lastDetailJson = nextJson;
+        lastDetailRev = nextRev;
         if (session) {
             renderSession(deps.detail, session, {onExport: exportSession, onDelete: deleteSession, onCopy: deps.copyCode}, view);
         } else {
+            clearSession(deps.detail);
             const empty = document.createElement('p');
             empty.className = 'empty';
             empty.textContent = 'No sessions yet. The code and reviews of each pad you open are recorded here.';
@@ -136,7 +138,6 @@ export function createHistoryPage(deps: PageDeps) {
     deps.deleteAll.addEventListener('click', deleteAll);
     return {
         refresh,
-        exportSession,
         get selectedId() {
             return selected;
         },
