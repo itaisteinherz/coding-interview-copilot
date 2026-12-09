@@ -22,7 +22,7 @@ function badgesOf(state: PanelState): Record<TabName, Badge> {
     };
     if (state.error) {
         reviewBadge = {
-            text: '!', cls: 'err', title: 'The last review failed', label: 'Review, last review failed',
+            text: '!', cls: 'sev-error', title: 'The last review failed', label: 'Review, last review failed',
         };
     } else if (review) {
         const n = review.issues.length;

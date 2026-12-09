@@ -5,7 +5,7 @@ import {
     expect,
     it,
 } from 'vitest';
-import {diffStats, lineDiff, unifiedDiff} from '../src/history/diff.js';
+import {diffStats, lineDiff, unifiedDiff} from '../src/shared/diff.js';
 import {exportFileName, fence, sessionMarkdown} from '../src/history/markdown.js';
 import {addReview, addSnapshot, newSession} from '../src/history/session.js';
 import {review, snap} from './history-fakes.js';
@@ -113,5 +113,15 @@ describe('markdown export', () => {
         expect(md).toContain('### 14:03:42 — Review: 3.5');
         expect(md).toContain('Legacy summary text.');
         expect(md).toContain('- **Final score:** 3.5');
+    });
+
+    it('normalizes reversed issue line ranges (endLine < line) via issueRange', () => {
+        const s = session();
+        s.reviews[0].issues.push({
+            line: 10, endLine: 5, severity: 'error', category: 'bug', message: 'Reversed range.',
+        });
+        const md = sessionMarkdown(s);
+        expect(md).toContain('- **error** (bug), line 10: Reversed range.');
+        expect(md).not.toContain('10–5');
     });
 });

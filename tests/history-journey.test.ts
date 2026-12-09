@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {clock} from '../src/history/format.js';
+import {formatClockTime} from '../src/history/format.js';
 import {
     buildJourney,
     sessionSparklineScores,
@@ -108,9 +108,9 @@ describe('history journey', () => {
             {dir: 'up', symbol: '▲', title: 'Up from 2'},
             {dir: 'flat', symbol: '=', title: 'Same as 3.5'},
         ]);
-        expect(steps[0].title).toBe(`#1 · ${clock(t1)} · 2 / 5 — Wrote nested-loop brute-force search`);
-        expect(steps[1].title).toBe(`#2 · ${clock(t2)} · 3.5 / 5 — Switched nested loop to hash map lookup`);
-        expect(steps[2].title).toBe(`#3 · ${clock(t3)} · 3.5 / 5 — Added input type annotations`);
+        expect(steps[0].title).toBe(`#1 · ${formatClockTime(t1)} · 2 / 5 — Wrote nested-loop brute-force search`);
+        expect(steps[1].title).toBe(`#2 · ${formatClockTime(t2)} · 3.5 / 5 — Switched nested loop to hash map lookup`);
+        expect(steps[2].title).toBe(`#3 · ${formatClockTime(t3)} · 3.5 / 5 — Added input type annotations`);
         expect(steps.map(step => step.code)).toEqual([code1, code2, code3]);
         expect(steps.map(step => step.previousCode)).toEqual([undefined, code1, code2]);
     });
@@ -139,7 +139,7 @@ describe('history journey', () => {
         );
 
         addSnapshot(s, snap('x = 2', 2, t2 - 5000), {now: t2 - 5000});
-        const legacyReview = {
+        const legacyReview: HistoryReview = {
             at: t2,
             snapshotSeq: s.snapshots[1].seq,
             score: 4,
@@ -147,7 +147,7 @@ describe('history journey', () => {
             issues: [],
             questions: [],
             model: 'old-model',
-        } as unknown as HistoryReview;
+        };
         s.reviews.push(legacyReview);
 
         addSnapshot(s, snap('x = 3', 3, t3 - 5000), {now: t3 - 5000});
@@ -174,7 +174,7 @@ describe('history journey', () => {
         expect(steps[1].scale).toBeUndefined();
         expect(steps[1].band).toBeNull();
         expect(steps[1].delta).toEqual({dir: 'flat', symbol: '', title: 'Score range not recorded'});
-        expect(steps[1].title).toBe(`#2 · ${clock(t2)} · 4 — Legacy single-string summary`);
+        expect(steps[1].title).toBe(`#2 · ${formatClockTime(t2)} · 4 — Legacy single-string summary`);
         expect(steps[2].delta).toEqual({dir: 'flat', symbol: '', title: 'Score range not recorded'});
         expect(steps[2].summary).toBe('Reviewed');
 
@@ -198,7 +198,7 @@ describe('history journey', () => {
                     issues: [],
                     questions: [],
                     model: 'old-model',
-                } as unknown as HistoryReview,
+                },
                 {
                     at: t2,
                     snapshotSeq: 2,
@@ -207,7 +207,7 @@ describe('history journey', () => {
                     issues: [],
                     questions: [],
                     model: 'old-model',
-                } as unknown as HistoryReview,
+                },
             ],
         };
         expect(buildJourney(bothLegacy)[1].delta).toEqual({dir: 'flat', symbol: '', title: 'Score range not recorded'});
@@ -273,7 +273,7 @@ describe('history journey', () => {
                 issues: [],
                 questions: [],
                 model: 'old',
-            } as unknown as HistoryReview],
+            }],
         };
         expect(sessionSparklineScores(legacyFinal)).toBeNull();
     });

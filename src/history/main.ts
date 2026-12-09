@@ -21,7 +21,6 @@ if (typeof chrome !== 'undefined' && Boolean(chrome.storage?.local)) {
             const settings = await getSettings();
             return settings.recordHistory;
         },
-        initialId: new URLSearchParams(location.search).get('session') ?? undefined,
         initialPad: new URLSearchParams(location.search).get('pad') ?? undefined,
     });
     // Live while an interview is running: the worker's writes show up as they land.

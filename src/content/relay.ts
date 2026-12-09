@@ -1,35 +1,90 @@
-import type {RelayMessage, RelayRequest, WorkerToTab} from '../shared/types.js';
-import {BUILD_ID} from '../shared/build.js';
-import {claimOnce} from '../shared/once.js';
+import type {BridgeMessage, RelayMessage, RelayRequest} from '../shared/types.js';
+import {BUILD_ID, claimOnce} from '../shared/once.js';
 import {noop} from '../shared/noop.js';
-import {sanitizeHighlightItems} from '../shared/highlights.js';
-import {isBridgeMessage, isWorkerToTab} from './validate.js';
+import {isLineRange, sanitizeHighlightItems} from '../shared/highlights.js';
 
-// Rebuilt from sanitized fields only.
-function toRequest(m: WorkerToTab): RelayRequest | undefined {
-    const source = 'coding-interview-copilot-relay';
+const RELAY_SOURCE = 'coding-interview-copilot-relay';
+
+/**
+Runtime check for messages posted by the MAIN-world bridge (untrusted page input).
+*/
+export function isBridgeMessage(x: unknown): x is BridgeMessage {
+    if (typeof x !== 'object' || x === null) {
+        return false;
+    }
+
+    const m = x as Record<string, unknown>;
+    if (m.source !== 'coding-interview-copilot-bridge') {
+        return false;
+    }
+
+    if (m.type === 'no-editor') {
+        return true;
+    }
+
+    if (m.type !== 'snapshot') {
+        return false;
+    }
+
+    const s = m.snapshot as Record<string, unknown> | null | undefined;
+    return (
+        typeof s === 'object'
+        && s !== null
+        && typeof s.code === 'string'
+        && typeof s.language === 'string'
+        && typeof s.versionId === 'number'
+        && Number.isFinite(s.versionId)
+        && typeof s.capturedAt === 'number'
+        && Number.isFinite(s.capturedAt)
+    );
+}
+
+/**
+Validates a worker-to-tab message and rebuilds it into a sanitized `RelayRequest` in one pass, or returns null.
+*/
+export function parseWorkerToTab(x: unknown): RelayRequest | null {
+    if (typeof x !== 'object' || x === null) {
+        return null;
+    }
+
+    const m = x as Record<string, unknown>;
+    const {reviewedAt} = m;
+    if (typeof reviewedAt !== 'number' || !Number.isFinite(reviewedAt)) {
+        return null;
+    }
+
     if (m.kind === 'reveal') {
-        return {
-            source, type: 'reveal', reviewedAt: m.reviewedAt, start: m.start, end: m.end,
-        };
+        return isLineRange(m)
+            ? {
+                source: RELAY_SOURCE, type: 'reveal', reviewedAt, start: m.start, end: m.end,
+            }
+            : null;
     }
 
     if (m.kind === 'hover') {
-        return m.start === null
-            ? {
-                source, type: 'hover', reviewedAt: m.reviewedAt, start: null,
-            }
-            : {
-                source, type: 'hover', reviewedAt: m.reviewedAt, start: m.start, end: m.end,
+        if (m.start === null) {
+            return {
+                source: RELAY_SOURCE, type: 'hover', reviewedAt, start: null,
             };
+        }
+
+        return isLineRange(m)
+            ? {
+                source: RELAY_SOURCE, type: 'hover', reviewedAt, start: m.start, end: m.end,
+            }
+            : null;
     }
 
-    const items = sanitizeHighlightItems(m.items);
-    return items
-        ? {
-            source, type: 'highlights', reviewedCode: m.reviewedCode, reviewedAt: m.reviewedAt, items,
-        }
-        : undefined;
+    if (m.kind === 'highlights' && typeof m.reviewedCode === 'string') {
+        const items = sanitizeHighlightItems(m.items);
+        return items
+            ? {
+                source: RELAY_SOURCE, type: 'highlights', reviewedCode: m.reviewedCode, reviewedAt, items,
+            }
+            : null;
+    }
+
+    return null;
 }
 
 /**
@@ -85,18 +140,14 @@ export function startRelay(
     };
 
     const toPage = (message: unknown) => {
-        if (!isWorkerToTab(message)) {
-            return;
-        }
-
-        const request = toRequest(message);
+        const request = parseWorkerToTab(message);
         if (request) {
             win.postMessage(request, win.location.origin);
         }
     };
 
     const sendResync = () => {
-        const resync: RelayRequest = {source: 'coding-interview-copilot-relay', type: 'resync'};
+        const resync: RelayRequest = {source: RELAY_SOURCE, type: 'resync'};
         win.postMessage(resync, win.location.origin);
     };
 

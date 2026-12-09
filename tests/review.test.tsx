@@ -92,7 +92,7 @@ const entry = (seq: number, score: number, reviewedAt: number, change: string, d
     seq, reviewedAt, score, band: bandFor(score), durationMs, change, scale: {min: 1, max: 6},
 });
 const progress = {
-    phase: 'sending' as const, reached: ['sending' as const], phaseStartedAt: 0, startedAt: 0,
+    phase: 'sending' as const, reached: ['sending' as const], startedAt: 0,
 };
 
 /**

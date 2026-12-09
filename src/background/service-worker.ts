@@ -1,7 +1,4 @@
 import {
-    AUTO_MAX_WAIT_MS,
-    AUTO_SETTLE_MS,
-    AUTO_SPACING_MS,
     DEFAULT_SETTINGS,
     SETTINGS_KEY,
     activeApiKey,
@@ -23,7 +20,7 @@ import type {
 import {noop} from '../shared/noop.js';
 import {issueItems} from '../shared/highlights.js';
 import {isPadUrl} from '../shared/origins.js';
-import {HISTORY_KEY_PREFIX} from '../history/storage.js';
+import {AutoScheduler} from './auto-scheduler.js';
 import {TabStore, isReviewOf, type PersistedTab} from './store.js';
 import {injectIntoOpenTabs, openPadTabIds, syncContentScripts} from './origins.js';
 import {createHistoryRecorder, type HistoryRecorder} from './history.js';
@@ -36,7 +33,7 @@ export type PortLike = {
 
 export type PadRecord = {problem: string; packId?: string};
 
-export type Deps = {
+type Deps = {
     store: TabStore;
     getSettings: () => Promise<Settings>;
     reviewCode: typeof reviewCode;
@@ -58,6 +55,13 @@ export type Deps = {
     history?: Pick<HistoryRecorder, 'snapshot' | 'startSession' | 'review' | 'forgetTab'>;
 };
 
+type TabRuntime = {
+    ports: Set<PortLike>;
+    aborts: Set<AbortController>;
+    loading: Promise<void> | undefined;
+    needsNewSession: boolean; // New question picked while the pad was empty: start History session on next code
+};
+
 export function createBackground(deps: Deps) {
     const {store} = deps;
     const setT = deps.setTimeout ?? ((cb, ms) => setTimeout(cb, ms));
@@ -65,24 +69,41 @@ export function createBackground(deps: Deps) {
         clearTimeout(h as ReturnType<typeof setTimeout>);
     });
     const now = deps.now ?? Date.now;
-    const ports = new Map<number, Set<PortLike>>();
-    const timers = new Map<number, unknown>(); // Pending auto-analyze start per tab
-    const lastStart = new Map<number, number>(); // Last review start per tab (auto or manual), for the spacing
-    const lastChange = new Map<number, number>(); // When the tab's code last changed, for the pause
-    const pendingSince = new Map<number, number>(); // The first change not yet in a started review, for the cap
-    const failedCode = new Map<number, string>(); // Code whose last review failed: not retried automatically
-    const aborts = new Map<number, Set<AbortController>>(); // In-flight review requests per tab, aborted on close/reset
-    const needsNewSession = new Set<number>(); // New question picked while the pad was empty: start History session on next code
+    const tabs = new Map<number, TabRuntime>();
+    // Kept separate and never pruned on tab close so in-flight loads/reviews cannot resurrect a removed tab.
+    const removals = new Map<number, number>();
     let isAutoOn = false; // Settings.autoAnalyze as last read
+    let isHighlightOn = DEFAULT_SETTINGS.highlightInEditor; // Settings.highlightInEditor as last read
+    let hasSettings = false;
     let packs: Pack[] = []; // The stored packs as last read; a tab's pack id resolves against these
 
+    const runtime = (tabId: number): TabRuntime => {
+        let rt = tabs.get(tabId);
+        if (!rt) {
+            rt = {
+                ports: new Set(), aborts: new Set(), loading: undefined, needsNewSession: false,
+            };
+            tabs.set(tabId, rt);
+        }
+
+        return rt;
+    };
+
+    const pruneRuntime = (tabId: number) => {
+        const rt = tabs.get(tabId);
+        if (rt?.ports.size === 0 && rt.aborts.size === 0 && rt.loading === undefined && !rt.needsNewSession) {
+            tabs.delete(tabId);
+        }
+    };
+
     const abortInFlight = (tabId: number) => {
-        const controllers = aborts.get(tabId);
-        if (!controllers) {
+        const rt = tabs.get(tabId);
+        if (rt === undefined || rt.aborts.size === 0) {
             return;
         }
 
-        aborts.delete(tabId);
+        const controllers = [...rt.aborts];
+        rt.aborts.clear();
         for (const controller of controllers) {
             controller.abort();
         }
@@ -96,39 +117,39 @@ export function createBackground(deps: Deps) {
         }
     }
 
-    const removals = new Map<number, number>(); // Bumped on tab removal so in-flight loads don't resurrect the tab
     const generation = (tabId: number) => removals.get(tabId) ?? 0;
-    const hasPanel = (tabId: number) => (ports.get(tabId)?.size ?? 0) > 0;
+    const hasPanel = (tabId: number) => (tabs.get(tabId)?.ports.size ?? 0) > 0;
     const post = (tabId: number, message: WorkerToTab) => {
         void deps.sendToTab?.(tabId, message)?.catch(noop);
     };
 
     /**
-  The settings, or undefined when they can't be read. Every read also refreshes `isAutoOn`.
-  */
+    The settings, or undefined when they can't be read. Every read refreshes `isAutoOn` and `isHighlightOn`.
+    */
     async function readSettings(): Promise<Settings | undefined> {
         try {
             const settings = await deps.getSettings();
             isAutoOn = settings.autoAnalyze;
+            isHighlightOn = settings.highlightInEditor;
+            hasSettings = true;
             return settings;
         } catch {
             return undefined; // Keep the last known setting
         }
     }
 
-    const loading = new Map<number, Promise<void>>();
     /**
-  Restores this tab's persisted record once per worker lifetime, before any message mutates the tab.
-  */
+    Restores this tab's persisted record once per worker lifetime, before any message mutates the tab.
+    */
     function ensureLoaded(tabId: number): Promise<void> {
         if (store.has(tabId) || !deps.loadTab) {
             return Promise.resolve();
         }
 
-        let p = loading.get(tabId);
-        if (!p) {
+        const rt = runtime(tabId);
+        if (!rt.loading) {
             const gen = generation(tabId);
-            p = deps
+            const p = deps
                 .loadTab(tabId)
                 .then(rec => {
                     if (rec && !store.has(tabId) && generation(tabId) === gen) {
@@ -137,12 +158,16 @@ export function createBackground(deps: Deps) {
                 })
                 .catch(noop) // Best effort: behave like a fresh worker
                 .finally(() => {
-                    loading.delete(tabId);
+                    if (rt.loading === p) {
+                        rt.loading = undefined;
+                    }
+
+                    pruneRuntime(tabId);
                 });
-            loading.set(tabId, p);
+            rt.loading = p;
         }
 
-        return p;
+        return rt.loading;
     }
 
     const persist = (tabId: number) => {
@@ -153,18 +178,32 @@ export function createBackground(deps: Deps) {
     };
 
     /**
-  Auto-analyze owes this tab a review: its code changed since the review (or has none), is not empty and did not just fail.
-  It spends requests only on a tab a side panel shows: closing the panel or switching tabs pauses it, and coming back
-  reviews the latest code. Window focus does not matter (the pad may sit on another screen).
-  */
+    Auto-analyze owes this tab a review: its code changed since the review (or has none), is not empty and did not just fail.
+    It spends requests only on a tab a side panel shows: closing the panel or switching tabs pauses it, and coming back
+    reviews the latest code. Window focus does not matter (the pad may sit on another screen).
+    */
     function isAutoOwed(tabId: number): boolean {
         if (!isAutoOn || !store.isArmed(tabId) || !hasPanel(tabId)) {
             return false;
         }
 
         const {snapshot, review} = store.peek(tabId);
-        return snapshot !== null && snapshot.code.trim() !== '' && !(review && isReviewOf(review, snapshot)) && failedCode.get(tabId) !== snapshot.code;
+        return snapshot !== null
+            && snapshot.code.trim() !== ''
+            && !(review && isReviewOf(review, snapshot))
+            && !scheduler.isBackedOff(tabId, snapshot.code);
     }
+
+    const scheduler = new AutoScheduler({
+        now,
+        setTimeout: setT,
+        clearTimeout: clearT,
+        isOwed: isAutoOwed,
+        isAnalyzing: tabId => store.peek(tabId).isAnalyzing,
+        onTrigger(tabId) {
+            void analyze(tabId, true);
+        },
+    });
 
     function autoStatus(tabId: number): PanelState['auto'] {
         if (!isAutoOn) {
@@ -172,13 +211,13 @@ export function createBackground(deps: Deps) {
         }
 
         const {snapshot} = store.peek(tabId);
-        return snapshot !== null && failedCode.get(tabId) === snapshot.code ? 'backed-off' : 'on';
+        return snapshot !== null && scheduler.isBackedOff(tabId, snapshot.code) ? 'backed-off' : 'on';
     }
 
     const panelState = (tabId: number): PanelState => ({...store.state(tabId, packs), auto: autoStatus(tabId)});
 
     const push = (tabId: number) => {
-        const set = ports.get(tabId);
+        const set = tabs.get(tabId)?.ports;
         if (!set || set.size === 0) {
             return;
         }
@@ -196,42 +235,32 @@ export function createBackground(deps: Deps) {
             return;
         }
 
-        ports.delete(tabId);
-        considerAuto(tabId);
+        pruneRuntime(tabId);
+        scheduler.consider(tabId);
     };
 
     /**
-  Delivers this tab's highlights (empty when disabled, no review, or a review persisted before highlights existed).
-  */
-    async function sendHighlights(tabId: number): Promise<void> {
+    Delivers this tab's highlights (empty when disabled, no review, or a review persisted before highlights existed).
+    */
+    function postHighlights(tabId: number): void {
         if (!deps.sendToTab) {
             return;
         }
 
-        const settings = await readSettings();
-        if (!settings) {
-            return;
-        }
-
-        const isEnabled = settings.highlightInEditor;
         const {review} = store.peek(tabId);
         const message: WorkerToTab = review
             ? {
-                kind: 'highlights', reviewedCode: review.reviewedCode, reviewedAt: review.reviewedAt, items: isEnabled ? issueItems(review) : [],
+                kind: 'highlights', reviewedCode: review.reviewedCode, reviewedAt: review.reviewedAt, items: isHighlightOn ? issueItems(review) : [],
             }
             : {
                 kind: 'highlights', reviewedCode: '', reviewedAt: 0, items: [],
             };
-        try {
-            await deps.sendToTab(tabId, message);
-        } catch {
-            // Tab without the relay (e.g. a non-Rustpad tab)
-        }
+        post(tabId, message);
     }
 
     /**
-  Lines refer to the review the worker holds for the tab; the bridge drops it unless that review's highlights are what it holds.
-  */
+    Lines refer to the review the worker holds for the tab; the bridge drops it unless that review's highlights are what it holds.
+    */
     function sendReveal(tabId: number, start: number, end: number): void {
         const {review} = store.peek(tabId);
         if (!review) {
@@ -243,28 +272,18 @@ export function createBackground(deps: Deps) {
         });
     }
 
-    const hoverSeq = new Map<number, number>(); // Bumped per hover message: only the latest one is delivered
-
     /**
-  The panel row under the pointer or focus (`start` null clears). Like a reveal, tagged with the review the
-  worker holds; only sent while highlighting in the editor is on. A clear always goes out at once.
-  */
-    async function sendHover(tabId: number, start: number | null, end?: number): Promise<void> {
-        const seq = (hoverSeq.get(tabId) ?? 0) + 1;
-        hoverSeq.set(tabId, seq);
+    The panel row under the pointer or focus (`start` null clears). Like a reveal, tagged with the review the
+    worker holds; only sent while highlighting in the editor is on. A clear always goes out at once.
+    */
+    function sendHover(tabId: number, start: number | null, end?: number): void {
         const {review} = store.peek(tabId);
         if (start === null) {
             post(tabId, {kind: 'hover', reviewedAt: review?.reviewedAt ?? 0, start: null});
             return;
         }
 
-        if (end === undefined || !review) {
-            return;
-        }
-
-        // Unreadable, off, or a newer hover (or clear) came in while settings loaded.
-        const settings = await readSettings();
-        if (!settings?.highlightInEditor || hoverSeq.get(tabId) !== seq) {
+        if (end === undefined || !review || !isHighlightOn) {
             return;
         }
 
@@ -273,49 +292,8 @@ export function createBackground(deps: Deps) {
         });
     }
 
-    const cancelTimer = (tabId: number) => {
-        if (timers.has(tabId)) {
-            clearT(timers.get(tabId));
-        }
-
-        timers.delete(tabId);
-    };
-
-    /**
-  Starts an automatic review when one is owed and due: the code has been unchanged for AUTO_SETTLE_MS (or a change
-  has waited AUTO_MAX_WAIT_MS), and AUTO_SPACING_MS have passed since the last start. Otherwise it schedules itself for
-  that moment; each change reschedules it. A running review is never joined by a second one (its completion calls
-  this again), and the start always takes the latest snapshot.
-  */
-    function considerAuto(tabId: number): void {
-        if (!isAutoOwed(tabId)) {
-            cancelTimer(tabId);
-            return;
-        }
-
-        if (store.peek(tabId).isAnalyzing) {
-            return;
-        }
-
-        const settledAt = Math.min(
-            (lastChange.get(tabId) ?? -Infinity) + AUTO_SETTLE_MS,
-            (pendingSince.get(tabId) ?? -Infinity) + AUTO_MAX_WAIT_MS,
-        );
-        const wait = Math.max((lastStart.get(tabId) ?? -Infinity) + AUTO_SPACING_MS, settledAt) - now();
-        cancelTimer(tabId);
-        if (wait <= 0) {
-            void analyze(tabId, true);
-            return;
-        }
-
-        timers.set(tabId, setT(() => {
-            timers.delete(tabId);
-            considerAuto(tabId);
-        }, wait));
-    }
-
     async function analyze(tabId: number, isAuto = false): Promise<void> {
-        cancelTimer(tabId);
+        scheduler.cancel(tabId);
         const gen = generation(tabId);
         await ensureLoaded(tabId);
         if (generation(tabId) !== gen) {
@@ -328,17 +306,11 @@ export function createBackground(deps: Deps) {
             return;
         }
 
-        lastStart.set(tabId, now());
-        pendingSince.delete(tabId); // Changes from here on wait for the next start
+        scheduler.noteStart(tabId);
         const packId = store.packId(tabId);
         const controller = new AbortController();
-        let controllers = aborts.get(tabId);
-        if (!controllers) {
-            controllers = new Set();
-            aborts.set(tabId, controllers);
-        }
-
-        controllers.add(controller);
+        const rt = runtime(tabId);
+        rt.aborts.add(controller);
         let result;
         try {
             // Packs are read only now, once the tab shows as analyzing, so no second review can start meanwhile.
@@ -348,6 +320,8 @@ export function createBackground(deps: Deps) {
             }
 
             isAutoOn = s.autoAnalyze;
+            isHighlightOn = s.highlightInEditor;
+            hasSettings = true;
             const ctx = {...begun.ctx, pack: packs.find(p => p.id === packId) ?? null};
             result = await deps.reviewCode(begun.snapshot, ctx, {
                 apiKey: activeApiKey(s),
@@ -358,7 +332,7 @@ export function createBackground(deps: Deps) {
                 cacheKey: `cic-tab-${tabId}`,
                 signal: controller.signal,
                 onPhase(p) {
-                    if (store.setPhase(tabId, begun.requestId, p, now())) {
+                    if (store.setPhase(tabId, begun.requestId, p)) {
                         push(tabId);
                     }
                 },
@@ -366,47 +340,67 @@ export function createBackground(deps: Deps) {
         } catch (error) {
             result = {kind: 'network' as const, message: safeMessage(error)};
         } finally {
-            controllers.delete(controller);
-            if (controllers.size === 0 && aborts.get(tabId) === controllers) {
-                aborts.delete(tabId);
-            }
+            rt.aborts.delete(controller);
+            pruneRuntime(tabId);
         }
 
         if (!store.finishAnalysis(tabId, begun.requestId, result, now())) {
             return;
         }
 
-        if ('kind' in result) {
-            failedCode.set(tabId, begun.snapshot.code); // Back off: no automatic retry until the code changes
-        } else {
-            failedCode.delete(tabId);
-        }
-
+        scheduler.noteResult(tabId, begun.snapshot.code, 'kind' in result);
         persist(tabId);
-        considerAuto(tabId); // Changes that arrived mid-flight
+        scheduler.consider(tabId); // Changes that arrived mid-flight
         push(tabId);
         if ('kind' in result) {
             return;
         }
 
-        void sendHighlights(tabId);
+        postHighlights(tabId);
         void deps.history?.review(tabId, result, begun.snapshot, begun.ctx.problem).catch(noop);
     }
 
     /**
-  Times a code change for the auto-analyze pause and cap. A pad's first snapshot is no change: opening a pad
-  reviews it right away.
-  */
+    Times a code change for the auto-analyze pause and cap. A pad's first snapshot is no change: opening a pad
+    reviews it right away.
+    */
     function noteChange(tabId: number, next: Snapshot): void {
         const {snapshot: previous} = store.peek(tabId);
         if (!previous || previous.code === next.code) {
             return;
         }
 
-        lastChange.set(tabId, now());
-        if (!pendingSince.has(tabId)) {
-            pendingSince.set(tabId, now());
+        scheduler.noteChange(tabId);
+    }
+
+    function resetForPadChange(tabId: number): void {
+        // Another pad, another interview: as for another question, the old pad's reviews do not carry over.
+        scheduler.resetForPad(tabId);
+        store.resetForQuestion(tabId);
+        const rt = tabs.get(tabId);
+        if (rt) {
+            rt.needsNewSession = false;
         }
+
+        abortInFlight(tabId);
+        postHighlights(tabId);
+    }
+
+    function recordArmedSnapshot(tabId: number, snapshot: Snapshot, padUrl?: string): void {
+        if (!store.isArmed(tabId)) {
+            return;
+        }
+
+        const {problem} = store.peek(tabId);
+        const rt = tabs.get(tabId);
+        if (rt?.needsNewSession && snapshot.code.trim() !== '') {
+            rt.needsNewSession = false;
+            pruneRuntime(tabId);
+            void deps.history?.startSession(tabId, snapshot, {padUrl, problem}).catch(noop);
+            return;
+        }
+
+        void deps.history?.snapshot(tabId, snapshot, {padUrl, problem}).catch(noop);
     }
 
     async function onRelayMessage(message: RelayMessage, tabId: number, padUrl?: string): Promise<void> {
@@ -419,13 +413,17 @@ export function createBackground(deps: Deps) {
         if (message.kind === 'no-editor') {
             store.onNoEditor(tabId);
             persist(tabId);
-            cancelTimer(tabId);
+            scheduler.cancel(tabId);
             push(tabId);
             return;
         }
 
         if (message.kind === 'hello') {
-            await sendHighlights(tabId);
+            if (!hasSettings && !(await readSettings())) {
+                return;
+            }
+
+            postHighlights(tabId);
             return;
         }
 
@@ -439,15 +437,7 @@ export function createBackground(deps: Deps) {
         const currentPad = store.peek(tabId).padUrl;
         if (currentPad !== null && currentPad !== previousPad) {
             if (previousPad !== null) {
-                // Another pad, another interview: as for another question, the old pad's reviews do not carry over.
-                cancelTimer(tabId);
-                store.resetForQuestion(tabId);
-                failedCode.delete(tabId);
-                lastChange.delete(tabId);
-                pendingSince.delete(tabId);
-                needsNewSession.delete(tabId);
-                abortInFlight(tabId);
-                void sendHighlights(tabId);
+                resetForPadChange(tabId);
             }
 
             await loadPadProblem(tabId, currentPad, previousPad === null);
@@ -461,23 +451,14 @@ export function createBackground(deps: Deps) {
             store.arm(tabId);
         }
 
-        if (store.isArmed(tabId)) {
-            const {problem} = store.peek(tabId);
-            if (needsNewSession.has(tabId) && message.snapshot.code.trim() !== '') {
-                needsNewSession.delete(tabId);
-                void deps.history?.startSession(tabId, message.snapshot, {padUrl, problem}).catch(noop);
-            } else {
-                void deps.history?.snapshot(tabId, message.snapshot, {padUrl, problem}).catch(noop);
-            }
-        }
-
+        recordArmedSnapshot(tabId, message.snapshot, padUrl);
         persist(tabId);
         await readSettings();
         if (!store.has(tabId)) {
             return;
         } // Tab was removed while settings loaded
 
-        considerAuto(tabId);
+        scheduler.consider(tabId);
         push(tabId);
     }
 
@@ -557,54 +538,44 @@ export function createBackground(deps: Deps) {
 
     async function subscribePanel(port: PortLike, previous: number | null, id: number, isLive: () => boolean): Promise<void> {
         if (previous !== null) {
-            ports.get(previous)?.delete(port);
-            considerAuto(previous); // No panel shows it any more: its pending review is cancelled
+            tabs.get(previous)?.ports.delete(port);
+            pruneRuntime(previous);
+            scheduler.consider(previous); // No panel shows it any more: its pending review is cancelled
         }
 
         const gen = generation(id);
         const isStillValid = () => isLive() && generation(id) === gen;
-        await ensureLoaded(id);
+        // Independent reads run in parallel; packs & settings are needed before the first state push.
+        await Promise.all([ensureLoaded(id), refreshPacks(), readSettings()]);
         if (!isStillValid()) {
             return;
         }
 
-        // Before the port can receive a push: a restarted worker has no packs yet and would show the pack as none.
-        await refreshPacks();
-        if (!isStillValid()) {
-            return;
-        }
-
-        const {padUrl} = store.peek(id);
-        if (padUrl !== null && store.peek(id).problem === '') {
+        const {padUrl, problem} = store.peek(id);
+        if (padUrl !== null && problem === '') {
             await loadPadProblem(id, padUrl, true);
             if (!isStillValid()) {
                 return;
             }
         }
 
-        await readSettings(); // A restarted worker has not read it yet
-        if (!isStillValid()) {
-            return;
-        }
-
-        if (!ports.has(id)) {
-            ports.set(id, new Set());
-        }
-
-        ports.get(id)!.add(port);
+        runtime(id).ports.add(port);
         // Opening the copilot on a pad is what allows its code to be sent for review or recorded; the flag outlives the panel.
         // Deferred until the subscription is live so a cancelled/disconnected subscribe never arms the tab silently.
         armAndRecordInitial(id);
-        considerAuto(id); // The panel shows this tab now: review what auto-analyze owes it
+        scheduler.consider(id); // The panel shows this tab now: review what auto-analyze owes it
         try {
             port.postMessage({kind: 'state', state: panelState(id)});
         } catch {
-            ports.get(id)?.delete(port);
-            considerAuto(id);
+            tabs.get(id)?.ports.delete(port);
+            pruneRuntime(id);
+            scheduler.consider(id);
             return;
         }
 
-        await sendHighlights(id);
+        if (hasSettings) {
+            postHighlights(id);
+        }
     }
 
     async function resendHighlights(): Promise<void> {
@@ -613,38 +584,44 @@ export function createBackground(deps: Deps) {
         const ids = new Set([...store.ids(), ...open]);
         await Promise.all([...ids].map(async id => {
             await ensureLoaded(id);
-            await sendHighlights(id);
+            postHighlights(id);
         }));
     }
 
     /**
-  Packs imported or deleted on the Options page: open panels show the change (a deleted pack becomes none).
-  */
+    Packs imported or deleted on the Options page: open panels show the change (a deleted pack becomes none).
+    */
     async function onPacksChanged(): Promise<void> {
         await refreshPacks();
-        for (const id of ports.keys()) {
-            push(id);
+        for (const [id, rt] of tabs) {
+            if (rt.ports.size > 0) {
+                push(id);
+            }
         }
     }
 
     /**
-  The options page saves settings straight to storage; the worker reacts to the stored change.
-  Values missing on either side (first save, older records) count as their defaults.
-  */
+    The options page saves settings straight to storage; the worker reacts to the stored change.
+    Values missing on either side (first save, older records) count as their defaults.
+    */
     async function onSettingsChanged(previous: Partial<Settings> | undefined, next: Partial<Settings> | undefined): Promise<void> {
         const before = {...DEFAULT_SETTINGS, ...previous};
         const after = {...DEFAULT_SETTINGS, ...next};
         if (before.autoAnalyze !== after.autoAnalyze) {
             isAutoOn = after.autoAnalyze;
             for (const id of store.ids()) {
-                considerAuto(id); // On: review unreviewed code; off: cancel pending starts
+                scheduler.consider(id); // On: review unreviewed code; off: cancel pending starts
                 push(id);
             }
         }
 
-        if (before.highlightInEditor !== after.highlightInEditor) {
-            await resendHighlights();
+        if (before.highlightInEditor === after.highlightInEditor) {
+            return;
         }
+
+        isHighlightOn = after.highlightInEditor;
+        hasSettings = true;
+        await resendHighlights();
     }
 
     function setProblem(tabId: number, text: string): void {
@@ -678,7 +655,7 @@ export function createBackground(deps: Deps) {
         const hadReviews = store.peek(tabId).review !== null;
         if (isNewQuestion) {
             store.resetForQuestion(tabId);
-            failedCode.delete(tabId);
+            scheduler.clearFailed(tabId);
             abortInFlight(tabId);
         }
 
@@ -686,19 +663,23 @@ export function createBackground(deps: Deps) {
         const {snapshot, padUrl, problem} = store.peek(tabId);
         if (isNewQuestion && hadReviews) {
             if (snapshot && snapshot.code.trim() !== '') {
-                needsNewSession.delete(tabId);
+                const rt = tabs.get(tabId);
+                if (rt) {
+                    rt.needsNewSession = false;
+                }
+
                 void deps.history?.startSession(tabId, snapshot, {padUrl: padUrl ?? undefined, problem}).catch(noop);
             } else {
                 // Pad is empty now: open the new History session once the candidate writes code for the new question.
-                needsNewSession.add(tabId);
+                runtime(tabId).needsNewSession = true;
             }
         }
 
         persist(tabId);
         savePadRecord(tabId);
         if (isNewQuestion) {
-            void sendHighlights(tabId);
-            considerAuto(tabId);
+            postHighlights(tabId);
+            scheduler.consider(tabId);
         }
 
         push(tabId);
@@ -747,7 +728,7 @@ export function createBackground(deps: Deps) {
                 return;
             }
 
-            void sendHover(hoveredTab, null);
+            sendHover(hoveredTab, null);
             hoveredTab = null;
         };
 
@@ -777,7 +758,7 @@ export function createBackground(deps: Deps) {
                     clearHover();
                 } else {
                     hoveredTab = tabId;
-                    await sendHover(tabId, m.start, m.end);
+                    sendHover(tabId, m.start, m.end);
                 }
 
                 return;
@@ -793,8 +774,9 @@ export function createBackground(deps: Deps) {
             isDisconnected = true;
             subSeq++;
             if (tabId !== null) {
-                ports.get(tabId)?.delete(port);
-                considerAuto(tabId); // Panel closed: pause the tab's reviews
+                tabs.get(tabId)?.ports.delete(port);
+                pruneRuntime(tabId);
+                scheduler.consider(tabId); // Panel closed: pause the tab's reviews
             }
 
             clearHover(); // Panel closed or reloaded: no row is hovered any more
@@ -803,15 +785,14 @@ export function createBackground(deps: Deps) {
 
     function clearTabState(tabId: number): void {
         removals.set(tabId, generation(tabId) + 1);
-        loading.delete(tabId);
-        cancelTimer(tabId);
-        abortInFlight(tabId);
-        lastStart.delete(tabId);
-        lastChange.delete(tabId);
-        pendingSince.delete(tabId);
-        failedCode.delete(tabId);
-        needsNewSession.delete(tabId);
-        hoverSeq.delete(tabId);
+        const rt = tabs.get(tabId);
+        if (rt) {
+            rt.loading = undefined;
+            rt.needsNewSession = false;
+            abortInFlight(tabId);
+        }
+
+        scheduler.clearTab(tabId);
         store.drop(tabId);
         deps.history?.forgetTab(tabId);
         void deps.removeTab?.(tabId)?.catch(noop);
@@ -819,7 +800,7 @@ export function createBackground(deps: Deps) {
 
     function onTabRemoved(tabId: number): void {
         clearTabState(tabId);
-        ports.delete(tabId);
+        tabs.delete(tabId);
     }
 
     /**
@@ -828,6 +809,7 @@ export function createBackground(deps: Deps) {
     function onTabLeftPad(tabId: number): void {
         clearTabState(tabId);
         push(tabId);
+        pruneRuntime(tabId);
     }
 
     const hasTab = (tabId: number) => store.has(tabId);
@@ -980,16 +962,17 @@ if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
     };
 
     chrome.runtime.onInstalled.addListener(() => {
-        void sync();
-        // Pads already open at install/update time never got the content scripts.
-        void readSettings().then(async s => injectIntoOpenTabs(s.customOrigins, chrome)).catch(noop);
+        void readSettings().then(s => {
+            void syncContentScripts(s.customOrigins, chrome).catch(noop);
+            // Pads already open at install/update time never got the content scripts.
+            void injectIntoOpenTabs(s.customOrigins, chrome).catch(noop);
+        }).catch(noop);
     });
     chrome.runtime.onStartup.addListener(() => {
         void sync();
     });
     chrome.storage.onChanged.addListener((changes, area) => {
-        // History writes (one per recorded snapshot) don't affect content scripts or settings.
-        if (area !== 'local' || Object.keys(changes).every(k => k.startsWith(HISTORY_KEY_PREFIX))) {
+        if (area !== 'local' || (!Object.hasOwn(changes, PACKS_KEY) && !Object.hasOwn(changes, SETTINGS_KEY))) {
             return;
         }
 
@@ -998,7 +981,7 @@ if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) {
             void bg.onPacksChanged().catch(noop);
         }
 
-        if (!(Object.hasOwn(changes, SETTINGS_KEY))) {
+        if (!Object.hasOwn(changes, SETTINGS_KEY)) {
             return;
         }
 

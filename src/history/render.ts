@@ -1,7 +1,8 @@
 // All candidate code and model text goes into the DOM as text nodes (textContent), never as HTML.
 import {diffStats, lineDiff} from '../shared/diff.js';
-import {kindOf} from '../shared/highlights.js';
+import {issueRange, kindOf} from '../shared/highlights.js';
 import {bandOf, type Band, type ScoreScale} from '../shared/score.js';
+import {sparklineGeometry} from '../shared/sparkline.js';
 import {lineCount, plural} from '../shared/text.js';
 import {
     SUMMARY_LABELS,
@@ -10,9 +11,9 @@ import {
     type ReviewSummary,
 } from '../shared/types.js';
 import {
-    clock,
     dateTime,
     duration,
+    formatClockTime,
     formatScore,
     padName,
 } from './format.js';
@@ -25,6 +26,7 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const SPARK_W = 48;
 const SPARK_H = 20;
 const COPY_FEEDBACK_MS = 1500;
+const cleanups = new WeakMap<HTMLElement, () => void>();
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, ...children: Child[]): HTMLElementTagNameMap[K] {
     const node = document.createElement(tag);
@@ -53,13 +55,13 @@ function button(label: string, className: string, onClick: () => void): HTMLButt
     return b;
 }
 
-export type SessionHandlers = {
+type SessionHandlers = {
     onExport: () => void;
     onDelete: () => void;
     onCopy: (code: string) => Promise<void>;
 };
 
-export type DrawerMode = 'code' | 'diff' | 'review';
+type DrawerMode = 'code' | 'diff' | 'review';
 
 export type ViewState = {
     open: Set<number>;
@@ -106,36 +108,30 @@ export function renderList(container: HTMLElement, metas: SessionMeta[], selecte
 }
 
 function makeSparkline(scores: number[], scale: ScoreScale, band: Band): SVGSVGElement {
-    const span = scale.max === scale.min ? 1 : scale.max - scale.min;
-    const yOf = (score: number) => (SPARK_H - 3 - (((score - scale.min) / span) * (SPARK_H - 6))).toFixed(1);
-    const xOf = (i: number) => (scores.length <= 1 ? SPARK_W - 5 : 3 + (i * (SPARK_W - 8) / (scores.length - 1))).toFixed(1);
+    const geom = sparklineGeometry(scores, scale, {width: SPARK_W, height: SPARK_H});
     const children: SVGElement[] = [];
-    const last = scores.at(-1);
-    if (last !== undefined) {
-        if (scores.length === 1) {
-            children.push(svgElement('line', {
-                class: 'spark-base', x1: '3', y1: yOf(last), x2: xOf(0), y2: yOf(last),
-            }));
-        } else {
-            children.push(svgElement('polyline', {
-                class: 'spark-line',
-                points: scores.map((s, i) => `${xOf(i)},${yOf(s)}`).join(' '),
-            }));
+    if (geom.lastPoint !== null) {
+        if (geom.baseline !== null) {
+            children.push(svgElement('line', {class: 'spark-base', ...geom.baseline}));
+        }
+
+        if (geom.polyline !== null) {
+            children.push(svgElement('polyline', {class: 'spark-line', points: geom.polyline}));
         }
 
         children.push(svgElement('circle', {
             class: `spark-last ${band}`,
-            cx: xOf(scores.length - 1),
-            cy: yOf(last),
+            cx: geom.lastPoint.cx,
+            cy: geom.lastPoint.cy,
             r: '2.8',
         }));
     }
 
     return svgElement('svg', {
         class: 'spark',
-        width: String(SPARK_W),
-        height: String(SPARK_H),
-        viewBox: `0 0 ${SPARK_W} ${SPARK_H}`,
+        width: String(geom.width),
+        height: String(geom.height),
+        viewBox: `0 0 ${geom.width} ${geom.height}`,
         'aria-hidden': 'true',
     }, ...children);
 }
@@ -253,7 +249,7 @@ function sessionHeader(session: Session, handlers: SessionHandlers): HTMLElement
     const topRow = element('div', 'detail-top', element('div', 'detail-title', ...titleChildren), actions);
 
     const facts = [
-        `${dateTime(session.startedAt)} – ${clock(session.lastActivityAt).slice(0, 5)}`,
+        `${dateTime(session.startedAt)} – ${formatClockTime(session.lastActivityAt).slice(0, 5)}`,
         duration(session.lastActivityAt - session.startedAt),
         session.language,
         session.reviews.length === 0 ? 'unreviewed' : plural(session.reviews.length, 'review'),
@@ -294,12 +290,13 @@ function diffTable(lines: ReturnType<typeof lineDiff>): HTMLElement {
     return element('pre', 'code', ...rows);
 }
 
-function issueLines(line: number | null, endLine: number | null): string {
-    if (line === null) {
+function issueLines(issue: Pick<Issue, 'line' | 'endLine'>): string {
+    const range = issueRange(issue);
+    if (range === null) {
         return 'general';
     }
 
-    return endLine !== null && endLine !== line ? `L${line}–${endLine}` : `L${line}`;
+    return range[0] === range[1] ? `L${range[0]}` : `L${range[0]}–${range[1]}`;
 }
 
 function reviewSummaryNode(summary: ReviewSummary | string | undefined): HTMLElement {
@@ -325,7 +322,7 @@ function reviewIssueRow(issue: Issue): HTMLElement {
     return element(
         'li',
         `issue-item ${kind}`,
-        element('span', 'issue-line', issueLines(issue.line, issue.endLine)),
+        element('span', 'issue-line', issueLines(issue)),
         element('span', 'issue-msg', issue.message),
     );
 }
@@ -391,7 +388,7 @@ function buildDrawer(step: JourneyStep, language: string, view: ViewState, drawe
     const canReview = step.review !== undefined;
     const metaNode = element('span', 'code-meta');
     const bar = element('div', 'code-bar', metaNode);
-    const body = element('div', 'code-body');
+    const body = element('div');
     let cachedDiff: ReturnType<typeof lineDiff> | undefined;
 
     const getDiff = () => {
@@ -454,6 +451,8 @@ type StepContext = {
     handlers: SessionHandlers;
     view: ViewState;
     announce: (message: string) => void;
+    isDisposed: () => boolean;
+    timers: Set<ReturnType<typeof setTimeout>>;
 };
 
 function renderStep(step: JourneyStep, {
@@ -462,6 +461,8 @@ function renderStep(step: JourneyStep, {
     handlers,
     view,
     announce,
+    isDisposed,
+    timers,
 }: StepContext): HTMLElement {
     const classes = ['step', step.kind];
     if (isLatestReview) {
@@ -472,11 +473,10 @@ function renderStep(step: JourneyStep, {
     }
 
     const li = element('li', classes.join(' '));
-    li.dataset.key = String(step.key);
 
-    const shortTime = clock(step.at).slice(0, 5);
+    const shortTime = formatClockTime(step.at).slice(0, 5);
     const timeElement = element('span', 'step-time', shortTime);
-    timeElement.title = clock(step.at);
+    timeElement.title = formatClockTime(step.at);
 
     const scoreElement = element(
         'span',
@@ -556,6 +556,16 @@ function renderStep(step: JourneyStep, {
 
     let copyTimer: ReturnType<typeof setTimeout> | undefined;
     let copySeq = 0;
+    const clearCopyTimer = () => {
+        if (copyTimer === undefined) {
+            return;
+        }
+
+        clearTimeout(copyTimer);
+        timers.delete(copyTimer);
+        copyTimer = undefined;
+    };
+
     const defaultCopyTitle = hasCode ? 'Copy full code snapshot' : 'Code snapshot unavailable';
     const copyBtn = element('button', 'step-btn copy-btn', makeClipboardIcon());
     copyBtn.type = 'button';
@@ -566,11 +576,11 @@ function renderStep(step: JourneyStep, {
 
         const codeToCopy = step.code;
         const seq = ++copySeq;
-        clearTimeout(copyTimer);
+        clearCopyTimer();
         void (async () => {
             try {
                 await handlers.onCopy(codeToCopy);
-                if (seq !== copySeq) {
+                if (seq !== copySeq || isDisposed()) {
                     return;
                 }
 
@@ -580,7 +590,7 @@ function renderStep(step: JourneyStep, {
                 copyBtn.title = 'Copied';
                 announce(`Copied code from ${shortTime}`);
             } catch {
-                if (seq !== copySeq) {
+                if (seq !== copySeq || isDisposed()) {
                     return;
                 }
 
@@ -591,9 +601,14 @@ function renderStep(step: JourneyStep, {
                 announce(`Failed to copy code from ${shortTime}`);
             }
 
-            clearTimeout(copyTimer);
+            clearCopyTimer();
             copyTimer = setTimeout(() => {
-                if (seq !== copySeq) {
+                if (copyTimer !== undefined) {
+                    timers.delete(copyTimer);
+                    copyTimer = undefined;
+                }
+
+                if (seq !== copySeq || isDisposed()) {
                     return;
                 }
 
@@ -601,6 +616,7 @@ function renderStep(step: JourneyStep, {
                 copyBtn.classList.remove('copied', 'copy-error');
                 copyBtn.title = defaultCopyTitle;
             }, COPY_FEEDBACK_MS);
+            timers.add(copyTimer);
         })();
     });
     copyBtn.setAttribute('aria-label', `Copy code at ${shortTime}`);
@@ -626,10 +642,31 @@ function renderStep(step: JourneyStep, {
 }
 
 /**
+Clears any pending feedback timers attached to a previously rendered session container.
+*/
+export function clearSession(container: HTMLElement): void {
+    cleanups.get(container)?.();
+    cleanups.delete(container);
+}
+
+/**
 The selected session: header with sparkline and actions, optional problem statement, and the progress rail.
 `view` tracks expanded drawers and Code/Diff/Review mode selections so they survive live refreshes.
 */
 export function renderSession(container: HTMLElement, session: Session, handlers: SessionHandlers, view: ViewState): void {
+    clearSession(container);
+    let isDisposedFlag = false;
+    const timers = new Set<ReturnType<typeof setTimeout>>();
+    cleanups.set(container, () => {
+        isDisposedFlag = true;
+        for (const timer of timers) {
+            clearTimeout(timer);
+        }
+
+        timers.clear();
+    });
+    const isDisposed = () => isDisposedFlag;
+
     const liveStatus = element('span', 'sr-only');
     liveStatus.setAttribute('role', 'status');
     liveStatus.setAttribute('aria-live', 'polite');
@@ -665,6 +702,8 @@ export function renderSession(container: HTMLElement, session: Session, handlers
                 handlers,
                 view,
                 announce,
+                isDisposed,
+                timers,
             })),
         );
         parts.push(element('section', 'progress', heading, rail));
