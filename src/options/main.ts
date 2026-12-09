@@ -1,11 +1,4 @@
-import {isBuiltinPattern, toMatchPattern} from '../background/origins.js';
-import {
-    checkKey,
-    isMissingKey,
-    listModels,
-    type ReviewError,
-} from '../review/client.js';
-import {errorHeadline} from '../sidepanel/view.js';
+import {checkKey, isMissingKey, listModels} from '../review/models.js';
 import {addPacks, getPacks, removePack} from '../packs.js';
 import {
     PROVIDER_PRESETS,
@@ -14,11 +7,15 @@ import {
     isLocal,
     originOf,
     saveSettings,
+    trimTrailingSlashes,
     updateSettings,
     REASONING_EFFORTS,
     type ReasoningEffort,
 } from '../settings.js';
+import {errorHeadline} from '../shared/errors.js';
 import {noop} from '../shared/noop.js';
+import {isBuiltinPattern, toMatchPattern} from '../shared/origins.js';
+import type {ReviewError} from '../shared/types.js';
 import {bindSettingCheckbox} from './checkboxes.js';
 import {OTHER_MODEL, buildModelOptions, withoutSnapshots} from './models.js';
 import {bindScoreScale} from './scale.js';
@@ -43,8 +40,7 @@ Base URLs must be parseable and https, except for a server on this computer; ret
 function cleanBaseUrl(v: string): string | null {
     try {
         const u = new URL(v.trim());
-        // eslint-disable-next-line regexp/no-super-linear-move -- input is one user-typed URL; the quadratic worst case is irrelevant
-        return u.protocol === 'https:' || (u.protocol === 'http:' && isLocal(u.href)) ? v.trim().replace(/\/+$/u, '') : null;
+        return u.protocol === 'https:' || (u.protocol === 'http:' && isLocal(u.href)) ? trimTrailingSlashes(v) : null;
     } catch {
         return null;
     }
@@ -230,32 +226,28 @@ async function requestLocalAccess(url: string): Promise<boolean> {
     return false;
 }
 
-// eslint-disable-next-line unicorn/consistent-boolean-name -- an action that reports whether it saved, not a predicate
-async function saveBaseUrl(): Promise<boolean> {
-    const url = cleanBaseUrl($<HTMLInputElement>('baseUrl').value);
-    if (url === null) {
-        setMessage('baseUrlMsg', BAD_BASE_URL, 'error');
-        return false;
-    }
-
+/**
+Persists a valid base URL (and optional preset model), requests local host access synchronously inside
+the caller's user gesture, syncs the key/provider fields, and refreshes the model list once access settles.
+*/
+async function commitBaseUrl(url: string, model?: string): Promise<void> {
     setMessage('baseUrlMsg', '');
+    // Called before any await so Chrome treats the permission prompt as part of the user's gesture.
     const access = requestLocalAccess(url);
-    await trackBaseUrlChange(applyBaseUrl(url));
+    await trackBaseUrlChange(applyBaseUrl(url, model));
     // A typed URL that matches a preset switches to that provider; Custom stays editable until then.
-    if (presetFor(url) !== 'custom') {
+    if (model === undefined && presetFor(url) !== 'custom') {
         $<HTMLSelectElement>('provider').value = presetFor(url);
         syncBaseUrlField($<HTMLInputElement>('baseUrl'), presetFor(url));
     }
 
     if (await access) {
-        void refreshModels();
+        await refreshModels(model);
     } else if (cleanBaseUrl($<HTMLInputElement>('baseUrl').value) === url) {
-        const settings = await getSettings();
-        renderModels(null, settings.model);
+        const settings = model === undefined ? await getSettings() : undefined;
+        renderModels(null, model ?? settings!.model);
         setMessage('modelMsg', 'Allow access to load the available models.');
     }
-
-    return true;
 }
 
 /**
@@ -448,7 +440,13 @@ async function init(): Promise<void> {
         void refreshModels();
     });
     $('baseUrl').addEventListener('blur', () => {
-        void saveBaseUrl();
+        const url = cleanBaseUrl($<HTMLInputElement>('baseUrl').value);
+        if (url === null) {
+            setMessage('baseUrlMsg', BAD_BASE_URL, 'error');
+            return;
+        }
+
+        void commitBaseUrl(url);
     });
     $('provider').addEventListener('change', () => {
         const k = $<HTMLSelectElement>('provider').value;
@@ -460,16 +458,7 @@ async function init(): Promise<void> {
 
         const p = PROVIDER_PRESETS[k as PresetKey];
         $<HTMLInputElement>('baseUrl').value = p.baseUrl;
-        setMessage('baseUrlMsg', '');
-        const access = requestLocalAccess(p.baseUrl);
-        void trackBaseUrlChange(applyBaseUrl(p.baseUrl, p.model)).then(async () => {
-            if (await access) {
-                await refreshModels(p.model);
-            } else if (cleanBaseUrl($<HTMLInputElement>('baseUrl').value) === p.baseUrl) {
-                renderModels(null, p.model);
-                setMessage('modelMsg', 'Allow access to load the available models.');
-            }
-        });
+        void commitBaseUrl(p.baseUrl, p.model);
     });
     $('test').addEventListener('click', () => {
         void testKey();

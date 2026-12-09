@@ -39,7 +39,7 @@ const MAX_RETRIES = 2;
 // Longer waits than this are reported instead: the interviewer is watching the panel.
 const MAX_RETRY_WAIT_MS = 10_000;
 
-export const sleep = async (ms: number, signal?: AbortSignal) => new Promise<void>(resolve => {
+const sleep = async (ms: number, signal?: AbortSignal) => new Promise<void>(resolve => {
     if (signal?.aborted) {
         resolve();
         return;
@@ -56,6 +56,16 @@ export const sleep = async (ms: number, signal?: AbortSignal) => new Promise<voi
     }, ms);
     signal?.addEventListener('abort', onAbort, {once: true});
 });
+
+/**
+Waits before a retry using `transport.sleep` (in tests) or a cancellable timer; throws `ConnectionError` on abort.
+*/
+export async function wait(ms: number, transport: Transport, signal?: AbortSignal): Promise<void> {
+    await (transport.sleep ? transport.sleep(ms) : sleep(ms, signal));
+    if (signal?.aborted) {
+        throw new ConnectionError('Connection error: request aborted.');
+    }
+}
 
 function headerNumber(headers: Headers | undefined, name: string): number | undefined {
     const value = headers?.get(name);
@@ -110,7 +120,7 @@ async function errorFrom(response: Response): Promise<ApiError> {
     return new ApiError(`${response.status} ${detail}`.trim(), response.status, fields);
 }
 
-export type Request = {
+type HttpRequest = {
     url: string;
     method: 'GET' | 'POST';
     headers: Record<string, string>;
@@ -118,20 +128,29 @@ export type Request = {
     signal?: AbortSignal;
 };
 
+function requestHeaders(r: HttpRequest): Record<string, string> {
+    return {
+        accept: r.body === undefined ? 'application/json' : 'text/event-stream',
+        ...(r.body !== undefined && {'content-type': 'application/json'}),
+        ...r.headers,
+    };
+}
+
+function isRetryableResponse(response: Response): boolean {
+    const should = response.headers.get('x-should-retry');
+    return should === null ? response.status >= 500 || RETRYABLE.has(response.status) : should === 'true';
+}
+
 /**
 One try: the OK response, or how long to wait before the next try. Throws when no retry is left or allowed.
 */
-async function attempt(r: Request, transport: Transport, n: number): Promise<Response | {wait: number}> {
+async function attempt(r: HttpRequest, transport: Transport, n: number): Promise<Response | {wait: number}> {
     let response: Response;
     try {
         // `credentials: 'omit'` keeps the user's provider web cookies off API requests.
         response = await (transport.fetch ?? fetch)(r.url, {
             method: r.method,
-            headers: {
-                accept: r.body === undefined ? 'application/json' : 'text/event-stream',
-                ...(r.body !== undefined && {'content-type': 'application/json'}),
-                ...r.headers,
-            },
+            headers: requestHeaders(r),
             body: r.body,
             credentials: 'omit',
             ...(r.signal !== undefined && {signal: r.signal}),
@@ -148,15 +167,15 @@ async function attempt(r: Request, transport: Transport, n: number): Promise<Res
         return response;
     }
 
-    const should = response.headers.get('x-should-retry');
-    const isRetryable = should === null ? response.status >= 500 || RETRYABLE.has(response.status) : should === 'true';
-    const wait = isRetryable && n < MAX_RETRIES && !(r.signal?.aborted ?? false) ? retryDelay(response.headers, n) : undefined;
-    if (wait === undefined) {
+    const delay = isRetryableResponse(response) && n < MAX_RETRIES && !(r.signal?.aborted ?? false)
+        ? retryDelay(response.headers, n)
+        : undefined;
+    if (delay === undefined) {
         throw await errorFrom(response);
     }
 
     await response.body?.cancel().catch(noop);
-    return {wait};
+    return {wait: delay};
 }
 
 /**
@@ -164,7 +183,7 @@ One API request with up to MAX_RETRIES retries on rate limits, overload, server 
 connections (the server's `x-should-retry` header overrides that). Resolves to an OK response, so a
 stream that fails midway is not retried.
 */
-export async function send(r: Request, transport: Transport = {}): Promise<Response> {
+export async function send(r: HttpRequest, transport: Transport = {}): Promise<Response> {
     for (let n = 0; ; n++) {
         // eslint-disable-next-line no-await-in-loop -- retries are sequential by definition
         const result = await attempt(r, transport, n);
@@ -173,10 +192,7 @@ export async function send(r: Request, transport: Transport = {}): Promise<Respo
         }
 
         // eslint-disable-next-line no-await-in-loop -- the wait between two tries
-        await (transport.sleep ? transport.sleep(result.wait) : sleep(result.wait, r.signal));
-        if (r.signal?.aborted) {
-            throw new ConnectionError('Connection error: request aborted.');
-        }
+        await wait(result.wait, transport, r.signal);
     }
 }
 

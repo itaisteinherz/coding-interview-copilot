@@ -1,21 +1,19 @@
-import {type ReasoningEffort, originOf} from '../settings.js';
+import type {ReasoningEffort} from '../settings.js';
 import type {
     Phase,
     Review,
+    ReviewError,
     Snapshot,
     Usage,
 } from '../shared/types.js';
 import type {ScoreScale} from '../shared/score.js';
-import {noop} from '../shared/noop.js';
 import {
     ApiError,
-    send,
     serverEvents,
     type Transport,
 } from './http.js';
+import {claudeRequest} from './models.js';
 import {
-    type Connection,
-    type ReviewError,
     type ReviewOptions,
     buildReview,
     cutOffError,
@@ -26,44 +24,21 @@ import {buildUserParts, systemPrompt, type ReviewContext} from './prompt.js';
 import {REVIEW_JSON_SCHEMA, parseReview} from './schema.js';
 
 /*
-The Claude API over plain fetch: one streamed POST /v1/messages per review, plus GET /v1/models for
-the Options page. Anthropic's SDK did the same at about a megabyte per bundle.
+The Claude API over plain fetch: one streamed POST /v1/messages per review.
+Anthropic's SDK did the same at about a megabyte per bundle.
 */
 
-export const ANTHROPIC_VERSION = '2026-10-21';
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 // Models with server-side refusal fallbacks (Claude Haiku 5.5 has none), per Anthropic's docs.
 const FALLBACK_MODELS = new Set(['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-opus-5', 'claude-fable-5-2', 'claude-fable-5-1']);
 
 export const REVIEW_OUTPUT_FORMAT = {type: 'json_schema', schema: REVIEW_JSON_SCHEMA} as const;
 
-type Call = {method: 'GET' | 'POST'; body?: string; beta?: string; signal?: AbortSignal};
-
-/**
-One Claude API request (with http.ts's retries). Only the origin of the base URL: one saved as
-https://api.anthropic.com/v1 must not request /v1/v1/messages.
-*/
-async function request(connection: Connection, path: string, call: Call, transport: Transport): Promise<Response> {
-    return send({
-        url: `${originOf(connection.baseUrl)}${path}`,
-        method: call.method,
-        body: call.body,
-        headers: {
-            'anthropic-version': ANTHROPIC_VERSION,
-            // Required for a request from a browser context; the key is the user's own and goes only to Anthropic.
-            'anthropic-dangerous-direct-browser-access': 'true',
-            'x-api-key': connection.apiKey,
-            ...(call.beta !== undefined && {'anthropic-beta': call.beta}),
-        },
-        signal: call.signal,
-    }, transport);
-}
-
-type Block = {type: string; text?: string; thinking?: string; to?: {model?: string}};
+type Block = {type: string; text?: string; to?: {model?: string}};
 type ClaudeUsage = {
     input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null;
 };
-export type ClaudeMessage = {
+type ClaudeMessage = {
     model: string;
     content: Block[];
     stop_reason: string | null;
@@ -77,7 +52,7 @@ The stream events this client reads; others (ping, content_block_stop, signature
 type StreamEvent =
     | {type: 'message_start'; message: ClaudeMessage}
     | {type: 'content_block_start'; index: number; content_block: Block}
-    | {type: 'content_block_delta'; index: number; delta: {type: string; text?: string; thinking?: string}}
+    | {type: 'content_block_delta'; index: number; delta: {type: string; text?: string}}
     | {type: 'message_delta'; delta: {stop_reason?: string | null; stop_details?: ClaudeMessage['stop_details']}; usage?: Record<string, unknown>}
     | {type: 'message_stop'}
     | {type: 'error'; error?: {type?: string; message?: string}}
@@ -86,14 +61,8 @@ type StreamEvent =
 type Delta = Extract<StreamEvent, {type: 'content_block_delta'}>['delta'];
 
 function appendDelta(block: Block | undefined, delta: Delta): void {
-    if (block === undefined) {
-        return;
-    }
-
-    if (delta.type === 'text_delta') {
+    if (block !== undefined && delta.type === 'text_delta') {
         block.text = (block.text ?? '') + (delta.text ?? '');
-    } else if (delta.type === 'thinking_delta') {
-        block.thinking = (block.thinking ?? '') + (delta.thinking ?? '');
     }
 }
 
@@ -208,7 +177,7 @@ function userContent(s: Snapshot, ctx: ReviewContext) {
     ];
 }
 
-export function reviewRequestBody(s: Snapshot, ctx: ReviewContext, options: {model: string; reasoningEffort: ReasoningEffort; scale: ScoreScale}) {
+function reviewRequestBody(s: Snapshot, ctx: ReviewContext, options: {model: string; reasoningEffort: ReasoningEffort; scale: ScoreScale}) {
     /* eslint-disable @typescript-eslint/naming-convention -- Claude API field names */
     return {
         model: options.model,
@@ -236,7 +205,7 @@ export async function reviewWithClaude(
     try {
         // Streaming keeps bytes flowing, so Chrome does not kill the MV3 worker during a long think.
         options.onPhase?.('sending');
-        const response = await request(options, '/v1/messages', {
+        const response = await claudeRequest(options, '/v1/messages', {
             method: 'POST',
             body: JSON.stringify(reviewRequestBody(s, ctx, options)),
             beta: FALLBACK_MODELS.has(options.model) ? FALLBACK_BETA : undefined,
@@ -263,50 +232,4 @@ export async function reviewWithClaude(
     }
 
     return buildReview(s, parseReview(replyText(message.content)), {servedBy: message.model, usage: mapUsage(message.usage), scale: options.scale});
-}
-
-/**
-Checks the key and the model id without generating anything. Returns null when OK.
-*/
-export async function checkKeyWithClaude(options: Connection & {model: string}, transport: Transport = {}): Promise<ReviewError | null> {
-    try {
-        const response = await request(options, `/v1/models/${encodeURIComponent(options.model)}`, {method: 'GET'}, transport);
-        await response.body?.cancel().catch(noop);
-        return null;
-    } catch (error) {
-        return mapApiError(error);
-    }
-}
-
-type ModelPage = {data?: Array<{id?: unknown}>; has_more?: boolean; last_id?: string | null};
-
-/**
-Every model id, a page of up to 1000 at a time; `pagesLeft` guards a server that never ends the list.
-*/
-async function collectModels(options: Connection, transport: Transport, ids: string[], cursor: {after?: string; pagesLeft: number}): Promise<void> {
-    const {after, pagesLeft} = cursor;
-    const query = `?limit=1000${after === undefined ? '' : `&after_id=${encodeURIComponent(after)}`}`;
-    const response = await request(options, `/v1/models${query}`, {method: 'GET'}, transport);
-    const body = await response.json() as ModelPage;
-    for (const m of body.data ?? []) {
-        if (typeof m.id === 'string') {
-            ids.push(m.id);
-        }
-    }
-
-    const next = body.last_id ?? '';
-    if (next !== '' && pagesLeft > 1 && body.has_more === true) {
-        await collectModels(options, transport, ids, {after: next, pagesLeft: pagesLeft - 1});
-    }
-}
-
-export async function listClaudeModels(options: Connection, transport: Transport = {}): Promise<ReviewError | {models: string[]}> {
-    const ids: string[] = [];
-    try {
-        await collectModels(options, transport, ids, {pagesLeft: 20});
-    } catch (error) {
-        return mapApiError(error);
-    }
-
-    return {models: ids.sort((a, b) => a.localeCompare(b))};
 }

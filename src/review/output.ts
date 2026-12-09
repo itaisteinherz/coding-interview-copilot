@@ -1,26 +1,23 @@
-import type {z} from 'zod';
 import type {ReasoningEffort} from '../settings.js';
+import {isLineNumber} from '../shared/highlights.js';
 import {normalizeScore, type ScoreScale} from '../shared/score.js';
+import {lineCount} from '../shared/text.js';
 import type {
     Issue,
     Phase,
     Question,
     Review,
+    ReviewError,
     ReviewSummary,
     Snapshot,
     Usage,
 } from '../shared/types.js';
 import {ApiError, ConnectionError} from './http.js';
-import type {reviewSchema} from './schema.js';
+import type {ParsedReview} from './schema.js';
 
 /**
-What the OpenAI-compatible and Claude clients share: error type, limits, and turning parsed output into a Review.
+What the OpenAI-compatible and Claude clients share: limits, error mapping, and turning parsed output into a Review.
 */
-export type ReviewError = {
-    kind: 'no-key' | 'auth' | 'rate-limit' | 'network' | 'bad-model' | 'refusal' | 'incomplete' | 'bad-output' | 'too-large';
-    message: string;
-};
-
 export type Connection = {apiKey: string; baseUrl: string};
 export type ReviewOptions = Connection & {
     model: string; reasoningEffort: ReasoningEffort; scale: ScoreScale; cacheKey?: string; onPhase?: (p: Phase) => void; signal?: AbortSignal;
@@ -89,13 +86,13 @@ export const cutOffError = (reason: string): ReviewError => ({kind: 'incomplete'
  highlighted. An endLine past the end is clamped to the last line; a start line outside the code drops
  the line (the issue stays, as a general one); an endLine before the start line is dropped.
  */
-export function clampIssueLines(issues: Issue[], lineCount: number): Issue[] {
+function clampIssueLines(issues: Issue[], lines: number): Issue[] {
     return issues.map(i => {
-        if (i.line === null || !Number.isSafeInteger(i.line) || i.line < 1 || i.line > lineCount) {
+        if (!isLineNumber(i.line) || i.line > lines) {
             return {...i, line: null, endLine: null};
         }
 
-        const endLine = i.endLine === null || i.endLine < i.line ? null : Math.min(i.endLine, lineCount);
+        const endLine = i.endLine === null || i.endLine < i.line ? null : Math.min(i.endLine, lines);
         return {...i, endLine};
     });
 }
@@ -111,7 +108,7 @@ const isJsonLike = (t: string): boolean => /^\s*[[{]\s*["[{]/u.test(t);
  a text only counts as junk when it has no letters or digits at all; the overall point must also be at
  least a short sentence and not mostly dots. The other points may be terse ("None yet.", "O(n)").
  */
-export function isDegenerate(p: {summary: ReviewSummary; issues: Array<{message: string}>; questions: Array<{question: string}>}): boolean {
+function isDegenerate(p: {summary: ReviewSummary; issues: Array<{message: string}>; questions: Array<{question: string}>}): boolean {
     const overall = p.summary.overall.trim();
     const dots = overall.replaceAll(/[^.…]/gu, '').length;
     return overall.length < MIN_OVERALL_CHARS
@@ -122,13 +119,13 @@ export function isDegenerate(p: {summary: ReviewSummary; issues: Array<{message:
 }
 
 /**
-Keeps question line references inside `1..lineCount`, de-duplicated and sorted, so chips and exports never point
+Keeps question line references inside `1..lines`, de-duplicated and sorted, so chips and exports never point
 past the end of the file or at invalid line numbers.
 */
-export function clampQuestionLines(questions: Question[], lineCount: number): Question[] {
+function clampQuestionLines(questions: Question[], lines: number): Question[] {
     return questions.map(q => ({
         ...q,
-        lines: [...new Set(q.lines.filter(n => Number.isSafeInteger(n) && n >= 1 && n <= lineCount))].sort((a, b) => a - b),
+        lines: [...new Set(q.lines.filter(n => isLineNumber(n) && n <= lines))].sort((a, b) => a - b),
     }));
 }
 
@@ -138,7 +135,7 @@ which the review keeps, so it still reads right after the configured range chang
 */
 export function buildReview(
     s: Snapshot,
-    p: z.infer<typeof reviewSchema> | undefined,
+    p: ParsedReview | undefined,
     {servedBy, usage, scale}: {servedBy: string; usage: Usage | undefined; scale: ScoreScale},
 ): Review | ReviewError {
     if (!p) {
@@ -149,7 +146,7 @@ export function buildReview(
         return {kind: 'bad-output', message: 'The model returned an incomplete review; try again.'};
     }
 
-    const lines = s.code.split('\n').length;
+    const lines = lineCount(s.code);
     const cs = p.changeSummary.replaceAll(/\s+/gu, ' ').trim();
     const changeSummary = cs === '' || hasNoWords(cs) || isJsonLike(cs) ? p.summary.overall.trim() : cs;
     return {

@@ -5,18 +5,19 @@ import {
     vi,
 } from 'vitest';
 import {
-    ANTHROPIC_VERSION,
     REVIEW_OUTPUT_FORMAT,
-    checkKeyWithClaude,
-    listClaudeModels,
     readMessageStream,
     reviewWithClaude,
 } from '../src/review/anthropic.js';
 import {retryDelay} from '../src/review/http.js';
+import {
+    ANTHROPIC_VERSION,
+    checkKeyWithClaude,
+    listClaudeModels,
+} from '../src/review/models.js';
 import {buildUserParts, systemPrompt} from '../src/review/prompt.js';
 import type {ScoreScale} from '../src/shared/score.js';
-import type {Review} from '../src/shared/types.js';
-import type {ReviewError} from '../src/review/output.js';
+import type {Review, ReviewError} from '../src/shared/types.js';
 
 const LEGACY_SCALE: ScoreScale = {min: 1, max: 6};
 
@@ -418,16 +419,19 @@ describe('retryDelay', () => {
 });
 
 describe('readMessageStream', () => {
-    it('accumulates text and thinking deltas across arbitrary chunk boundaries, and CRLF line endings', async () => {
+    it('accumulates text deltas and forwards thinking events across arbitrary chunk boundaries, and CRLF line endings', async () => {
         const events = reply({blocks: [{type: 'text', text: 'hello world'}]});
-        events.splice(2, 0, {type: 'content_block_start', index: 9, content_block: {type: 'thinking', thinking: ''}}, {
+        events.splice(2, 0, {type: 'content_block_start', index: 9, content_block: {type: 'thinking'}}, {
             type: 'content_block_delta', index: 9, delta: {type: 'thinking_delta', thinking: 'hm'},
         });
         for (const size of [1, 3, 64]) {
+            const seen: string[] = [];
             // eslint-disable-next-line no-await-in-loop -- one case per chunk size
-            const message = await readMessageStream(chunked(sse(events).replaceAll('\n', '\r\n'), size));
+            const message = await readMessageStream(chunked(sse(events).replaceAll('\n', '\r\n'), size), event => {
+                seen.push(event.type === 'content_block_delta' ? event.delta.type : event.type);
+            });
             expect(message.content[0].text).toBe('hello world');
-            expect(message.content[9].thinking).toBe('hm');
+            expect(seen).toContain('thinking_delta');
             expect(message.stop_reason).toBe('end_turn');
         }
     });

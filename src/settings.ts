@@ -74,6 +74,18 @@ export function originOf(baseUrl: string): string {
     }
 }
 
+/**
+Removes surrounding whitespace and any trailing slashes from a base URL.
+*/
+export function trimTrailingSlashes(url: string): string {
+    let s = url.trim();
+    while (s.endsWith('/')) {
+        s = s.slice(0, -1);
+    }
+
+    return s;
+}
+
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /**

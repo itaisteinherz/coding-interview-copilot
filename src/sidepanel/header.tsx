@@ -1,19 +1,15 @@
 import {useEffect, useState} from 'preact/hooks';
 import {clock} from '../shared/clock.js';
+import {errorHeadline} from '../shared/errors.js';
 import {
     DEFAULT_SCALE,
     bandOf,
+    deltaText,
     type ScoreScale,
 } from '../shared/score.js';
 import {PHASES, type PanelState, type Phase} from '../shared/types.js';
 import {capitalize, seconds, shortTime} from './ui.js';
-import {
-    deltaText,
-    errorHeadline,
-    previousEntry,
-    reviewNumber,
-    scoresOnScale,
-} from './view.js';
+import {previousEntry, reviewNumber, scoresOnScale} from './view.js';
 
 /**
 "4 → 5 ▲1" once an earlier review on the same range exists in this tab, "4 /5" otherwise (out of the review's own

@@ -26,7 +26,6 @@
     "tsx": "^4.23.15",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "vitest": "^5.1.1",
-    "xo": "^5.0.1",
-    "zod": "^4.6.7"
+    "xo": "^5.0.1"
   }
 }

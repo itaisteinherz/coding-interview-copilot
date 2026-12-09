@@ -1,27 +1,14 @@
 import {isLocal, originOf} from '../settings.js';
-import type {Review, Snapshot} from '../shared/types.js';
-import {checkKeyWithClaude, listClaudeModels, reviewWithClaude} from './anthropic.js';
+import type {Review, ReviewError, Snapshot} from '../shared/types.js';
+import {reviewWithClaude} from './anthropic.js';
 import type {Transport} from './http.js';
-import {
-    NO_CAPS,
-    checkKeyWithOpenAi,
-    listOpenAiModels,
-    reviewWithOpenAi,
-    type OpenAiCaps,
-} from './openai.js';
-import {
-    MAX_CODE_CHARS,
-    type Connection,
-    type ReviewError,
-    type ReviewOptions,
-} from './output.js';
+import {ANTHROPIC_ORIGIN, isMissingKey} from './models.js';
+import {NO_CAPS, reviewWithOpenAi, type OpenAiCaps} from './openai.js';
+import {MAX_CODE_CHARS, type ReviewOptions} from './output.js';
 import type {ReviewContext} from './prompt.js';
 
-export type {ReviewError} from './output.js';
-export {type ReviewContext} from './prompt.js';
-
 /**
-How the extension talks to one kind of provider. Every provider difference lives in this table.
+How the extension reviews code with one kind of provider. Every review-path provider difference lives in this table.
 */
 type Provider = {
     /**
@@ -29,8 +16,6 @@ type Provider = {
     */
     needsKey: boolean;
     review(s: Snapshot, ctx: ReviewContext, options: ReviewOptions, transport?: Transport): Promise<Review | ReviewError>;
-    checkKey(options: Connection & {model: string}, transport?: Transport): Promise<ReviewError | null>;
-    listModels(options: Connection, transport?: Transport): Promise<ReviewError | {models: string[]}>;
 };
 
 /**
@@ -49,32 +34,23 @@ function isGptWithBreakpoints(model: string): boolean {
 
 const openAiCompatible = (caps: OpenAiCaps, {needsKey}: {needsKey: boolean}): Provider => ({
     needsKey,
-    review: async (s, ctx, options, transport) => reviewWithOpenAi(s, ctx, options, caps, transport),
-    checkKey: checkKeyWithOpenAi,
-    listModels: listOpenAiModels,
+    review: async (s, ctx, options, transport) => reviewWithOpenAi(s, ctx, options, {caps, transport}),
 });
 
-const CLAUDE: Provider = {
-    needsKey: true, review: reviewWithClaude, checkKey: checkKeyWithClaude, listModels: listClaudeModels,
-};
+const CLAUDE: Provider = {needsKey: true, review: reviewWithClaude};
 const OPENAI = openAiCompatible({...NO_CAPS, cacheKey: true, breakpoints: isGptWithBreakpoints}, {needsKey: true});
 const LOCAL = openAiCompatible(NO_CAPS, {needsKey: false});
 // Together and any other OpenAI-compatible provider: the plain request, no OpenAI-only fields.
 const COMPATIBLE = openAiCompatible({...NO_CAPS, retryNotFound: true}, {needsKey: true});
 
 const BY_ORIGIN = new Map<string, Provider>([
-    ['https://api.anthropic.com', CLAUDE],
+    [ANTHROPIC_ORIGIN, CLAUDE],
     ['https://api.openai.com', OPENAI],
 ]);
 
 export function providerFor(baseUrl: string): Provider {
     return BY_ORIGIN.get(originOf(baseUrl)) ?? (isLocal(baseUrl) ? LOCAL : COMPATIBLE);
 }
-
-/**
-True when the base URL's provider needs a key and none is set.
-*/
-export const isMissingKey = (o: Connection): boolean => o.apiKey.trim() === '' && providerFor(o.baseUrl).needsKey;
 
 export async function reviewCode(s: Snapshot, ctx: ReviewContext, options: ReviewOptions, transport?: Transport): Promise<Review | ReviewError> {
     if (isMissingKey(options)) {
@@ -84,18 +60,4 @@ export async function reviewCode(s: Snapshot, ctx: ReviewContext, options: Revie
     return s.code.length > MAX_CODE_CHARS
         ? {kind: 'too-large', message: `Code is ${s.code.length} characters; the limit is ${MAX_CODE_CHARS}.`}
         : providerFor(options.baseUrl).review(s, ctx, options, transport);
-}
-
-/**
-Checks the key and the model id without generating anything. Returns null when OK.
-*/
-export async function checkKey(options: Connection & {model: string}, transport?: Transport): Promise<ReviewError | null> {
-    return isMissingKey(options) ? {kind: 'no-key', message: 'No API key set.'} : providerFor(options.baseUrl).checkKey(options, transport);
-}
-
-/**
-The provider's text-generation models, sorted, for the Options page dropdown.
-*/
-export async function listModels(options: Connection, transport?: Transport): Promise<ReviewError | {models: string[]}> {
-    return isMissingKey(options) ? {kind: 'no-key', message: 'No API key set.'} : providerFor(options.baseUrl).listModels(options, transport);
 }

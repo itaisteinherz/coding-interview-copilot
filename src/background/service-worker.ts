@@ -22,14 +22,10 @@ import type {
 } from '../shared/types.js';
 import {noop} from '../shared/noop.js';
 import {issueItems} from '../shared/highlights.js';
+import {isPadUrl} from '../shared/origins.js';
 import {HISTORY_KEY_PREFIX} from '../history/storage.js';
 import {TabStore, isReviewOf, type PersistedTab} from './store.js';
-import {
-    injectIntoOpenTabs,
-    isPadUrl,
-    openPadTabIds,
-    syncContentScripts,
-} from './origins.js';
+import {injectIntoOpenTabs, openPadTabIds, syncContentScripts} from './origins.js';
 import {createHistoryRecorder, type HistoryRecorder} from './history.js';
 
 export type PortLike = {

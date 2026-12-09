@@ -1,23 +1,20 @@
-import {type ReasoningEffort, originOf} from '../settings.js';
+import {originOf} from '../settings.js';
 import type {
     Phase,
     Review,
+    ReviewError,
     Snapshot,
     Usage,
 } from '../shared/types.js';
 import type {ScoreScale} from '../shared/score.js';
-import {noop} from '../shared/noop.js';
 import {
     ApiError,
-    ConnectionError,
-    send,
     serverEvents,
-    sleep,
+    wait,
     type Transport,
 } from './http.js';
+import {openAiCall} from './models.js';
 import {
-    type Connection,
-    type ReviewError,
     type ReviewOptions,
     buildReview,
     cutOffError,
@@ -34,7 +31,7 @@ import {REVIEW_FORMAT, parseReview} from './schema.js';
 
 /*
 The OpenAI Responses API over plain fetch, as OpenAI, Together and local servers (Ollama, LM Studio)
-serve it: one streamed POST /responses per review, plus GET /models for the Options page.
+serve it: one streamed POST /responses per review.
 */
 
 /**
@@ -56,28 +53,6 @@ export type OpenAiCaps = {
 };
 
 export const NO_CAPS: OpenAiCaps = {cacheKey: false, breakpoints: () => false, retryNotFound: false};
-
-/**
-A local server takes no key, but the Authorization header still needs a value.
-*/
-const LOCAL_KEY = 'local';
-
-async function call(
-    c: Connection,
-    path: string,
-    transport: Transport,
-    init: {body?: string; signal?: AbortSignal} = {},
-): Promise<Response> {
-    // eslint-disable-next-line regexp/no-super-linear-move -- single base URL string
-    const base = c.baseUrl.trim().replace(/\/+$/u, '');
-    return send({
-        url: `${base}${path}`,
-        method: init.body === undefined ? 'GET' : 'POST',
-        body: init.body,
-        headers: {authorization: `Bearer ${c.apiKey.trim() === '' ? LOCAL_KEY : c.apiKey}`},
-        signal: init.signal,
-    }, transport);
-}
 
 type OutputItem = {type: string; content?: Array<{type: string; text?: string; refusal?: string}>};
 type ResponseBody = {
@@ -112,6 +87,18 @@ function phaseOf(event: StreamEvent & {type: string}): Phase | undefined {
 }
 
 /**
+An error event, or a bare `{error: {...}}` payload as some compatible servers send mid-stream.
+*/
+function streamError(event: StreamEvent): ApiError | undefined {
+    if (event.type === 'error' || (typeof event.type !== 'string' && event.error)) {
+        const message = event.message ?? event.error?.message ?? 'The stream failed.';
+        return new ApiError(message, undefined, {code: event.code ?? event.error?.code});
+    }
+
+    return undefined;
+}
+
+/**
 The final response from a streamed reply (the payload of its last event); throws on an error event, a
 failed response, or a stream that ends early.
 */
@@ -121,10 +108,9 @@ async function readResponse(body: ReadableStream<Uint8Array> | null, onPhase?: (
             continue;
         }
 
-        // An error event, or a bare {error: {...}} payload as some compatible servers send mid-stream.
-        if (event.type === 'error' || (typeof event.type !== 'string' && event.error)) {
-            const message = event.message ?? event.error?.message ?? 'The stream failed.';
-            throw new ApiError(message, undefined, {code: event.code ?? event.error?.code});
+        const error = streamError(event);
+        if (error) {
+            throw error;
         }
 
         const {type} = event;
@@ -139,8 +125,8 @@ async function readResponse(body: ReadableStream<Uint8Array> | null, onPhase?: (
 
         if (TERMINAL.has(type) && event.response) {
             if (type === 'response.failed') {
-                const {error} = event.response;
-                throw new ApiError(error?.message ?? 'The response failed.', undefined, {code: error?.code});
+                const {error: responseError} = event.response;
+                throw new ApiError(responseError?.message ?? 'The response failed.', undefined, {code: responseError?.code});
             }
 
             return event.response; // Leaving the loop cancels the rest of the stream
@@ -211,19 +197,24 @@ const isCacheFieldRejected = (error: unknown): boolean => error instanceof ApiEr
 const NOT_FOUND_RETRY_MS = 500;
 
 /**
- Together intermittently answers a valid model with a bare "404 Not Found (POST /v1/responses)"
- (about 1 call in 8); a moment later the same call works. Its answers for a really unknown model are
- its HTML 404 page or a JSON model-not-found error, which are not retried.
- */
+Together intermittently answers a valid model with a bare "404 Not Found (POST /v1/responses)"
+(about 1 call in 8); a moment later the same call works. Its answers for a really unknown model are
+its HTML 404 page or a JSON model-not-found error, which are not retried.
+*/
 const isTransientNotFound = (error: unknown): boolean => error instanceof ApiError && error.status === 404
     && error.fields.code !== 'model_not_found' && !/<html|model/iu.test(error.message);
 
-function reviewBody(s: Snapshot, ctx: ReviewContext, options: ReviewOptions, caps: OpenAiCaps, hasBreakpoints: boolean): string {
-    const cacheKey = caps.cacheKey && options.cacheKey !== undefined && options.cacheKey !== '' ? options.cacheKey : undefined;
+function reviewBody(
+    s: Snapshot,
+    ctx: ReviewContext,
+    options: ReviewOptions,
+    cache: {caps: OpenAiCaps; hasBreakpoints: boolean},
+): string {
+    const cacheKey = cache.caps.cacheKey && options.cacheKey !== undefined && options.cacheKey !== '' ? options.cacheKey : undefined;
     /* eslint-disable @typescript-eslint/naming-convention -- OpenAI Responses API field names */
     return JSON.stringify({
         model: options.model,
-        ...promptFields(s, ctx, options.scale, hasBreakpoints),
+        ...promptFields(s, ctx, options.scale, cache.hasBreakpoints),
         text: {format: REVIEW_FORMAT},
         reasoning: {effort: options.reasoningEffort},
         // Valid reviews use under 1k tokens; the cap bounds a runaway (it then ends as 'incomplete').
@@ -262,12 +253,14 @@ export async function reviewWithOpenAi(
     s: Snapshot,
     ctx: ReviewContext,
     options: ReviewOptions,
-    caps: OpenAiCaps,
-    transport: Transport = {},
+    {caps, transport = {}}: {caps: OpenAiCaps; transport?: Transport},
 ): Promise<Review | ReviewError> {
     const hasBreakpoints = caps.breakpoints(options.model);
     const attempt = async (isCached = hasBreakpoints && !rejectsBreakpoints.has(modelKey(options))) => {
-        const response = await call(options, '/responses', transport, {body: reviewBody(s, ctx, options, caps, isCached), signal: options.signal});
+        const response = await openAiCall(options, '/responses', transport, {
+            body: reviewBody(s, ctx, options, {caps, hasBreakpoints: isCached}),
+            signal: options.signal,
+        });
         return readResponse(response.body, options.onPhase);
     };
 
@@ -289,11 +282,7 @@ export async function reviewWithOpenAi(
                 throw error;
             }
 
-            await (transport.sleep ? transport.sleep(NOT_FOUND_RETRY_MS) : sleep(NOT_FOUND_RETRY_MS, options.signal));
-            if (options.signal?.aborted) {
-                throw error;
-            }
-
+            await wait(NOT_FOUND_RETRY_MS, transport, options.signal);
             return attempt();
         });
         options.onPhase?.('checking');
@@ -302,79 +291,4 @@ export async function reviewWithOpenAi(
     }
 
     return reviewOf(s, response, options.scale);
-}
-
-type ListedModel = {id: string; type?: unknown};
-
-/**
- GET /models, accepting both list shapes: OpenAI's {object: 'list', data: [...]} and Together's bare array.
- */
-async function fetchModelList(c: Connection, transport: Transport): Promise<ListedModel[]> {
-    const response = await call(c, '/models', transport);
-    const body = await response.json() as unknown;
-    const items: unknown = Array.isArray(body) ? body : (body as {data?: unknown} | null)?.data;
-    return Array.isArray(items) ? items.filter((m): m is ListedModel => typeof (m as {id?: unknown} | null)?.id === 'string') : [];
-}
-
-/**
- Checks the key and model name without generating anything. Returns null when OK. Some providers don't
- implement GET /models/{id}, so a failed lookup falls back to listing models and looking for the id.
- */
-export async function checkKeyWithOpenAi(options: Connection & {model: string}, transport: Transport = {}): Promise<ReviewError | null> {
-    try {
-        const response = await call(options, `/models/${encodeURIComponent(options.model)}`, transport);
-        await response.body?.cancel().catch(noop);
-        return null;
-    } catch (error) {
-        // Only fall back to listing models when the per-model endpoint is missing or unsupported;
-        // auth, forbidden, rate-limit, server, and connection errors should surface directly.
-        const isMissingEndpoint = error instanceof ApiError && [400, 404, 405, 501].includes(error.status ?? -1);
-        if (!isMissingEndpoint) {
-            return mapApiError(error);
-        }
-    }
-
-    const wanted = options.model.toLowerCase();
-    const similar: string[] = [];
-    try {
-        for (const m of await fetchModelList(options, transport)) {
-            if (m.id === options.model) {
-                return null;
-            }
-
-            // Catch a missing org prefix ("DeepSeek-V4.1-Flash" vs "deepseek-ai/DeepSeek-V4.1-Flash") or wrong case.
-            const id = m.id.toLowerCase();
-            if (id === wanted || id.endsWith(`/${wanted}`)) {
-                similar.push(m.id);
-            }
-        }
-    } catch (error) {
-        return mapApiError(error);
-    }
-
-    const hint = similar.length > 0 ? ` Did you mean ${similar.slice(0, 3).map(id => `"${id}"`).join(' or ')}?` : '';
-    return {kind: 'bad-model', message: `Model "${options.model}" isn't offered by this provider.${hint}`};
-}
-
-// Providers that label model types (Together) are filtered by type; others (OpenAI) by id.
-const TEXT_TYPES = new Set(['chat', 'language', 'code']);
-const NON_TEXT_ID = /embed|whisper|tts|dall-e|image|moderation|realtime|transcribe|audio|rerank|sora/iu;
-
-/**
- The provider's text-generation models (sorted, de-duplicated) for the Options page dropdown.
- */
-export async function listOpenAiModels(options: Connection, transport: Transport = {}): Promise<ReviewError | {models: string[]}> {
-    const ids = new Set<string>();
-    try {
-        for (const m of await fetchModelList(options, transport)) {
-            const isText = typeof m.type === 'string' ? TEXT_TYPES.has(m.type) : !NON_TEXT_ID.test(m.id);
-            if (isText) {
-                ids.add(m.id);
-            }
-        }
-    } catch (error) {
-        return mapApiError(error);
-    }
-
-    return {models: [...ids].sort((a, b) => a.localeCompare(b))};
 }

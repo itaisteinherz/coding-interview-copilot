@@ -13,11 +13,11 @@ import {
     originOf,
     type Settings,
 } from '../src/settings.js';
-import type {ReviewError} from '../src/review/client.js';
 import type {Pack} from '../src/shared/pack.js';
 import type {
     PanelToWorker,
     Review,
+    ReviewError,
     Snapshot,
     WorkerToPanel,
     WorkerToTab,

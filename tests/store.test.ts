@@ -1,7 +1,6 @@
 import {describe, expect, it} from 'vitest';
 import {TabStore} from '../src/background/store.js';
-import type {Review, Snapshot} from '../src/shared/types.js';
-import type {ReviewError} from '../src/review/client.js';
+import type {Review, ReviewError, Snapshot} from '../src/shared/types.js';
 import type {Pack} from '../src/shared/pack.js';
 
 const snap = (versionId: number, code = 'x = 1'): Snapshot => ({

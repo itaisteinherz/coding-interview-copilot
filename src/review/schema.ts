@@ -1,83 +1,79 @@
-import {z} from 'zod';
 import type {
     Issue,
+    IssueCategory,
     Question,
-    Review,
     ReviewSummary,
+    Severity,
 } from '../shared/types.js';
 
-// Strict structured-output rules: every field required, nullable (not optional),
-// no min/max (score range is enforced afterwards by normalizeScore).
-const issueSchema = z.object({
-    line: z.number().int().nullable(),
-    endLine: z.number().int().nullable(),
-    severity: z.enum(['error', 'warning', 'info']),
-    category: z.enum(['syntax', 'bug', 'smell', 'complexity', 'style', 'integrity']),
-    message: z.string(),
-});
-const questionSchema = z.object({
-    question: z.string(),
-    why: z.string(),
-    lines: z.array(z.number().int()),
-});
+export type ParsedReview = {
+    score: number;
+    issues: Issue[];
+    summary: ReviewSummary;
+    changeSummary: string;
+    questions: Question[];
+};
 
-const summarySchema = z.object({
-    overall: z.string(),
-    strengths: z.string(),
-    // Not "issues": GLM-5.3-Flash then wrote the issue list into it as JSON and left the issues array empty.
-    weaknesses: z.string(),
-    complexity: z.string(),
-});
-
-export const reviewSchema = z.object({
-    score: z.number(),
-    // After the issues, so the model summarizes the issues it has already listed.
-    issues: z.array(issueSchema),
-    summary: summarySchema,
-    changeSummary: z.string(),
-    questions: z.array(questionSchema),
-});
-
-// Compile-time check: the schema's inferred type is assignable to the shared types.
-type Parsed = z.infer<typeof reviewSchema>;
-type Expected = Omit<Review, 'reviewedCode' | 'reviewedVersionId' | 'reviewedAt' | 'servedBy' | 'scale'>;
-type AssertAssignable<From extends To, To> = [From, To];
-export type SchemaMatchesSharedTypes = [
-    AssertAssignable<Parsed, Expected>,
-    AssertAssignable<Parsed['issues'][number], Issue>,
-    AssertAssignable<Parsed['questions'][number], Question>,
-    AssertAssignable<Parsed['summary'], ReviewSummary>,
-];
-
-/**
-Strict structured output: zod's JSON schema without the `$schema` tag and the safe-integer bounds it
-adds to every int (structured outputs reject `minimum`/`maximum`). Objects already come out closed
-(`additionalProperties: false`) with every field required.
-*/
-function strict(node: unknown): unknown {
-    if (Array.isArray(node)) {
-        return node.map(n => strict(n));
-    }
-
-    if (node === null || typeof node !== 'object') {
-        return node;
-    }
-
-    const out: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(node)) {
-        const isSafeIntBound = (key === 'minimum' || key === 'maximum') && Math.abs(value as number) === Number.MAX_SAFE_INTEGER;
-        if (key !== '$schema' && !isSafeIntBound) {
-            out[key] = strict(value);
-        }
-    }
-
-    return out;
-}
+const SEVERITIES: readonly Severity[] = ['error', 'warning', 'info'];
+const CATEGORIES: readonly IssueCategory[] = ['syntax', 'bug', 'smell', 'complexity', 'style', 'integrity'];
+const SEVERITY_SET = new Set<unknown>(SEVERITIES);
+const CATEGORY_SET = new Set<unknown>(CATEGORIES);
 
 /**
 The review's JSON schema, as both the Responses API and the Claude API take it.
+Strict structured-output rules: every field required, `additionalProperties: false`, nullable (not optional),
+no min/max (score range is enforced afterwards by normalizeScore).
 */
-export const REVIEW_JSON_SCHEMA = strict(z.toJSONSchema(reviewSchema)) as Record<string, unknown>;
+export const REVIEW_JSON_SCHEMA: Record<string, unknown> = {
+    type: 'object',
+    properties: {
+        score: {type: 'number'},
+        // After the issues, so the model summarizes the issues it has already listed.
+        issues: {
+            type: 'array',
+            items: {
+                type: 'object',
+                properties: {
+                    line: {anyOf: [{type: 'integer'}, {type: 'null'}]},
+                    endLine: {anyOf: [{type: 'integer'}, {type: 'null'}]},
+                    severity: {type: 'string', enum: [...SEVERITIES]},
+                    category: {type: 'string', enum: [...CATEGORIES]},
+                    message: {type: 'string'},
+                },
+                required: ['line', 'endLine', 'severity', 'category', 'message'],
+                additionalProperties: false,
+            },
+        },
+        summary: {
+            type: 'object',
+            properties: {
+                overall: {type: 'string'},
+                strengths: {type: 'string'},
+                // Not "issues": GLM-5.3-Flash then wrote the issue list into it as JSON and left the issues array empty.
+                weaknesses: {type: 'string'},
+                complexity: {type: 'string'},
+            },
+            required: ['overall', 'strengths', 'weaknesses', 'complexity'],
+            additionalProperties: false,
+        },
+        changeSummary: {type: 'string'},
+        questions: {
+            type: 'array',
+            items: {
+                type: 'object',
+                properties: {
+                    question: {type: 'string'},
+                    why: {type: 'string'},
+                    lines: {type: 'array', items: {type: 'integer'}},
+                },
+                required: ['question', 'why', 'lines'],
+                additionalProperties: false,
+            },
+        },
+    },
+    required: ['score', 'issues', 'summary', 'changeSummary', 'questions'],
+    additionalProperties: false,
+};
 
 /**
 The Responses API's structured-output format.
@@ -86,14 +82,91 @@ export const REVIEW_FORMAT = {
     type: 'json_schema', name: 'code_review', strict: true, schema: REVIEW_JSON_SCHEMA,
 } as const;
 
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isNullableInt = (v: unknown): v is number | null => v === null || Number.isSafeInteger(v);
+
+function parseIssue(v: unknown): Issue | undefined {
+    if (!isRecord(v)) {
+        return undefined;
+    }
+
+    const {line, endLine, severity, category, message} = v;
+    if (typeof message !== 'string' || !isNullableInt(line) || !isNullableInt(endLine) || !SEVERITY_SET.has(severity) || !CATEGORY_SET.has(category)) {
+        return undefined;
+    }
+
+    return {
+        line, endLine, severity: severity as Severity, category: category as IssueCategory, message,
+    };
+}
+
+function parseSummary(v: unknown): ReviewSummary | undefined {
+    if (!isRecord(v)) {
+        return undefined;
+    }
+
+    const {overall, strengths, weaknesses, complexity} = v;
+    if (typeof overall !== 'string' || typeof strengths !== 'string' || typeof weaknesses !== 'string' || typeof complexity !== 'string') {
+        return undefined;
+    }
+
+    return {
+        overall, strengths, weaknesses, complexity,
+    };
+}
+
+function parseQuestion(v: unknown): Question | undefined {
+    if (!isRecord(v)) {
+        return undefined;
+    }
+
+    const {question, why, lines} = v;
+    return typeof question !== 'string' || typeof why !== 'string' || !Array.isArray(lines) || lines.some(n => !Number.isSafeInteger(n))
+        ? undefined
+        : {question, why, lines: [...(lines as number[])]};
+}
+
+function parseList<T>(v: unknown, parseItem: (item: unknown) => T | undefined): T[] | undefined {
+    if (!Array.isArray(v)) {
+        return undefined;
+    }
+
+    const out: T[] = [];
+    for (const item of v as unknown[]) {
+        const parsed = parseItem(item);
+        if (parsed === undefined) {
+            return undefined;
+        }
+
+        out.push(parsed);
+    }
+
+    return out;
+}
+
 /**
 The review in a model's JSON reply, or undefined when the text is not JSON or does not match the schema.
 */
-export function parseReview(text: string): z.infer<typeof reviewSchema> | undefined {
+export function parseReview(text: string): ParsedReview | undefined {
+    let raw: unknown;
     try {
-        const parsed = reviewSchema.safeParse(JSON.parse(text));
-        return parsed.success ? parsed.data : undefined;
+        raw = JSON.parse(text) as unknown;
     } catch {
         return undefined;
     }
+
+    if (!isRecord(raw) || typeof raw.score !== 'number' || !Number.isFinite(raw.score) || typeof raw.changeSummary !== 'string') {
+        return undefined;
+    }
+
+    const issues = parseList(raw.issues, parseIssue);
+    const summary = parseSummary(raw.summary);
+    const questions = parseList(raw.questions, parseQuestion);
+    if (issues === undefined || summary === undefined || questions === undefined) {
+        return undefined;
+    }
+
+    return {
+        score: raw.score, issues, summary, changeSummary: raw.changeSummary, questions,
+    };
 }
