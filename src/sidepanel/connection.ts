@@ -7,7 +7,7 @@ export type PortLike = {
     onDisconnect: {addListener(f: () => void): void};
 };
 
-export type ConnectionDeps = {
+type ConnectionDeps = {
     queryActiveTab: () => Promise<number | undefined>;
     connectPort: () => PortLike;
     onState: (s: PanelState) => void;

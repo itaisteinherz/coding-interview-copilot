@@ -2,24 +2,30 @@ import type {IssueKind} from '../shared/highlights.js';
 import {makeOverlay, type OverlayBox, type ScrollerLike} from './overlay.js';
 import type {ActiveKind} from './style.js';
 
-// CodeMirror 5 and 6 adapters for the page bridge. Like find-model.ts, the structural types expose ONLY
+// CodeMirror 5 and 6 adapters for the page bridge. Like monaco.ts, the structural types expose ONLY
 // getters, listeners, line classes (CodeMirror 5) and scrolling this viewer, so the compiler rejects any
 // call that edits the text or moves the cursor, selection or focus. CodeMirror 6 is never sent a
 // transaction (no `dispatch`). Its content DOM is typed as two read-only values (cast to a Node only to
 // observe it), and its scroller as scroll position and size: only overlay.ts holds it as an element.
 
-type LineMark = {start: number; end: number; kind: IssueKind; message: string};
-type HoverMark = {start: number; end: number; kind: ActiveKind};
+export type LineMark = {start: number; end: number; kind: IssueKind; message: string};
+export type HoverMark = {start: number; end: number; kind: ActiveKind};
+export type EditorEvent = 'content' | 'language' | 'model' | 'view';
 
 export type CodeEditor = {
-    read(): {code: string; language: string; versionId: number};
-    onChange(cb: () => void): () => void;
+    read(): {code: string; language: string; versionId: number} | null;
+    lineCount?(): number;
+    onChange(cb: (event?: EditorEvent) => void): () => void;
     setHighlights(lines: LineMark[]): void;
     setHover(range: HoverMark | null): void;
     reveal(start: number, end: number): void; // Scroll this viewer only
+    refresh?(): void;
     dispose(): void;
 };
 
+type LiveCodeEditor = Omit<CodeEditor, 'read'> & {
+    read(): {code: string; language: string; versionId: number};
+};
 type Cm5LineHandle = unknown;
 type Cm5Like = {
     getValue(): string;
@@ -67,7 +73,7 @@ or `cmView.view`), else the first CodeMirror 5 instance (`.CodeMirror` element's
 */
 // Known limit: the first `.cm-content` (or, failing that, `.CodeMirror`) on the page wins, even if it is not the
 // pad's main editor.
-export function findCodeMirror(doc: Document): CodeEditor | null {
+export function findCodeMirror(doc: Document): LiveCodeEditor | null {
     for (const element of doc.querySelectorAll('.cm-content')) {
         const host = element as Cm6Host;
         const view = [host.cmTile?.view, host.cmView?.rootView?.view, host.cmView?.view].find(v => isCm6View(v));
@@ -86,10 +92,10 @@ export function findCodeMirror(doc: Document): CodeEditor | null {
     return null;
 }
 
-const lineClass = (kind: IssueKind) => `cic-line cic-${kind}`;
-const activeClass = (kind: ActiveKind) => `cic-active cic-${kind}`;
+export const lineClass = (kind: IssueKind) => `cic-line cic-${kind}`;
+export const activeClass = (kind: ActiveKind) => `cic-active cic-${kind}`;
 
-function cm5Editor(cm: Cm5Like): CodeEditor {
+function cm5Editor(cm: Cm5Like): LiveCodeEditor {
     type Added = {handle: Cm5LineHandle; cls: string};
     let issueClasses: Added[] = [];
     let hoverClasses: Added[] = [];
@@ -158,7 +164,7 @@ function cm5Editor(cm: Cm5Like): CodeEditor {
     };
 }
 
-function cm6Editor(view: Cm6ViewLike): CodeEditor {
+function cm6Editor(view: Cm6ViewLike): LiveCodeEditor {
     const overlay = makeOverlay(view.scrollDOM);
     let issues: LineMark[] = [];
     let hover: HoverMark | null = null;
@@ -178,13 +184,14 @@ function cm6Editor(view: Cm6ViewLike): CodeEditor {
         return version;
     };
 
+    let renderCount = 0;
+
     // The scroller's content coordinates of document top: block tops are relative to it.
     const docOffset = () => view.documentTop - view.scrollDOM.getBoundingClientRect().top + view.scrollDOM.scrollTop;
-    const span = (start: number, end: number) => {
+    const span = (start: number, end: number, offset: number) => {
         const {doc} = view.state;
         const first = view.lineBlockAt(doc.line(start).from);
         const last = view.lineBlockAt(doc.line(Math.min(end, doc.lines)).from);
-        const offset = docOffset();
         return {top: first.top + offset, bottom: last.top + last.height + offset};
     };
 
@@ -194,9 +201,14 @@ function cm6Editor(view: Cm6ViewLike): CodeEditor {
             ...issues.map(l => ({...l, className: lineClass(l.kind)})),
             ...(hover ? [{...hover, className: activeClass(hover.kind)}] : []),
         ].filter(m => m.start <= lines);
-        const left = marks.length > 0 ? view.contentDOM.offsetLeft : 0;
+        if (marks.length === 0) {
+            return [];
+        }
+
+        const left = view.contentDOM.offsetLeft;
+        const offset = docOffset();
         return marks.map(m => {
-            const {top, bottom} = span(m.start, m.end);
+            const {top, bottom} = span(m.start, m.end, offset);
             return {
                 top, height: bottom - top, left, className: m.className,
             };
@@ -204,6 +216,7 @@ function cm6Editor(view: Cm6ViewLike): CodeEditor {
     };
 
     const render = () => {
+        renderCount++;
         overlay.render(layout);
     };
 
@@ -213,9 +226,14 @@ function cm6Editor(view: Cm6ViewLike): CodeEditor {
         }
 
         notifiedDoc = view.state.doc;
-        render();
+        const before = renderCount;
         for (const cb of listeners) {
             cb();
+        }
+
+        // Only reposition directly if listeners didn't already remap and re-render the overlay.
+        if (renderCount === before && (hover !== null || issues.length > 0)) {
+            render();
         }
     };
 
@@ -255,10 +273,18 @@ function cm6Editor(view: Cm6ViewLike): CodeEditor {
             };
         },
         setHighlights(lines) {
+            if (lines.length === 0 && issues.length === 0) {
+                return;
+            }
+
             issues = lines;
             render();
         },
         setHover(range) {
+            if (range === null && hover === null) {
+                return;
+            }
+
             hover = range;
             render();
         },
@@ -268,7 +294,7 @@ function cm6Editor(view: Cm6ViewLike): CodeEditor {
                 return;
             }
 
-            const {top, bottom} = span(start, end);
+            const {top, bottom} = span(start, end, docOffset());
             const scroller = view.scrollDOM;
             const viewTop = scroller.scrollTop;
             if (top >= viewTop && bottom <= viewTop + scroller.clientHeight) {

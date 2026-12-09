@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {findActiveModel} from '../src/page/find-model.js';
+import {findActiveModel} from '../src/page/monaco.js';
 import {makeModel, makeMonaco} from './fake-monaco.js';
 
 describe('findActiveModel', () => {

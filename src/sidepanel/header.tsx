@@ -1,5 +1,5 @@
 import {useEffect, useState} from 'preact/hooks';
-import {clock} from '../shared/clock.js';
+import {formatElapsed} from '../shared/clock.js';
 import {errorHeadline} from '../shared/errors.js';
 import {
     DEFAULT_SCALE,
@@ -7,6 +7,7 @@ import {
     deltaText,
     type ScoreScale,
 } from '../shared/score.js';
+import {sparklineGeometry} from '../shared/sparkline.js';
 import {PHASES, type PanelState, type Phase} from '../shared/types.js';
 import {capitalize, seconds, shortTime} from './ui.js';
 import {previousEntry, reviewNumber, scoresOnScale} from './view.js';
@@ -50,31 +51,23 @@ This tab's review scores on the shown review's range, oldest to newest; a hollow
 export function Sparkline({state}: {state: PanelState}) {
     const scores = scoresOnScale(state);
     const scale = state.review ? state.review.scale : DEFAULT_SCALE;
-    const yOf = (score: number) => (SPARK_H - 3 - ((score - scale.min) / (scale.max - scale.min) * (SPARK_H - 6))).toFixed(1);
-
     const isPending = state.status === 'analyzing' && scores.length > 0;
-    const slots = scores.length + (isPending ? 1 : 0);
-    const xOf = (i: number) => (slots <= 1 ? SPARK_W - 5 : 3 + (i * (SPARK_W - 8) / (slots - 1))).toFixed(1);
-    const last = scores.at(-1);
+    const geom = sparklineGeometry(scores, scale, {width: SPARK_W, height: SPARK_H, isPending});
     return (
-        <svg class='spark' width={SPARK_W} height={SPARK_H} viewBox={`0 0 ${SPARK_W} ${SPARK_H}`} aria-hidden='true'>
-            {last === undefined
-                ? (
-                    <line class='spark-base' x1={3} y1={SPARK_H / 2} x2={SPARK_W - 3} y2={SPARK_H / 2}/>
-                )
-                : (
-                    <>
-                        {slots === 1 && <line class='spark-base' x1={3} y1={yOf(last)} x2={xOf(0)} y2={yOf(last)}/>}
-                        {scores.length > 1 && <polyline class='spark-line' points={scores.map((s, i) => `${xOf(i)},${yOf(s)}`).join(' ')}/>}
-                        {isPending && (
-                            <>
-                                <line class='spark-pend-line' x1={xOf(scores.length - 1)} y1={yOf(last)} x2={xOf(scores.length)} y2={yOf(last)}/>
-                                <circle class='spark-pending' cx={xOf(scores.length)} cy={yOf(last)} r={2.6}/>
-                            </>
-                        )}
-                        <circle class={`spark-last ${bandOf(last, scale)}`} cx={xOf(scores.length - 1)} cy={yOf(last)} r={2.8}/>
-                    </>
-                )}
+        <svg class='spark' width={geom.width} height={geom.height} viewBox={`0 0 ${geom.width} ${geom.height}`} aria-hidden='true'>
+            {geom.baseline && (
+                <line class='spark-base' x1={geom.baseline.x1} y1={geom.baseline.y1} x2={geom.baseline.x2} y2={geom.baseline.y2}/>
+            )}
+            {geom.polyline !== null && <polyline class='spark-line' points={geom.polyline}/>}
+            {geom.pending && (
+                <>
+                    <line class='spark-pend-line' x1={geom.pending.x1} y1={geom.pending.y1} x2={geom.pending.x2} y2={geom.pending.y2}/>
+                    <circle class='spark-pending' cx={geom.pending.cx} cy={geom.pending.cy} r={2.6}/>
+                </>
+            )}
+            {geom.lastPoint && (
+                <circle class={`spark-last ${bandOf(geom.lastPoint.score, scale)}`} cx={geom.lastPoint.cx} cy={geom.lastPoint.cy} r={2.8}/>
+            )}
         </svg>
     );
 }
@@ -184,20 +177,10 @@ type HeaderProps = {
     now?: () => number;
 };
 
-/**
-Score (opens History), sparkline, status, the time since the first review, History and Options icons, Analyze,
-and the progress bar while a review runs.
-*/
-export function Header({
-    state, scale = DEFAULT_SCALE, onAnalyze, onOpenHistory, onOpenOptions, now = Date.now,
-}: HeaderProps) {
-    const isBusy = state.status === 'analyzing';
-    const {clockStartedAt} = state;
-    const hasClock = clockStartedAt !== null;
-    // Re-render every second while analyzing or the clock shows, so the status and the clock keep time.
+function useTick(isActive: boolean): void {
     const [, setTick] = useState(0);
     useEffect(() => {
-        if (!isBusy && !hasClock) {
+        if (!isActive) {
             return;
         }
 
@@ -207,30 +190,52 @@ export function Header({
         return () => {
             clearInterval(id);
         };
-    }, [isBusy, hasClock]);
+    }, [isActive]);
+}
 
-    const at = now();
-    const status = statusOf(state, at);
+function HeaderStatus({state, now}: {state: PanelState; now: () => number}) {
+    const isBusy = state.status === 'analyzing';
+    useTick(isBusy);
+    const status = statusOf(state, now());
+    return (
+        <span id='status' class={isBusy ? 'status busy' : 'status'} title={status.title}>
+            <span class={`dot ${status.tone}`}/>
+            <span class='word'>{status.word}</span>
+        </span>
+    );
+}
+
+function InterviewClock({startedAt, now}: {startedAt: number; now: () => number}) {
+    useTick(true);
+    return (
+        <time class='clock' title='Time since the first review' aria-label='Time since the first review'>
+            {formatElapsed(Math.max(0, now() - startedAt))}
+        </time>
+    );
+}
+
+/**
+Score (opens History), sparkline, status, the time since the first review, History and Options icons, Analyze,
+and the progress bar while a review runs.
+*/
+export function Header({
+    state, scale = DEFAULT_SCALE, onAnalyze, onOpenHistory, onOpenOptions, now = Date.now,
+}: HeaderProps) {
+    const isBusy = state.status === 'analyzing';
+    const {clockStartedAt} = state;
     const disabledWhy = ANALYZE_DISABLED[state.status];
     return (
         <>
             <div class='row'>
                 <button id='scoreLink' type='button' class='scorelink' title={scoreTitle(state)} onClick={onOpenHistory}>
                     <Score state={state} scale={scale}/>
-                    <span id='spark' class='spark-wrap'><Sparkline state={state}/></span>
+                    <Sparkline state={state}/>
                     <span class='sr-only'>Open this session in History</span>
                 </button>
                 {/* The clock sits under the status word, so a narrow header row keeps room for both */}
                 <span class='state'>
-                    <span id='status' class={isBusy ? 'status busy' : 'status'} title={status.title}>
-                        <span class={`dot ${status.tone}`}/>
-                        <span class='word'>{status.word}</span>
-                    </span>
-                    {clockStartedAt !== null && (
-                        <time class='clock' title='Time since the first review' aria-label='Time since the first review'>
-                            {clock(Math.max(0, at - clockStartedAt))}
-                        </time>
-                    )}
+                    <HeaderStatus state={state} now={now}/>
+                    {clockStartedAt !== null && <InterviewClock startedAt={clockStartedAt} now={now}/>}
                 </span>
                 <span class='tools'>
                     <button

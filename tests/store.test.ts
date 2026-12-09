@@ -174,7 +174,7 @@ describe('TabStore', () => {
         expect(st.error).toBeNull();
         expect(st.status).toBe('analyzing');
         expect(st.progress).toEqual({
-            phase: 'sending', reached: ['sending'], phaseStartedAt: 200, startedAt: 200, isAuto: false,
+            phase: 'sending', reached: ['sending'], startedAt: 200, isAuto: false,
         });
     });
 
@@ -192,16 +192,16 @@ describe('TabStore', () => {
         const s = new TabStore();
         s.onSnapshot(1, snap(1));
         const a = s.beginAnalysis(1, 10) as {requestId: number};
-        expect(s.setPhase(1, a.requestId, 'thinking', 20)).toBe(true);
-        expect(s.setPhase(1, a.requestId, 'started', 30)).toBe(false);
-        expect(s.setPhase(1, a.requestId, 'thinking', 30)).toBe(false);
-        expect(s.setPhase(1, a.requestId + 1, 'writing', 30)).toBe(false);
-        expect(s.setPhase(99, 1, 'writing', 30)).toBe(false);
+        expect(s.setPhase(1, a.requestId, 'thinking')).toBe(true);
+        expect(s.setPhase(1, a.requestId, 'started')).toBe(false);
+        expect(s.setPhase(1, a.requestId, 'thinking')).toBe(false);
+        expect(s.setPhase(1, a.requestId + 1, 'writing')).toBe(false);
+        expect(s.setPhase(99, 1, 'writing')).toBe(false);
         expect(s.state(1, []).progress).toEqual({
-            phase: 'thinking', reached: ['sending', 'thinking'], phaseStartedAt: 20, startedAt: 10, isAuto: false,
+            phase: 'thinking', reached: ['sending', 'thinking'], startedAt: 10, isAuto: false,
         });
         s.finishAnalysis(1, a.requestId, review(1));
-        expect(s.setPhase(1, a.requestId, 'writing', 40)).toBe(false);
+        expect(s.setPhase(1, a.requestId, 'writing')).toBe(false);
         expect(s.state(1, []).progress).toBeNull();
     });
 
@@ -213,9 +213,9 @@ describe('TabStore', () => {
         expect(s.finishAnalysis(1, a.requestId, review(1))).toBe(true);
         expect(s.state(1, []).status).toBe('analyzing');
         expect(s.state(1, []).progress).toEqual({
-            phase: 'sending', reached: ['sending'], phaseStartedAt: 200, startedAt: 200, isAuto: false,
+            phase: 'sending', reached: ['sending'], startedAt: 200, isAuto: false,
         });
-        expect(s.setPhase(1, b.requestId, 'thinking', 300)).toBe(true);
+        expect(s.setPhase(1, b.requestId, 'thinking')).toBe(true);
         expect(s.state(1, []).progress?.phase).toBe('thinking');
         expect(s.finishAnalysis(1, b.requestId, review(1))).toBe(true);
         expect(s.state(1, []).progress).toBeNull();

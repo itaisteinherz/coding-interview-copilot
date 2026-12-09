@@ -17,7 +17,7 @@ export const SESSION_GAP_MS = 2 * 60 * minute;
 /**
 A snapshot less than this much newer than the last one replaces it (a typing burst keeps its settled state).
 */
-export const COALESCE_MS = 5000;
+const COALESCE_MS = 5000;
 export const RETENTION_MS = 30 * day;
 export const PRUNE_EVERY_MS = day;
 
@@ -31,7 +31,7 @@ export const DEFAULT_CAPS: Caps = {maxSnapshots: 2000, maxCodeChars: 5_000_000};
 /**
 When the event happened (worker clock), the problem statement at the time, and the caps to enforce.
 */
-export type RecordContext = {now: number; problem?: string; caps?: Caps};
+type RecordContext = {now: number; problem?: string; caps?: Caps};
 
 export function newSession(id: string, padUrl: string, at: number): Session {
     return {
@@ -167,7 +167,7 @@ function thin(s: Session, n: number) {
 
 const codeChars = (s: Session) => s.snapshots.reduce((sum, x) => sum + x.code.length, 0);
 
-export function enforceCaps(s: Session, caps = DEFAULT_CAPS): void {
+function enforceCaps(s: Session, caps = DEFAULT_CAPS): void {
     if (s.snapshots.length > caps.maxSnapshots) {
         thin(s, s.snapshots.length - caps.maxSnapshots);
     }
@@ -189,7 +189,7 @@ export function metaOf(s: Session): SessionMeta {
         snapshotCount: s.snapshots.length,
         reviewCount: s.reviews.length,
         lastScore: last?.score ?? null,
-        ...(last && {lastScale: last.scale}),
+        ...(last?.scale && {lastScale: last.scale}),
     };
 }
 

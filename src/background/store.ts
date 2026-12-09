@@ -21,7 +21,7 @@ import {bandOf} from '../shared/score.js';
 /**
 Timeline entries kept per tab (the newest review included); older ones are dropped, the review count goes on.
 */
-export const MAX_TIMELINE = 20;
+const MAX_TIMELINE = 20;
 
 type Tab = {
     snapshot: Snapshot | null;
@@ -105,7 +105,7 @@ export class TabStore {
     private recordReview(t: Tab, r: Review, durationMs?: number): void {
         const previous = t.review;
         t.changes = previous ? diffReviews(previous, r) : null;
-        t.reviewCount = Math.max(t.reviewCount, t.timeline.at(-1)?.seq ?? 0) + 1;
+        t.reviewCount += 1;
         t.timeline = [...t.timeline, entryOf(r, t.reviewCount, changeText(t.changes, r.issues.length), durationMs)].slice(-MAX_TIMELINE);
         const {asked} = t;
         t.asked = r.questions.map(q => q.question).filter(q => asked.some(a => isSameQuestion(a, q)));
@@ -244,7 +244,7 @@ export class TabStore {
         t.clockStartedAt ??= now; // The interview clock counts from the first review
         t.error = null;
         t.progress = {
-            phase: 'sending', reached: ['sending'], phaseStartedAt: now, startedAt: now, isAuto,
+            phase: 'sending', reached: ['sending'], startedAt: now, isAuto,
         };
         return {
             requestId,
@@ -260,14 +260,14 @@ export class TabStore {
     /**
   Advances the in-flight request to a later phase; false for a stale request or a phase not after the current one.
   */
-    setPhase(tabId: number, requestId: number, phase: Phase, now: number): boolean {
+    setPhase(tabId: number, requestId: number, phase: Phase): boolean {
         const t = this.tabs.get(tabId);
         if (!t?.progress || requestId !== t.startedId || t.startedId <= t.finishedId || (PHASES.indexOf(phase) <= PHASES.indexOf(t.progress.phase))) {
             return false;
         }
 
         t.progress = {
-            ...t.progress, phase, reached: [...t.progress.reached, phase], phaseStartedAt: now,
+            ...t.progress, phase, reached: [...t.progress.reached, phase],
         };
         return true;
     }

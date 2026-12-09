@@ -105,7 +105,7 @@ export type PanelState = {
     /**
     Null unless analyzing; `reached` lists every phase accepted so far, in order. `isAuto`: Auto-analyze started it.
     */
-    progress: {phase: Phase; reached: Phase[]; phaseStartedAt: number; startedAt: number; isAuto?: boolean} | null;
+    progress: {phase: Phase; reached: Phase[]; startedAt: number; isAuto?: boolean} | null;
     /**
     This tab's reviews, oldest first, the shown review last (capped). Empty before the first review.
     */

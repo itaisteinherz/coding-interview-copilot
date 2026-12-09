@@ -69,7 +69,7 @@ describe('parsePack', () => {
     });
 
     it('rejects a pack without a Problem section', () => {
-        expect(parsePack('# T\n## Hints\n- one', 'x')).toEqual({error: 'It has no \'## Problem\' section.'});
+        expect(parsePack('# T\n## Hints\n- one', 'x')).toEqual({error: 'It has no \'## Problem\' section.', title: 'T'});
     });
 
     it('keeps the Scoring section as free text, numbered lines included', () => {
@@ -83,7 +83,7 @@ describe('parsePack', () => {
 
     it('rejects a pack longer than MAX_PACK_CHARS', () => {
         const long = `# T\n## Problem\n${'x'.repeat(MAX_PACK_CHARS)}`;
-        expect(parsePack(long, 'x')).toEqual({error: 'It is longer than 50,000 characters.'});
+        expect(parsePack(long, 'x')).toEqual({error: 'It is longer than 50,000 characters.', title: 'T'});
     });
 
     it('ignores unknown sections and matches section names case-insensitively', () => {
@@ -203,8 +203,9 @@ describe('pack storage', () => {
         expect(data.packs).toBeUndefined();
     });
 
-    it('stores nothing for a file without a title', async () => {
+    it('stores nothing for a file without a title (ignoring # comments inside code fences)', async () => {
         expect(await addPacks('no title')).toEqual({error: 'The pack has no title (a line starting with \'# \').'});
+        expect(await addPacks('```python\n# comment\n```')).toEqual({error: 'The pack has no title (a line starting with \'# \').'});
         expect(data.packs).toBeUndefined();
     });
 

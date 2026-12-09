@@ -304,6 +304,18 @@ describe('history page rendering', () => {
         // Missing snapshot step: both View code and Copy are disabled
         const missingButtons = [...steps[1].querySelectorAll<HTMLButtonElement>('button.step-btn')];
         expect(missingButtons.map(b => b.disabled)).toEqual([true, true]);
+
+        // Re-rendering clears pending copy feedback timers cleanly.
+        shouldFail = false;
+        firstCopyBtn.click();
+        await Promise.resolve();
+        expect(vi.getTimerCount()).toBe(1);
+        renderSession(detail, s, {
+            onExport() {},
+            onDelete() {},
+            async onCopy() {},
+        }, emptyView());
+        expect(vi.getTimerCount()).toBe(0);
     });
 
     it('renders unreviewed-only sessions as edit milestones and empty sessions with an empty state', async () => {

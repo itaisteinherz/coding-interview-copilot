@@ -18,8 +18,14 @@ export type HistoryReview = {
     */
     snapshotSeq: number;
     score: number;
-    scale: ScoreScale;
-    summary: ReviewSummary;
+    /**
+    Absent on pre-v0.6.0 stored reviews written before score ranges were configurable.
+    */
+    scale?: ScoreScale;
+    /**
+    Structured four-point summary; pre-v0.6.0 stored reviews may hold a plain string.
+    */
+    summary: ReviewSummary | string;
     changeSummary?: string;
     issues: Issue[];
     questions: Question[];

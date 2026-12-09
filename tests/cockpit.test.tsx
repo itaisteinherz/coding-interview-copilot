@@ -57,7 +57,7 @@ const entry = (seq: number, score: number, reviewedAt: number, durationMs?: numb
     seq, reviewedAt, score, band: score <= 2 ? 'weak' : 'solid', durationMs, change: 'c', scale: scale ?? {min: 1, max: 6},
 });
 const progress = (phase: 'sending' | 'thinking' | 'writing', reached: Array<'sending' | 'started' | 'thinking' | 'writing'>, startedAt = 1000) => ({
-    phase, reached, phaseStartedAt: startedAt, startedAt,
+    phase, reached, startedAt,
 });
 const twoReviews = () => mk({
     review,
@@ -376,7 +376,7 @@ describe('tabs', () => {
         f.rerenderWith(mk({review: {...review, issues: []}}));
         expect([f.badge('review').textContent, f.badge('review').className]).toEqual(['0', 'badge ok']);
         f.rerenderWith(mk({status: 'error', review, error: {kind: 'network', message: 'x'}}));
-        expect([f.badge('review').textContent, f.badge('review').className]).toEqual(['!', 'badge err']);
+        expect([f.badge('review').textContent, f.badge('review').className]).toEqual(['!', 'badge sev-error']);
         expect(f.tab('review').getAttribute('aria-label')).toBe('Review, last review failed');
         f.rerenderWith(mk());
         expect([f.badge('review').textContent, f.badge('review').className]).toEqual(['', 'badge']);

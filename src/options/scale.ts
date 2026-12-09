@@ -1,7 +1,7 @@
 import type {Settings} from '../settings.js';
 import {parseScale} from '../shared/score.js';
 
-export type ScaleFields = {min: HTMLInputElement; max: HTMLInputElement; message: HTMLElement};
+type ScaleFields = {min: HTMLInputElement; max: HTMLInputElement; message: HTMLElement};
 
 /**
 Shows the stored score range and saves it whenever both fields make a valid range; otherwise the error shows

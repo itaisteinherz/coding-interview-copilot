@@ -52,7 +52,7 @@ const STRIP_H = 84;
 mkdirSync(out, {recursive: true});
 // Start clean: stale recordings or results from an earlier run must not be mistaken for this run's output.
 for (const f of readdirSync(out)) {
-    if (/^(?:raw-.*\.mp4|still-.*\.png|captions\.ass|coding-interview-copilot-demo\.mp4|demo\.gif|result\.json)$/u.test(f)) {
+    if (/^(?:still-.*\.png|captions\.ass|coding-interview-copilot-demo\.mp4|demo\.gif|result\.json)$/u.test(f)) {
         rmSync(path.join(out, f), {force: true});
     }
 }
@@ -164,7 +164,7 @@ const PACK = [
 
 const launch = (dir, extension) =>
     puppeteer.launch({
-        executablePath: '/usr/bin/chromium',
+        executablePath: process.env.CHROME_PATH ?? '/usr/bin/chromium',
         headless: 'new',
         pipe: true,
         enableExtensions: extension,

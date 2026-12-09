@@ -1,6 +1,6 @@
 import type {Settings} from '../settings.js';
 
-export type CheckboxSetting = 'autoAnalyze' | 'highlightInEditor' | 'recordHistory';
+type CheckboxSetting = 'autoAnalyze' | 'highlightInEditor' | 'recordHistory';
 
 /**
 Shows a boolean setting and saves every change. The service worker reacts to the stored change

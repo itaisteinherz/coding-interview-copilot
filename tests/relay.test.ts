@@ -5,8 +5,7 @@ import {
     it,
     vi,
 } from 'vitest';
-import {isBridgeMessage, isWorkerToTab} from '../src/content/validate.js';
-import {startRelay} from '../src/content/relay.js';
+import {isBridgeMessage, parseWorkerToTab, startRelay} from '../src/content/relay.js';
 
 const snapshot = {
     code: 'x = 1', language: 'python', versionId: 3, capturedAt: 1000,
@@ -272,13 +271,15 @@ describe('relay highlights plumbing', () => {
         w.posted.length = 0;
         w.deliver(m);
         expect(w.posted).toEqual([]);
-        expect(isWorkerToTab(m)).toBe(false);
+        expect(parseWorkerToTab(m)).toBeNull();
     });
 
     it('sanitizes items (drops bad ones)', () => {
-        expect(isWorkerToTab({
+        expect(parseWorkerToTab({
             kind: 'highlights', reviewedCode: '', reviewedAt: 0, items: [item, {bad: 1}],
-        })).toBe(true);
+        })).toEqual({
+            source: 'coding-interview-copilot-relay', type: 'highlights', reviewedCode: '', reviewedAt: 0, items: [item],
+        });
     });
 
     it('stop removes the runtime listener', () => {

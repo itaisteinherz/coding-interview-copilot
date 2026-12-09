@@ -96,11 +96,7 @@ export function splitProblems(markdown: string): string[] {
 Parses one problem. `# ` is the title, `## ` starts a section (case-insensitive; unknown ones are ignored).
 Headings inside code fences are text, so a reference solution may contain `# comments`.
 */
-export function parsePack(markdown: string, id: string): Pack | {error: string} {
-    if (markdown.length > MAX_PACK_CHARS) {
-        return {error: 'It is longer than 50,000 characters.'};
-    }
-
+export function parsePack(markdown: string, id: string): Pack | {error: string; title?: string} {
     let title: string | undefined;
     const sections = new Map<string, string[]>();
     let current: string[] | undefined;
@@ -123,6 +119,10 @@ export function parsePack(markdown: string, id: string): Pack | {error: string} 
         current?.push(line);
     }
 
+    if (markdown.length > MAX_PACK_CHARS) {
+        return {error: 'It is longer than 50,000 characters.', ...(title !== undefined && {title})};
+    }
+
     if (title === undefined) {
         return {error: 'The pack has no title (a line starting with \'# \').'};
     }
@@ -130,7 +130,7 @@ export function parsePack(markdown: string, id: string): Pack | {error: string} 
     const text = (name: string) => (sections.get(name) ?? []).join('\n').trim();
     const problem = text('problem');
     if (problem === '') {
-        return {error: 'It has no \'## Problem\' section.'};
+        return {error: 'It has no \'## Problem\' section.', title};
     }
 
     return {

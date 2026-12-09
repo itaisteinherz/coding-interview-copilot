@@ -16,7 +16,7 @@ const extensionEntries = [
 ];
 
 const {version} = JSON.parse(readFileSync('package.json', 'utf8'));
-// Lets a re-injected page script replace the one an extension update left running (src/shared/build.ts).
+// Lets a re-injected page script replace the one an extension update left running (src/shared/once.ts).
 const buildId = `${version}+${Date.now()}`;
 
 rmSync('dist', {recursive: true, force: true});

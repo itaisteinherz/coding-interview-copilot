@@ -26,7 +26,7 @@ export const QUESTION_TEXT_THRESHOLD = 0.5;
 /**
 Mapped ranges this many lines apart still count as the same place (the model often points one line off).
 */
-export const LINE_SLACK = 2;
+const LINE_SLACK = 2;
 
 /**
 The words of a message: lowercase runs of letters, digits and underscores (so `heapq.heappush` is two words).
@@ -91,7 +91,7 @@ export function isSameQuestion(a: string, b: string): boolean {
 Maps a 1-based line of `before` onto `after` with the LCS line matcher. A changed line takes the place of the
 nearest unchanged line above it (or below, at the top of the file); without any anchor it stays where it was.
 */
-export function makeApproxLineMapper(before: string | undefined, after: string | undefined): (line: number) => number {
+function makeApproxLineMapper(before: string | undefined, after: string | undefined): (line: number) => number {
     if (typeof before !== 'string' || typeof after !== 'string' || before === after) {
         return line => line;
     }

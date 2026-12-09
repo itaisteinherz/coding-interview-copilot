@@ -6,12 +6,12 @@ import {
     type Band,
     type ScoreScale,
 } from '../shared/score.js';
-import {clock, formatScore} from './format.js';
+import {formatClockTime, formatScore} from './format.js';
 import type {HistoryReview, HistorySnapshot, Session} from './types.js';
 
 export const UNREVIEWED_INTERVAL_MS = 5 * 60_000;
 
-export type JourneyDelta = {dir: 'up' | 'down' | 'flat'; symbol: string; title: string};
+type JourneyDelta = {dir: 'up' | 'down' | 'flat'; symbol: string; title: string};
 
 export type JourneyStep = {
     key: number;
@@ -40,10 +40,7 @@ const collapseNewlines = (text: string): string => text
     .filter(line => line !== '')
     .join(' ');
 
-// Pre-v0.6.0 stored reviews lack `scale`; widen at the boundary so checks stay type-safe.
-const scaleOf = (review: HistoryReview): ScoreScale | undefined => review.scale;
-
-function storedSummaryText(summary: HistoryReview['summary'] | string | undefined): string {
+function storedSummaryText(summary: HistoryReview['summary'] | undefined): string {
     if (typeof summary === 'string') {
         return collapseNewlines(summary);
     }
@@ -74,8 +71,8 @@ function reviewDelta(previous: HistoryReview | undefined, current: HistoryReview
         return {dir: 'flat', symbol: '', title: 'First review'};
     }
 
-    const previousScale = scaleOf(previous);
-    const currentScale = scaleOf(current);
+    const previousScale = previous.scale;
+    const currentScale = current.scale;
     if (previousScale === undefined || currentScale === undefined) {
         return {dir: 'flat', symbol: '', title: 'Score range not recorded'};
     }
@@ -240,7 +237,7 @@ function unreviewedJourney(snapshots: HistorySnapshot[]): JourneyStep[] {
             band: null,
             delta: null,
             summary,
-            title: `${clock(snap.at)} — ${summary}`,
+            title: `${formatClockTime(snap.at)} — ${summary}`,
             code: snap.code,
             previousCode,
             hasIntegrity: false,
@@ -280,7 +277,7 @@ export function buildJourney(session: Session): JourneyStep[] {
 
     for (const [index, review] of reviews.entries()) {
         const snap = bySeq.get(review.snapshotSeq);
-        const scale = scaleOf(review);
+        const {scale} = review;
         const summary = reviewSummary(review, index);
         const previousCode = lastReviewedCode;
         if (snap !== undefined) {
@@ -296,7 +293,7 @@ export function buildJourney(session: Session): JourneyStep[] {
             band: scale === undefined ? null : bandOf(review.score, scale),
             delta: reviewDelta(index > 0 ? reviews[index - 1] : undefined, review),
             summary,
-            title: `#${index + 1} · ${clock(review.at)} · ${formatScore(review.score, scale)} — ${summary}`,
+            title: `#${index + 1} · ${formatClockTime(review.at)} · ${formatScore(review.score, scale)} — ${summary}`,
             code: snap?.code,
             previousCode,
             review,
@@ -324,7 +321,7 @@ export function buildJourney(session: Session): JourneyStep[] {
             band: null,
             delta: null,
             summary,
-            title: `${clock(lastSnap.at)} — ${summary} (unreviewed)`,
+            title: `${formatClockTime(lastSnap.at)} — ${summary} (unreviewed)`,
             code: lastSnap.code,
             previousCode: lastReviewedCode,
             hasIntegrity: false,
@@ -340,16 +337,13 @@ Scores compatible with the session's final review scale for a sparkline, or null
 export function sessionSparklineScores(session: Session): {scores: number[]; scale: ScoreScale; band: Band} | null {
     const reviews = [...session.reviews].sort((a, b) => a.at - b.at);
     const last = reviews.at(-1);
-    const lastScale = last === undefined ? undefined : scaleOf(last);
+    const lastScale = last?.scale;
     if (last === undefined || lastScale === undefined) {
         return null;
     }
 
     const scores = reviews
-        .filter(review => {
-            const scale = scaleOf(review);
-            return scale !== undefined && isSameScale(scale, lastScale);
-        })
+        .filter(review => review.scale !== undefined && isSameScale(review.scale, lastScale))
         .map(review => review.score);
 
     return {
