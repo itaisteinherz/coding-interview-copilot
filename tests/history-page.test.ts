@@ -17,7 +17,12 @@ import {
 } from '../src/history/session.js';
 import {createLock, saveSession} from '../src/history/storage.js';
 import type {SessionMeta} from '../src/history/types.js';
-import {fakeStorage, review, snap} from './history-fakes.js';
+import {
+    fakeStorage,
+    flush,
+    review,
+    snap,
+} from './helpers/fixtures.js';
 
 const t0 = Date.UTC(2026, 10, 19, 14, 0, 0);
 const evil = '<img src=x onerror="globalThis.pwned=1">';
@@ -479,17 +484,13 @@ describe('history page rendering', () => {
 
         // Switching to session 'a' resets drawers to collapsed
         list.querySelector<HTMLButtonElement>('button.session[data-id="a"]')!.click();
-        await new Promise(r => {
-            setTimeout(r, 50);
-        });
+        await flush();
         expect(page.selectedId).toBe('a');
         expect(detail.querySelector('.code-drawer')).toBeNull();
 
         // Switch back to 'b' and test Export, Delete, Delete all
         list.querySelector<HTMLButtonElement>('button.session[data-id="b"]')!.click();
-        await new Promise(r => {
-            setTimeout(r, 50);
-        });
+        await flush();
         detail.querySelector<HTMLButtonElement>('button.primary')!.click();
         expect(downloads[0][0]).toMatch(/^interview-b-2026-11-19-\d{4}\.md$/u);
         expect(downloads[0][1]).toContain('# Interview: b');
@@ -499,19 +500,13 @@ describe('history page rendering', () => {
         };
 
         del(); // Declined
-        await new Promise(r => {
-            setTimeout(r, 50);
-        });
+        await flush();
         expect(list.querySelectorAll('li')).toHaveLength(2);
         del();
-        await new Promise(r => {
-            setTimeout(r, 50);
-        });
+        await flush();
         expect([...list.querySelectorAll('button.session')].map(x => (x as HTMLElement).dataset.id)).toEqual(['a']);
         clearButton.click();
-        await new Promise(r => {
-            setTimeout(r, 50);
-        });
+        await flush();
         expect(list.querySelectorAll('li')).toHaveLength(0);
         expect(clearButton.disabled).toBe(true);
         expect(text(detail)).toContain('No sessions yet');

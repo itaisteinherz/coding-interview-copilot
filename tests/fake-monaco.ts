@@ -16,9 +16,9 @@ const MUTATORS = [
     'updateOptions',
 ];
 
-export type FakeCollection = {set: ReturnType<typeof vi.fn>; clear: ReturnType<typeof vi.fn>};
+type FakeCollection = {set: ReturnType<typeof vi.fn>; clear: ReturnType<typeof vi.fn>};
 
-export type FakeModel = ReturnType<typeof makeModel>;
+type FakeModel = ReturnType<typeof makeModel>;
 
 export function makeModel(code: string, language = 'javascript') {
     let value = code;

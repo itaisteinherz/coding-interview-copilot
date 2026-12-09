@@ -8,85 +8,48 @@ import {
     createBackground,
     senderPadUrl,
     toggleTabSidePanel,
-    type PortLike,
     type SidePanelApi,
 } from '../src/background/service-worker.js';
 import {TabStore} from '../src/background/store.js';
 import {DEFAULT_SETTINGS as SHIPPED_DEFAULTS, originOf} from '../src/settings.js';
 import type {Pack} from '../src/shared/pack.js';
 import type {
-    PanelToWorker,
     Review,
     Snapshot,
-    WorkerToPanel,
     WorkerToTab,
 } from '../src/shared/types.js';
+import {
+    fakePort,
+    flush,
+    makePack,
+    makeReview,
+    makeSnapshot,
+} from './helpers/fixtures.js';
 
 const DEFAULT_SETTINGS = {...SHIPPED_DEFAULTS, autoAnalyze: false};
-const snap = (v: number, code = `code ${v}`): Snapshot => ({
-    code, language: 'python', versionId: v, capturedAt: v * 1000,
-});
-const review = (v: number, code = `code ${v}`): Review => ({
-    score: 4,
-    scale: {min: 1, max: 5},
-    summary: {
-        overall: 'Solid solution.', strengths: 'Clear.', weaknesses: 'None.', complexity: 'O(n).',
-    },
-    issues: [{
-        line: 1, endLine: null, severity: 'error', category: 'bug', message: 'bug',
-    }],
-    questions: [],
-    reviewedCode: code,
-    reviewedVersionId: v,
-    reviewedAt: v * 1000,
-    servedBy: 'm',
-});
-const pack = (id: string, title: string, problem: string): Pack => ({
-    id, title, problem, reference: '', pitfalls: [], hints: [], scoring: '', questions: [],
-});
-const flush = async () => {
-    for (let i = 0; i < 10; i++) {
-        // eslint-disable-next-line no-await-in-loop -- drain microtasks
-        await Promise.resolve();
-    }
-};
-
-function fakePort(options: {throwAfterDisconnect?: boolean} = {}) {
-    const sent: WorkerToPanel[] = [];
-    let onMessage: (m: PanelToWorker) => void = () => {};
-    let onDisconnect: () => void = () => {};
-    let isDisconnected = false;
-    const port: PortLike = {
-        postMessage(m) {
-            if (isDisconnected && options.throwAfterDisconnect) {
-                throw new Error('Attempting to use a disconnected port object');
-            }
-
-            sent.push(m);
+const snap = (v: number, code = `code ${v}`): Snapshot =>
+    makeSnapshot({code, versionId: v, capturedAt: v * 1000});
+const review = (v: number, code = `code ${v}`): Review =>
+    makeReview({
+        score: 4,
+        scale: {min: 1, max: 5},
+        summary: {
+            overall: 'Solid solution.', strengths: 'Clear.', weaknesses: 'None.', complexity: 'O(n).',
         },
-        onMessage: {
-            addListener(cb) {
-                onMessage = cb;
-            },
-        },
-        onDisconnect: {
-            addListener(cb) {
-                onDisconnect = cb;
-            },
-        },
-    };
-    return {
-        port,
-        sent,
-        send(m: PanelToWorker) {
-            onMessage(m);
-        },
-        disconnect() {
-            isDisconnected = true;
-            onDisconnect();
-        },
-    };
-}
+        issues: [{
+            line: 1, endLine: null, severity: 'error', category: 'bug', message: 'bug',
+        }],
+        questions: [],
+        reviewedCode: code,
+        reviewedVersionId: v,
+        reviewedAt: v * 1000,
+        servedBy: 'm',
+        usage: undefined,
+    });
+const pack = (id: string, title: string, problem: string): Pack =>
+    makePack({
+        id, title, problem, reference: '', hints: [], questions: [],
+    });
 
 describe('service worker regression fixes', () => {
     it('disconnecting during async subscribe does not leak a dead port or wedge analyze', async () => {

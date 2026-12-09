@@ -1,23 +1,20 @@
 import {describe, expect, it} from 'vitest';
 import {createHistoryRecorder} from '../src/background/history.js';
-import {createBackground, type PortLike} from '../src/background/service-worker.js';
+import {createBackground} from '../src/background/service-worker.js';
 import {TabStore} from '../src/background/store.js';
 import {createLock, loadIndex, loadSession} from '../src/history/storage.js';
 import {DEFAULT_SETTINGS as SHIPPED_DEFAULTS, originOf} from '../src/settings.js';
-import type {PanelToWorker, Snapshot} from '../src/shared/types.js';
-import {fakeStorage, review, snap} from './history-fakes.js';
+import type {Snapshot} from '../src/shared/types.js';
+import {
+    fakePort,
+    fakeStorage,
+    flush,
+    review,
+    snap,
+} from './helpers/fixtures.js';
 
 // These tests drive reviews by hand (auto-analyze tests turn it on explicitly).
 const DEFAULT_SETTINGS = {...SHIPPED_DEFAULTS, autoAnalyze: false};
-
-const flush = async () => {
-    for (let i = 0; i < 30; i++) {
-        // eslint-disable-next-line no-await-in-loop -- let the recorder's chained storage calls settle
-        await new Promise(r => {
-            setTimeout(r, 0);
-        });
-    }
-};
 
 describe('service worker history hooks', () => {
     it('records relayed snapshots under the sender pad URL and links finished reviews', async () => {
@@ -32,18 +29,9 @@ describe('service worker history hooks', () => {
             reviewCode: async (s: Snapshot) => review(s.code, s.versionId, t),
             history,
         });
-        let onMessage: (m: PanelToWorker) => void = () => {};
-        const port: PortLike = {
-            postMessage() {},
-            onMessage: {
-                addListener(cb) {
-                    onMessage = cb;
-                },
-            },
-            onDisconnect: {addListener() {}},
-        };
-        bg.onPanelConnect(port);
-        onMessage({kind: 'subscribe', tabId: 7}); // Only a tab the copilot was opened on is recorded
+        const p = fakePort();
+        bg.onPanelConnect(p.port);
+        p.send({kind: 'subscribe', tabId: 7}); // Only a tab the copilot was opened on is recorded
         await flush();
         await bg.onRelayMessage({kind: 'snapshot', snapshot: snap('a = 1', 1, t)}, 7, 'https://rustpad.io/#pad');
         await flush();
@@ -51,7 +39,7 @@ describe('service worker history hooks', () => {
         await bg.onRelayMessage({kind: 'snapshot', snapshot: snap('a = 2', 2, t)}, 7);
         await flush();
         t += 1000;
-        onMessage({kind: 'analyze'});
+        p.send({kind: 'analyze'});
         await flush();
 
         const index = await loadIndex(fake.storage);
@@ -74,24 +62,13 @@ describe('service worker history hooks', () => {
             history,
         });
         const open = async (tabId: number) => {
-            let onMessage: (m: PanelToWorker) => void = () => {};
-            let onDisconnect: () => void = () => {};
-            bg.onPanelConnect({
-                postMessage() {},
-                onMessage: {
-                    addListener(cb) {
-                        onMessage = cb;
-                    },
-                },
-                onDisconnect: {
-                    addListener(cb) {
-                        onDisconnect = cb;
-                    },
-                },
-            });
-            onMessage({kind: 'subscribe', tabId});
+            const p = fakePort();
+            bg.onPanelConnect(p.port);
+            p.send({kind: 'subscribe', tabId});
             await flush();
-            return onDisconnect;
+            return () => {
+                p.disconnect();
+            };
         };
 
         return {fake, bg, open};

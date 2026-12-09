@@ -8,7 +8,7 @@ import {
 import {diffStats, lineDiff, unifiedDiff} from '../src/shared/diff.js';
 import {exportFileName, fence, sessionMarkdown} from '../src/history/markdown.js';
 import {addReview, addSnapshot, newSession} from '../src/history/session.js';
-import {review, snap} from './history-fakes.js';
+import {review, snap} from './helpers/fixtures.js';
 
 beforeAll(() => {
     process.env.TZ = 'UTC';
@@ -51,7 +51,7 @@ describe('markdown export', () => {
         expect(exportFileName(newSession('x', 'https://pad.example.com/', t0))).toBe('interview-pad-example-com-2026-11-19-1403.md');
     });
 
-    it('shows each review out of its own scale; a review saved before scales existed is out of 6', () => {
+    it('shows each review out of its own scale', () => {
         const s = session();
         const code = 'def f(a):\n    # fix\n    return a\n';
         addReview(s, review(code, 44, t0 + 130_000, {score: 73, scale: {min: 0, max: 100}}), snap(code, 44, t0 + 120_000), {now: t0 + 130_000});

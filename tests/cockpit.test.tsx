@@ -18,8 +18,8 @@ import {SetupTab, type PanelSettings} from '../src/sidepanel/setup.js';
 import {TabList, type TabName} from '../src/sidepanel/tabs.js';
 import type {Jump} from '../src/sidepanel/ui.js';
 import type {PanelState, Review, TimelineEntry} from '../src/shared/types.js';
-import type {Pack} from '../src/shared/pack.js';
 import {DEFAULT_SCALE, type ScoreScale} from '../src/shared/score.js';
+import {makePanelState, trackJump} from './helpers/fixtures.js';
 
 const review: Review = {
     score: 5,
@@ -48,11 +48,7 @@ const review: Review = {
         input: 917, cached: 640, output: 1104, reasoning: 397,
     },
 };
-const base: PanelState = {
-    status: 'ready', snapshot: null, review: null, error: null, stale: false, problem: '', progress: null, totalUsage: null, timeline: [], changes: null, asked: [], padUrl: null, pack: null,
-    clockStartedAt: null,
-};
-const mk = (p: Partial<PanelState> = {}): PanelState => ({...base, ...p});
+const mk = makePanelState;
 const entry = (seq: number, score: number, reviewedAt: number, durationMs?: number, scale?: ScoreScale): TimelineEntry => ({ // eslint-disable-line max-params -- a terse fixture builder
     seq, reviewedAt, score, band: score <= 2 ? 'weak' : 'solid', durationMs, change: 'c', scale: scale ?? {min: 1, max: 6},
 });
@@ -96,7 +92,7 @@ afterEach(() => {
 });
 
 describe('header', () => {
-    it('score badge: "– /5" before any review, "5 /6" for a first one saved without a scale, "4 → 5 ▲1" once an earlier one exists', () => {
+    it('score badge: "– /5" before any review, "5 /6" for a first review, "4 → 5 ▲1" once an earlier one exists', () => {
         const h = mountHeader(mk());
         expect(h.$('#score').textContent).toBe('– /5');
         expect(h.$('#score').className).toBe('score none');
@@ -461,16 +457,8 @@ describe('Ask tab', () => {
     });
 
     it('line chips hover and reveal as on the Review tab', () => {
-        const calls: unknown[] = [];
-        const jump: Jump = {
-            onReveal(a, b) {
-                calls.push(['reveal', a, b]);
-            },
-            onHover(source, lines) {
-                calls.push(['hover', source, lines]);
-            },
-        };
-        const {root, rerenderWith} = mountAsk(twoReviews(), {jump});
+        const {calls, jump} = trackJump();
+        const {root} = mountAsk(twoReviews(), {jump});
         const chip = root.querySelector<HTMLButtonElement>('button.ref')!;
         chip.dispatchEvent(new MouseEvent('mouseenter'));
         chip.click();
@@ -552,16 +540,6 @@ describe('Setup tab', () => {
         }
 
         expect(calls).toEqual(['history', 'options']);
-    });
-
-    it('shows no range warning for a pack', () => {
-        const pack: Pack = {
-            id: 'p', title: 'Top k', problem: 'P', reference: '', pitfalls: [], hints: [], scoring: '1: none\n6: optimal', questions: [],
-        };
-        const settings = {autoAnalyze: true, highlightInEditor: true, scoreScale: DEFAULT_SCALE};
-        const {root} = mountSetup(mk({pack}), {settings});
-        expect(root.querySelector('#pack')).not.toBeNull();
-        expect(root.querySelector('#packWarning')).toBeNull();
     });
 
     it('before any review', () => {

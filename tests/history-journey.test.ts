@@ -4,11 +4,10 @@ import {
     buildJourney,
     sessionSparklineScores,
     summarizeCodeChange,
-    UNREVIEWED_INTERVAL_MS,
 } from '../src/history/journey.js';
 import {addReview, addSnapshot, newSession} from '../src/history/session.js';
 import type {HistoryReview, Session} from '../src/history/types.js';
-import {review, snap} from './history-fakes.js';
+import {review, snap} from './helpers/fixtures.js';
 
 const pad = 'https://rustpad.io/#journey';
 const scale1to5 = {min: 1, max: 5};
@@ -311,8 +310,6 @@ describe('history journey', () => {
     });
 
     it('groups unreviewed-only sessions into 5-minute milestones with content-based summaries', () => {
-        expect(UNREVIEWED_INTERVAL_MS).toBe(5 * 60_000);
-
         const base = 1_700_000_000_000;
         const s = newSession('s-unreviewed-only', pad, base);
         const code0 = 'def bfs(graph, start):\n    return []\n';

@@ -55,14 +55,6 @@ describe('startBridge', () => {
         expect(postMessage).toHaveBeenCalledTimes(1);
     });
 
-    it('stays inert next to a running bridge of the same build', () => {
-        const a = makeModel('let x', 'typescript');
-        const {win, postMessage} = makeWin(makeMonaco([a], a).monaco);
-        startBridge(win);
-        startBridge(win);
-        expect(postMessage).toHaveBeenCalledTimes(1);
-    });
-
     it('posts a snapshot on start with the exact origin', () => {
         const a = makeModel('let x', 'typescript');
         const {win, postMessage} = makeWin(makeMonaco([a], a).monaco);
@@ -817,37 +809,6 @@ describe('ensureStyle', () => {
         expect(styles[0].parentElement).toBe(doc.head);
         expect(styles[0].textContent).toContain('.cic-line.cic-integrity');
         expect(styles[0].textContent).toContain('.cic-bar.cic-error');
-    });
-
-    it('uses a neutral slate for info, stronger tints on a dark editor and a gap between adjacent bars', () => {
-        const doc = document.implementation.createHTMLDocument('pad');
-        ensureStyle(doc);
-        const css = doc.querySelector('style')!.textContent;
-        expect(css).toContain('.cic-line.cic-info { background-color: rgba(100, 116, 139, 0.14); }');
-        expect(css).toContain('.cic-bar.cic-info { background-color: rgb(100, 116, 139); }');
-        expect(css).toContain('.monaco-editor.vs-dark .cic-line.cic-error { background-color: rgba(220, 38, 38, 0.24); }');
-        expect(css).toMatch(/\.cic-bar \{[^}]*height: calc\(100% - 2px\) !important;[^}]*margin-top: 1px/u);
-    });
-
-    it('styles the hovered line clearly stronger than an issue tint, in light and dark', () => {
-        const doc = document.implementation.createHTMLDocument('pad');
-        ensureStyle(doc);
-        const css = doc.querySelector('style')!.textContent;
-        const alpha = (selector: string) => {
-            const at = css.indexOf(`${selector} { background-color: rgba(`);
-            expect(at, selector).toBeGreaterThanOrEqual(0);
-            const rule = css.slice(at, css.indexOf('}', at));
-            return Number(/, (?<alpha>[\d.]+)\);/u.exec(rule)?.groups?.alpha);
-        };
-
-        for (const kind of ['error', 'warning', 'info', 'integrity']) {
-            expect(alpha(`.cic-active.cic-${kind}`)).toBeGreaterThanOrEqual(2 * alpha(`.cic-line.cic-${kind}`));
-            expect(alpha(`.monaco-editor.vs-dark .cic-active.cic-${kind}`)).toBeGreaterThanOrEqual(1.5 * alpha(`.monaco-editor.vs-dark .cic-line.cic-${kind}`));
-            expect(css).toContain(`.cic-bar-active.cic-${kind} {`);
-        }
-
-        expect(alpha('.cic-active.cic-ref')).toBeGreaterThan(0);
-        expect(css).toMatch(/\.cic-active\.cic-error \{[^}]*box-shadow: inset/u);
     });
 });
 

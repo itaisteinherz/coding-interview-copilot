@@ -6,15 +6,14 @@ import {
     it,
     vi,
 } from 'vitest';
-import {TabStore, type PersistedTab} from '../src/background/store.js';
 import {Panel} from '../src/sidepanel/panel.js';
 import {announcement} from '../src/sidepanel/review.js';
-import type {PanelState, Review} from '../src/shared/types.js';
+import type {PanelState} from '../src/shared/types.js';
 import type {Pack} from '../src/shared/pack.js';
+import {makePack, makePanelState, makeReview} from './helpers/fixtures.js';
 
-const review: Review = {
+const review = makeReview({
     score: 4,
-    scale: {min: 1, max: 6},
     summary: {
         overall: 'o', strengths: 's', weaknesses: 'w', complexity: 'c',
     },
@@ -26,27 +25,22 @@ const review: Review = {
     reviewedVersionId: 1,
     reviewedAt: Date.UTC(2026, 10, 20, 14, 31),
     servedBy: 'm',
-};
-const ready: PanelState = {
-    status: 'ready', snapshot: null, review, error: null, stale: false, problem: '', progress: null, totalUsage: null, timeline: [], changes: null, asked: [], padUrl: null, pack: null,
-    clockStartedAt: null,
-};
+    usage: undefined,
+});
+const ready = makePanelState({review});
 
 const KEY = 'cic.panel.tab';
 const noop = () => {};
 const actions = {
     analyze: noop, openOptions: noop, openHistory: noop, setProblem: noop, ask: noop, setPack: vi.fn(),
 };
-const pack: Pack = {
-    id: 'p1',
+const pack = makePack({
     title: 'Top-k frequent elements',
-    problem: 'Return the k most frequent.',
-    reference: 'heap',
     pitfalls: ['Sorting everything'],
     hints: ['Count first', 'Then <b>keep</b> only k'],
     scoring: '5: Heap',
     questions: ['What if nums is a stream?', 'How would you test it?'],
-};
+});
 const other: Pack = {...pack, id: 'p2', title: 'Two sum'};
 
 function mount(state: PanelState, packs: Pack[] = []) {
