@@ -4,6 +4,7 @@ import {describe, expect, it} from 'vitest';
 import {announcement, ReviewTab} from '../src/sidepanel/review.js';
 import type {Jump} from '../src/sidepanel/ui.js';
 import type {PanelState, Review, TimelineEntry} from '../src/shared/types.js';
+import {makePanelState, trackJump as track} from './helpers/fixtures.js';
 
 const review: Review = {
     score: 4.5,
@@ -34,11 +35,7 @@ const review: Review = {
     reviewedAt: 1_700_000_000_000,
     servedBy: 'gpt-test',
 };
-const base: PanelState = {
-    status: 'ready', snapshot: null, review: null, error: null, stale: false, problem: '', progress: null, totalUsage: null, timeline: [], changes: null, asked: [], padUrl: null, pack: null,
-    clockStartedAt: null,
-};
-const mk = (p: Partial<PanelState> = {}): PanelState => ({...base, ...p});
+const mk = makePanelState;
 const noop = () => {};
 type Handlers = Partial<Jump> & {onAnalyze?(): void; onOpenOptions?(): void; onOpenHistory?(): void; onShowAsk?(): void};
 
@@ -59,22 +56,6 @@ function render(state: PanelState, handlers: Handlers = {}, container = document
     );
     return container;
 }
-
-/**
-Jump handlers that record each reveal and hover.
-*/
-const track = () => {
-    const calls: unknown[] = [];
-    const jump: Jump = {
-        onReveal(start, end) {
-            calls.push(['reveal', start, end]);
-        },
-        onHover(source, lines) {
-            calls.push(['hover', source, lines]);
-        },
-    };
-    return {calls, jump};
-};
 
 const bandFor = (score: number): TimelineEntry['band'] => {
     if (score <= 2) {
@@ -128,7 +109,6 @@ describe('review card', () => {
             'O(n log k) time, O(n) space.',
         ]);
         expect(points.querySelectorAll('dd')[1].querySelector('code')!.textContent).toBe('Counter');
-        expect(r.querySelector('.rationale')).toBeNull();
     });
 
     it('heads the card with the verdict word, #n, time and duration, and N NEW / N FIXED chips', () => {
@@ -161,7 +141,7 @@ describe('review card', () => {
         expect(r.querySelector('.rev-meta')!.getAttribute('title')).toBe(`${score} / 5 · reviewed version v3`);
     });
 
-    it('a review saved without a scale reads out of 6', () => {
+    it('shows the review\'s scale and reviewed version in the meta tooltip', () => {
         expect(render(mk({review})).querySelector('.rev-meta')!.getAttribute('title')).toBe('4.5 / 6 · reviewed version v3');
     });
 

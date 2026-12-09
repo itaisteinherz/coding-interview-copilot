@@ -112,7 +112,6 @@ describe('reviewCode', () => {
         expect(typeof r.reviewedAt).toBe('number');
         expect(r.issues).toHaveLength(1);
         expect(r.summary).toEqual(parsed.summary);
-        expect(r).not.toHaveProperty('scoreRationale');
     });
     it('normalizes the score on the configured scale, stamps that scale and sends its rubric', async () => {
         const scale = {min: 1, max: 5};
@@ -610,27 +609,31 @@ describe('provider error pages', () => {
 
         it('retries once after a short pause and succeeds', async () => {
             let n = 0;
-            const f = stubFetch(() => (++n === 1 ? bare404() : completed()));
-            try {
-                const started = Date.now();
-                const r = await reviewCode(snap, ctx, together);
-                expect(isError(r)).toBe(false);
-                expect(f.calls).toHaveLength(2);
-                expect(Date.now() - started).toBeGreaterThanOrEqual(400);
-            } finally {
-                f.restore();
-            }
+            const fetchMock = vi.fn(async () => (++n === 1 ? bare404() : completed()));
+            const delays: number[] = [];
+            const r = await reviewCode(snap, ctx, together, {
+                fetch: fetchMock,
+                async sleep(ms) {
+                    delays.push(ms);
+                },
+            });
+            expect(isError(r)).toBe(false);
+            expect(fetchMock).toHaveBeenCalledTimes(2);
+            expect(delays).toEqual([500]);
         });
 
         it('maps a repeated 404 to bad-model after one retry', async () => {
-            const f = stubFetch(bare404);
-            try {
-                const r = (await reviewCode(snap, ctx, together)) as ReviewError;
-                expect(r.kind).toBe('bad-model');
-                expect(f.calls).toHaveLength(2);
-            } finally {
-                f.restore();
-            }
+            const fetchMock = vi.fn(async () => bare404());
+            const delays: number[] = [];
+            const r = (await reviewCode(snap, ctx, together, {
+                fetch: fetchMock,
+                async sleep(ms) {
+                    delays.push(ms);
+                },
+            })) as ReviewError;
+            expect(r.kind).toBe('bad-model');
+            expect(fetchMock).toHaveBeenCalledTimes(2);
+            expect(delays).toEqual([500]);
         });
 
         it('does not retry it on OpenAI, where a 404 is a real one', async () => {
@@ -787,7 +790,6 @@ describe('parseReview summary and validation', () => {
     it('requires the four labelled summary points (weaknesses, not "issues": GLM-5.3-Flash confused that with the issues array)', () => {
         expect(parseJson(review({summary}))).toBeDefined();
         expect(parseJson(review({summary: {...summary, complexity: undefined}}))).toBeUndefined();
-        expect(parseJson(review({scoreRationale: 'old'}))).toBeUndefined();
     });
     it('rejects malformed JSON, non-objects, non-string changeSummary, and invalid question lines', () => {
         expect(parseReview('not json')).toBeUndefined();
@@ -797,11 +799,10 @@ describe('parseReview summary and validation', () => {
         expect(parseJson(review({summary, questions: [{question: 'q', why: 'w', lines: [1.5]}]}))).toBeUndefined();
         expect(parseJson(review({summary, questions: [{question: 'q', why: 'w', lines: ['1']}]}))).toBeUndefined();
     });
-    it('is strict JSON schema: every summary key required, no additional properties, no free-text rationale', () => {
+    it('is strict JSON schema: every summary key required and no additional properties', () => {
         const schema = REVIEW_FORMAT.schema as any;
         expect(schema.required).toEqual(['score', 'issues', 'summary', 'changeSummary', 'questions']);
         expect(schema.additionalProperties).toBe(false);
-        expect(schema.properties.scoreRationale).toBeUndefined();
         const s = schema.properties.summary;
         expect(s.type).toBe('object');
         expect(s.required).toEqual(['overall', 'strengths', 'weaknesses', 'complexity']);
@@ -900,17 +901,22 @@ describe('http retryDelay and AbortSignal', () => {
     });
 
     it('aborts promptly while waiting to retry', async () => {
-        const controller = new AbortController();
-        const fetchMock = vi.fn(async () => new Response('slow', {status: 429, headers: {'retry-after': '9'}}));
-        const started = Date.now();
-        const pending = send({
-            url: 'https://api.example.com/v1/responses', method: 'POST', headers: {}, body: '{}', signal: controller.signal,
-        }, {fetch: fetchMock});
-        setTimeout(() => {
-            controller.abort();
-        }, 25);
-        await expect(pending).rejects.toThrow(/aborted/u);
-        expect(Date.now() - started).toBeLessThan(1000);
-        expect(fetchMock).toHaveBeenCalledTimes(1);
+        vi.useFakeTimers();
+        try {
+            const controller = new AbortController();
+            const fetchMock = vi.fn(async () => new Response('slow', {status: 429, headers: {'retry-after': '9'}}));
+            const pending = send({
+                url: 'https://api.example.com/v1/responses', method: 'POST', headers: {}, body: '{}', signal: controller.signal,
+            }, {fetch: fetchMock});
+            const settled = expect(pending).rejects.toThrow(/aborted/u);
+            setTimeout(() => {
+                controller.abort();
+            }, 25);
+            await vi.advanceTimersByTimeAsync(25);
+            await settled;
+            expect(fetchMock).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

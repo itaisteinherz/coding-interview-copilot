@@ -192,7 +192,13 @@ let browser;
 let fatal = null;
 try {
     browser = await puppeteer.launch({
-        executablePath: '/usr/bin/chromium', headless: 'new', pipe: true, enableExtensions: true, userDataDir: path.join(profile, 'browser'), defaultViewport: null, args: ['--no-sandbox'],
+        executablePath: process.env.CHROME_PATH ?? '/usr/bin/chromium',
+        headless: 'new',
+        pipe: true,
+        enableExtensions: true,
+        userDataDir: path.join(profile, 'browser'),
+        defaultViewport: null,
+        args: ['--no-sandbox'],
     });
     const id = await browser.installExtension(dist);
     await browser.waitForTarget(t => t.type() === 'service_worker' && t.url().startsWith(`chrome-extension://${id}/`), {timeout: 15_000});
@@ -260,7 +266,7 @@ try {
         check(`${pad.name}: the editor's text is unchanged and it saw no change event`, after.value === before && after.changes === 0, `changes: ${after.changes}`);
         const toSite = served.slice(servedBefore);
         check(`${pad.name}: nothing was sent to the pad's site during review, hover and jump`, toSite.length === 0, toSite.map(s => s.path).join(', '));
-        await page.screenshot({path: path.join(tmpdir(), `check-pads-${pad.editor}${pad.file.includes('view=') ? '-old' : ''}.png`)});
+        await page.screenshot({path: path.join(profile, `check-pads-${pad.editor}${pad.file.includes('view=') ? '-old' : ''}.png`)});
         await panel.close();
         await page.close();
     }

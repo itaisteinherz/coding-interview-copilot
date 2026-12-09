@@ -12,19 +12,11 @@ import {
     originOf,
     saveSettings,
 } from '../src/settings.js';
+import {fakeStorage} from './helpers/fixtures.js';
 
 beforeEach(() => {
-    const data: Record<string, unknown> = {};
-    (globalThis as any).chrome = {
-        storage: {
-            local: {
-                get: async (k: string) => (Object.hasOwn(data, k) ? {[k]: data[k]} : {}),
-                async set(o: Record<string, unknown>) {
-                    Object.assign(data, o);
-                },
-            },
-        },
-    };
+    const {storage} = fakeStorage();
+    (globalThis as any).chrome = {storage: {local: storage}};
 });
 
 const scoreScale = async () => {

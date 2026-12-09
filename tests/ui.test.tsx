@@ -12,21 +12,9 @@ import {
     RichText,
     type Jump,
 } from '../src/sidepanel/ui.js';
+import {trackJump as track} from './helpers/fixtures.js';
 
 afterEach(cleanup);
-
-const track = () => {
-    const calls: unknown[] = [];
-    const jump: Jump = {
-        onReveal(start, end) {
-            calls.push(['reveal', start, end]);
-        },
-        onHover(source, lines) {
-            calls.push(['hover', source, lines]);
-        },
-    };
-    return {calls, jump};
-};
 
 const row = (jump: Jump, start = 4, end = 5) => {
     const {container} = render(<div class='issue' {...jumpProps(start, end, jump)}/>);

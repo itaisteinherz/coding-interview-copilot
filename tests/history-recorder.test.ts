@@ -11,7 +11,7 @@ import {
     sessionKey,
 } from '../src/history/storage.js';
 import type {HistoryIndex, Session} from '../src/history/types.js';
-import {fakeStorage, review, snap} from './history-fakes.js';
+import {fakeStorage, review, snap} from './helpers/fixtures.js';
 
 const pad = 'https://rustpad.io/#abc';
 

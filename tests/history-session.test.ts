@@ -9,7 +9,7 @@ import {
     RETENTION_MS,
     SESSION_GAP_MS,
 } from '../src/history/session.js';
-import {review, snap} from './history-fakes.js';
+import {review, snap} from './helpers/fixtures.js';
 
 const pad = 'https://rustpad.io/#abc';
 
